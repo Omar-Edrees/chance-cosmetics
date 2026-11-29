@@ -1282,11 +1282,12 @@ function fakeShopify(e, orders, opt) {
           pageInfo: { hasNextPage: (page + 1) * size < v.length, endCursor: String(page + 1) } } } });
       }
       if (/graphql\.json$/.test(url) && /agreements/.test(JSON.parse(p.payload).query)) { // الجروس سيلز وقت الأوردر
-        // اتمسح من شوبيفاي (o.deleted) = null، ومن غير جروس معروف = أوردر من غير اتفاق بيع
+        // اتمسح من شوبيفاي (o.deleted) = null، ومن غير جروس معروف = أوردر من غير اتفاق بيع.
+        // o.gross[id] = سطور الأوردر وقت ما اتعمل، أو { agreements: [[السبب, السطور], …] } لأوردر اتعدل أو اترجع
+        const sale = x => ({ lineType: x[0], totalAmount: { shopMoney: { amount: String(x[1]) } }, totalDiscountAmountBeforeTaxes: { shopMoney: { amount: String(x[2]) } } });
+        const agr = g => (Array.isArray(g) ? [['ORDER', g]] : g.agreements).map(a => ({ reason: a[0], sales: { nodes: a[1].map(sale) } }));
         return json(200, { data: { nodes: JSON.parse(p.payload).variables.ids.map(id => ((o.deleted || []).indexOf(id) >= 0 ? null : (o.gross || {})[id]
-          ? { id, agreements: { nodes: [{ reason: 'ORDER', sales: { nodes: o.gross[id].map(x => ({ lineType: x[0],
-            totalAmount: { shopMoney: { amount: String(x[1]) } }, totalDiscountAmountBeforeTaxes: { shopMoney: { amount: String(x[2]) } } })) } }] } }
-          : { id, agreements: { nodes: [] } })) } });
+          ? { id, agreements: { nodes: agr(o.gross[id]) } } : { id, agreements: { nodes: [] } })) } });
       }
       if (/graphql\.json$/.test(url) && /nodes\(ids/.test(JSON.parse(p.payload).query) && /currentQuantity/.test(JSON.parse(p.payload).query)) { // أوردرات اتعدلت
         return json(200, { data: { nodes: JSON.parse(p.payload).variables.ids.map(id => ((o.editedNow || {})[id]
@@ -1974,6 +1975,60 @@ test('Closing: GROSS SALES (المنتجات قبل الخصم ومن غير ا�
   e.c.writeClosing_();
   const late = closingRow(e.ss.getSheetByName('Closing'), dayLabel(e.c, today));
   assert.deepEqual([late['GROSS SALES'], late['NET SALES']], ['', 898], 'NET SALES من شوبيفاي نفسه، مش من الأوردرات اللي اتقرت');
+});
+
+test('Closing: GROSS SALES بعد تعديل الأوردر (المنتج اللي اتزود بيتحسب، واللي اتشال لأ)، والإلغاء مابيغيروش، والأوردر اللي اتعدل بعد ما اتقرا بيتقري تاني', () => {
+  const probe = env(), today = probe.c.todayKey_();
+  const order = (id, hm, total) => ({ id: 'gid://shopify/Order/' + id, createdAt: today + 'T' + hm + ':00Z', sourceName: 'web', cancelledAt: null,
+    originalTotalPriceSet: { shopMoney: { amount: String(total) } }, customAttributes: [], lineItems: { nodes: [{ title: 'Lip Oil', quantity: 1, currentQuantity: 1 }] },
+    customerJourneySummary: { lastVisit: null } });
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), orders: [] });
+  // أوردر 1: طلب بـ 500، والتيم شال المنتج وحط بداله منتج بـ 300 (شوبيفاي بيحسب جروس 800). أوردر 2: 400 واتلغى (REFUND).
+  const opt = { created: [order(1, '06:00', 585), order(2, '07:00', 485)],
+    gross: { 'gid://shopify/Order/1': { agreements: [['ORDER', [['PRODUCT', 500, 0], ['SHIPPING', 85, 0]]], ['ORDER_EDIT', [['PRODUCT', -500, 0], ['PRODUCT', 270, 30]]]] },
+      'gid://shopify/Order/2': { agreements: [['ORDER', [['PRODUCT', 400, 0], ['SHIPPING', 85, 0]]], ['REFUND', [['PRODUCT', -400, 0], ['SHIPPING', -85, 0]]]] } } };
+  fakeShopify(e, [], opt);
+  Object.assign(e.user, { SHOPIFY_TOKEN: 'TOKEN1', SHOPIFY_TOKEN_EXP: String(Date.now() + 3600000) });
+  e.c.setupAll();
+  e.c.liveTick(); e.c.liveTick();
+  const cells = () => e.ss.getSheetByName('Shopify Orders').getDataRange().getValues().slice(1).map(r => [r[0].split('/').pop(), r[17], r[18]]);
+  assert.deepEqual(cells(), [['1', 300, 270], ['2', 400, 400]]);
+  const day = () => closingRow(e.ss.getSheetByName('Closing'), dayLabel(e.c, today));
+  assert.equal(day()['GROSS SALES'], 700);
+  // أوردر 2 اتعدل بعد ما اتقرا: اتزود عليه منتج بـ 250، وشوبيفاي بيقول إنه اتعدل
+  opt.gross['gid://shopify/Order/2'] = { agreements: [['ORDER', [['PRODUCT', 400, 0]]], ['ORDER_EDIT', [['PRODUCT', 250, 0]]]] };
+  opt.editedNow = { 'gid://shopify/Order/2': [{ title: 'Lip Oil', quantity: 1, currentQuantity: 1 }, { title: 'Mask', quantity: 1, currentQuantity: 1 }] };
+  e.c.queueEditedOrders_(['gid://shopify/Order/2']);
+  e.c.fixEditedOrders_();
+  assert.deepEqual(cells()[1], ['2', '', ''], 'اتفضى عشان يتقري تاني');
+  e.c.fillGrossSales_();
+  assert.deepEqual(cells()[1], ['2', 650, 650]);
+  e.c.resetCaches_();
+  e.c.writeClosing_();
+  assert.equal(day()['GROSS SALES'], 950);
+});
+
+test('الجروس سيلز اللي اتقرا قبل ما التعديلات تتحسب بيتقري تاني مرة واحدة (آخر 59 يوم بس)', () => {
+  const probe = env(), today = probe.c.todayKey_();
+  const order = (id, hm) => ({ id: 'gid://shopify/Order/' + id, createdAt: today + 'T' + hm + ':00Z', sourceName: 'web', cancelledAt: null,
+    originalTotalPriceSet: { shopMoney: { amount: '585' } }, customAttributes: [], lineItems: { nodes: [{ title: 'Lip Oil', quantity: 1, currentQuantity: 1 }] },
+    customerJourneySummary: { lastVisit: null } });
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), orders: [] });
+  const opt = { created: [order(1, '06:00')], gross: { 'gid://shopify/Order/1': [['PRODUCT', 500, 0], ['SHIPPING', 85, 0]] } };
+  fakeShopify(e, [], opt);
+  Object.assign(e.user, { SHOPIFY_TOKEN: 'TOKEN1', SHOPIFY_TOKEN_EXP: String(Date.now() + 3600000) });
+  e.c.setupAll();
+  e.c.liveTick();
+  const sh = e.ss.getSheetByName('Shopify Orders'), G = 18; // عمود Gross Sales
+  assert.equal(sh.getRange(2, G).getValue(), 500);
+  // زي شيت اتقرا قبل 1.86.0: الأوردر ده اتعدل، وأوردر قديم (أكتر من 59 يوم) رقمه بيفضل زي ما هو
+  sh.appendRow(['gid://shopify/Order/9', '2026-01-01T10:00:00Z', 100, 'Mask x1', '', '', '', '', '', '', '', '', '', '', '', 'web', '', 77, 77, '-', '-']);
+  opt.gross['gid://shopify/Order/1'] = { agreements: [['ORDER', [['PRODUCT', 500, 0]]], ['ORDER_EDIT', [['PRODUCT', 200, 0]]]] };
+  delete e.doc.SHOP_GROSS_V;
+  e.c.fillGrossSales_();
+  assert.equal(sh.getRange(2, G).getValue(), 700);
+  assert.equal(sh.getRange(3, G).getValue(), 77, 'القديم مااتمسحش');
+  assert.equal(e.doc.SHOP_GROSS_V, '2');
 });
 
 test('أوردر اتمسح من شوبيفاي: بيتشال من الشيت كله، و GROSS SALES اليوم مايفضلش فاضي، ومطابقة آخر 7 أيام بتلاقي اللي اتمسح بعد كده', () => {

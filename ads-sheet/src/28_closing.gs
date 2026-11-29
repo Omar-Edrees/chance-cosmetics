@@ -9,8 +9,9 @@
  *
  * Columns: TOTAL SPEND (Meta + TikTok, Daily Log), TOTAL ORDERS (every store order but the outside account's, as GRAND TOTAL
  * in Today), ROAS (the orders' totals as made, after discounts with shipping, ÷ spend = Shopify ROAS), ACTUAL ROAS (delivered sales ÷ spend), AOV (like Shopify's: the orders' products after their
- * discounts, no shipping, as made ÷ the orders read for it), GROSS SALES (the orders' products at their price before discounts,
- * no shipping, as made: 32_shopify_orders.gs), NET SALES (the Total sales card without shipping: Shopify's total_sales of the
+ * discounts, no shipping, after the order's edits ÷ the orders read for it), GROSS SALES (the orders' products at their price
+ * before discounts, no shipping, after the order's edits (a piece added counts, one taken off or swapped doesn't), on the day the
+ * order was made; cancellations and returns don't change it: 32_shopify_orders.gs), NET SALES (the Total sales card without shipping: Shopify's total_sales of the
  * day − its shipping_charges, refreshShopNet_ in 30_shopify_tab.gs; every store order, after that day's returns), REVENUE (delivered orders only, what was
  * collected), TOTAL UNITS, UPO (units ÷ orders), TOTAL ORDERS again (next to the status columns), CONFIRMED (shipped),
  * IN SHIPPING (shipped, not delivered or back yet), DELIVERED, CPL (spend ÷ orders), CPO (spend ÷ delivered), CROSS-SELL REVENUE (what was added to delivered orders after they were placed).
@@ -29,7 +30,7 @@ const CLOSING = {
     ['TOTAL ORDERS', t => t.orders, '#,##0', false],
     ['ROAS', t => ratioOrBlank_(t.sales, t.spend, 2), '0.00"x"', false],
     ['ACTUAL ROAS', t => (t.known ? ratioOrBlank_(t.revenue, t.knownSpend, 2) : ''), '0.00"x"', true],
-    ['AOV', t => (t.netN > 0 ? ratioOrBlank_(t.net, t.netN, 0) : ''), '#,##0', false], // like Shopify's: products after discounts ÷ the orders that have it
+    ['AOV', t => (t.netN > 0 ? ratioOrBlank_(t.net, t.netN, 0) : ''), '#,##0', false], // products after discounts and the order's edits ÷ the orders that have it
     // Every order of the day has it (read from Shopify), else empty rather than too small.
     ['GROSS SALES', t => (t.orders > 0 && t.grossN === t.orders ? round2_(t.gross) : ''), '#,##0', false],
     // Total sales − shipping from Shopify, for every day counted, else empty rather than too small.
@@ -110,8 +111,8 @@ function closingGrid_(month, title, note, today, updated) {
   g.set(2, 7, note, { fc: C.SOFT });
   g.merge(2, 7, 1, W - 6);
   g.set(3, 1, 'TOTAL ORDERS = كل أوردرات شوبيفاي (ماعدا الأكاونت اللي مش معانا)، ومتكرر قبل CONFIRMED عشان المقارنة. ' +
-    'ROAS = إجمالي كل الأوردرات وقت ما اتعملت (بعد الخصم ومعاه الشحن) ÷ الصرف، و AOV زي شوبيفاي = المنتجات بعد الخصم ومن غير الشحن ÷ الأوردرات اللي اتقرت. ' +
-    'GROSS SALES = المنتجات بسعرها قبل الخصم ومن غير الشحن، وقت ما الأوردر اتعمل (فاضي لحد ما يتقري من شوبيفاي). ' +
+    'ROAS = إجمالي كل الأوردرات وقت ما اتعملت (بعد الخصم ومعاه الشحن) ÷ الصرف، و AOV = المنتجات بعد الخصم ومن غير الشحن، بعد تعديلات الأوردر ÷ الأوردرات اللي اتقرت. ' +
+    'GROSS SALES = المنتجات بسعرها قبل الخصم ومن غير الشحن، بعد أي تعديل على الأوردر (المنتج اللي اتزود بيتحسب، واللي اتشال أو اتبدل لأ)، في يوم الأوردر. الإلغاء والمرتجع مابيغيروهوش (فاضي لحد ما يتقري من شوبيفاي). ' +
     'NET SALES = Total sales بتاع شوبيفاي (زي الكارت في Today) من غير الشحن: كل أوردرات المتجر، ومتشال منها المرتجعات والإلغاء اللي اتسجلوا في اليوم ده. ' +
     'CONFIRMED = اتشحن. IN SHIPPING = اتشحن ولسه في الشحن (مااتسلمش ومارجعش). DELIVERED = اتسلم واتحصّل. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف. ' +
     'UPO = القطع ÷ الأوردرات. CPL = الصرف ÷ كل الأوردرات. CPO = الصرف ÷ المتسلم. CROSS-SELL REVENUE = اللي اتزود على الأوردرات المتسلمة بعد ما اتعملت (جوه REVENUE). ' +

@@ -21,11 +21,16 @@ const SHOP_ORDERS = {
   HEADERS: ['Order ID', 'Created At', 'Total Price', 'Products', 'UTM Source', 'UTM Campaign', 'UTM Content', 'UTM ID', 'UTM Term',
     'Attr UTM Source', 'Attr UTM Campaign', 'Attr UTM Content', 'Attr UTM ID', 'Attr UTM Term', 'Order Referrer', 'Source Name', 'City', 'Gross Sales', 'Net Sales',
     'Variants', 'Bundles'],
-  // Gross sales of an order when it was made: its products at their price before any discount, no shipping, from the
-  // order's first sales agreement (reason ORDER), so later edits and cancellations don't change it. Net sales: the same
-  // products after their discounts (gross − discounts), still without shipping. 10 orders a call.
-  GROSS_QUERY: 'query($ids:[ID!]!){nodes(ids:$ids){... on Order{id agreements(first:1){nodes{reason sales(first:50){nodes{lineType ' +
+  // Gross sales of an order as it stands after its edits: its products at their price before any discount, no shipping, from
+  // the order's sales agreements of reason ORDER (as it was made) and ORDER_EDIT (a piece added counts, a piece taken off or
+  // swapped comes off). Refunds, returns and cancellations (reason REFUND / RETURN) don't change it: they are in the status
+  // columns. Net sales: the same products after their discounts (gross − discounts), still without shipping. An edited order
+  // is read again (fixEditedOrders_ empties its two cells). GROSS_CHUNK orders a call (up to 10 agreements each).
+  GROSS_QUERY: 'query($ids:[ID!]!){nodes(ids:$ids){... on Order{id agreements(first:10){nodes{reason sales(first:50){nodes{lineType ' +
     'totalAmount{shopMoney{amount}} totalDiscountAmountBeforeTaxes{shopMoney{amount}}}}}}}}}',
+  GROSS_CHUNK: 5, GROSS_REASONS: ['ORDER', 'ORDER_EDIT'],
+  // Once: the cells read before (the order as it was made) are read again, the last 59 days (what Shopify still shows).
+  GROSS_V_KEY: 'SHOP_GROSS_V', GROSS_V: '2',
   QUERY: 'query($q:String!,$after:String){orders(first:20,after:$after,sortKey:CREATED_AT,query:$q){pageInfo{hasNextPage endCursor} ' +
     'nodes{id createdAt cancelledAt sourceName originalTotalPriceSet{shopMoney{amount}} customAttributes{key value} ' +
     'lineItems(first:30){pageInfo{hasNextPage endCursor} nodes{title quantity currentQuantity variant{id} lineItemGroup{title productId}}} customerJourneySummary{lastVisit{referrerUrl utmParameters{source campaign content term}}}}}}',
@@ -282,10 +287,31 @@ function shopifyMergeOrders_(rows) {
 }
 
 /*
- * EXT.live: Gross Sales and Net Sales of the orders in the tab that don't have them yet (new ones, and once the ones read
- * before a column existed), newest first, up to 300 a run. Shopify shows the last 60 days only: an older order gets "-"
- * (a Gross Sales read before stays).
+ * EXT.live: Gross Sales and Net Sales of the orders in the tab that don't have them yet (new ones, edited ones, and once the
+ * ones read before a column existed or before edits counted), newest first, up to 300 a run. Shopify shows the last 60 days
+ * only: an older order gets "-" (a Gross Sales read before stays).
  */
+/* An order's [gross, net] from its sales agreements: products only, the order as made plus its edits (GROSS_REASONS). */
+function orderGrossNet_(o) {
+  const amt = x => num_(((x || {}).shopMoney || {}).amount);
+  let net = 0, disc = 0;
+  ((o.agreements || {}).nodes || []).filter(a => SHOP_ORDERS.GROSS_REASONS.indexOf(a.reason) >= 0).forEach(a => {
+    ((a.sales || {}).nodes || []).filter(s => s.lineType === 'PRODUCT').forEach(s => { net += amt(s.totalAmount); disc += amt(s.totalDiscountAmountBeforeTaxes); });
+  });
+  return [round2_(net + disc), round2_(net)];
+}
+/* Once (GROSS_V_KEY): the Gross / Net Sales read before as the order was made, of the last 59 days, emptied to be read again. */
+function regrossOnce_(sh, G, cut) {
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty(SHOP_ORDERS.GROSS_V_KEY) === SHOP_ORDERS.GROSS_V) return;
+  withLock_(() => {
+    const L = sh.getLastRow(), at = sh.getRange(2, 2, L - 1, 1).getValues(), cells = sh.getRange(2, G, L - 1, 2).getValues();
+    let n = 0;
+    at.forEach((r, i) => { if (String(r[0]) >= cut && (cells[i][0] !== '' || cells[i][1] !== '')) { cells[i] = ['', '']; n++; } });
+    if (n) { sh.getRange(2, G, L - 1, 2).setValues(cells); dropRaw_(SHOP_ORDERS.TAB); }
+  });
+  props.setProperty(SHOP_ORDERS.GROSS_V_KEY, SHOP_ORDERS.GROSS_V);
+}
 function fillGrossSales_() {
   const sh = ss_().getSheetByName(SHOP_ORDERS.TAB);
   if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !sh || sh.getLastRow() < 2) return 0;
@@ -293,8 +319,9 @@ function fillGrossSales_() {
   if (sh.getMaxColumns() < N) sh.insertColumnsAfter(sh.getMaxColumns(), N - sh.getMaxColumns());
   if (String(sh.getRange(1, G).getValue()) !== 'Gross Sales') sh.getRange(1, G).setValue('Gross Sales');
   if (String(sh.getRange(1, N).getValue()) !== 'Net Sales') sh.getRange(1, N).setValue('Net Sales');
-  const ids = sh.getRange(2, 1, L - 1, 2).getValues(), col = sh.getRange(2, G, L - 1, 2).getValues();
   const cut = new Date(Date.now() - 59 * 86400000).toISOString();
+  regrossOnce_(sh, G, cut);
+  const ids = sh.getRange(2, 1, L - 1, 2).getValues(), col = sh.getRange(2, G, L - 1, 2).getValues();
   // Empty = not read yet. "-" inside the last 59 days = read before this check existed (maybe a deleted order): asked again.
   const need = [];
   for (let i = ids.length - 1; i >= 0 && need.length < 300; i--) {
@@ -303,21 +330,19 @@ function fillGrossSales_() {
   }
   const got = {}, deleted = [];
   try {
-    for (let i = 0; i < need.length && timeLeft_(); i += 10) {
-      const chunk = need.slice(i, i + 10);
+    for (let i = 0; i < need.length && timeLeft_(); i += SHOP_ORDERS.GROSS_CHUNK) {
+      const chunk = need.slice(i, i + SHOP_ORDERS.GROSS_CHUNK);
       const old = chunk.filter(j => String(ids[j][1]) < cut), ask = chunk.filter(j => String(ids[j][1]) >= cut);
       old.forEach(j => { got[j] = ['-', '-']; });
       if (!ask.length) continue;
       const nodes = shopifyGql_(SHOP_ORDERS.GROSS_QUERY, { ids: ask.map(j => String(ids[j][0])) }).nodes || [];
       ask.forEach((j, n) => {
         // No order inside the last 59 days = deleted in Shopify: it leaves the sheet (dropDeletedOrders_), else the
-        // day's GROSS SALES in Closing would stay empty for good. The first agreement is the order as it was made.
-        const o = nodes[n], a = o && o.agreements && (o.agreements.nodes || [])[0];
+        // day's GROSS SALES in Closing would stay empty for good. No agreement = no sale to read.
+        const o = nodes[n];
         if (!o) { deleted.push(String(ids[j][0])); return; }
-        if (!a) { got[j] = ['-', '-']; return; }
-        const amt = x => num_(((x || {}).shopMoney || {}).amount), lines = (a.sales.nodes || []).filter(s => s.lineType === 'PRODUCT');
-        const net = lines.reduce((t, s) => t + amt(s.totalAmount), 0);
-        got[j] = [round2_(net + lines.reduce((t, s) => t + amt(s.totalDiscountAmountBeforeTaxes), 0)), round2_(net)];
+        if (!((o.agreements || {}).nodes || []).length) { got[j] = ['-', '-']; return; }
+        got[j] = orderGrossNet_(o);
       });
     }
   } catch (e) { setStatus_('SHOP_GROSS', '✗ ' + errText_(e)); }
@@ -385,14 +410,18 @@ function fixEditedOrders_() {
   if (Object.keys(items).length) withLock_(() => {
     const ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues(), P = SHOP_ORDERS.HEADERS.indexOf('Products') + 1;
     const V = SHOP_ORDERS.HEADERS.indexOf('Variants') + 1, BU = SHOP_ORDERS.HEADERS.indexOf('Bundles') + 1;
+    const G = SHOP_ORDERS.HEADERS.indexOf('Gross Sales') + 1;
     ids.forEach((r, i) => {
       const t = items[String(r[0])];
       if (t === undefined) return;
       const cell = sh.getRange(i + 2, P);
       if (String(cell.getValue()) !== t[0]) { cell.setValue(t[0]); changed++; }
+      // Gross / Net Sales count the edits: emptied, read again by fillGrossSales_ in the same update.
+      if (sh.getMaxColumns() >= G + 1) sh.getRange(i + 2, G, 1, 2).setValues([['', '']]);
       if (sh.getMaxColumns() >= V) sh.getRange(i + 2, V).setValue(t[1]);
       if (sh.getMaxColumns() >= BU) sh.getRange(i + 2, BU).setValue(t[2]);
     });
+    dropRaw_(SHOP_ORDERS.TAB);
   });
   const left = q.filter(id => done.indexOf(id) < 0);
   if (left.length) props.setProperty(SHOP_ORDERS.EDITED, JSON.stringify(left)); else props.deleteProperty(SHOP_ORDERS.EDITED);
