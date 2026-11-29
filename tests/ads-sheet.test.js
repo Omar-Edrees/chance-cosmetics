@@ -2904,42 +2904,77 @@ test('PRODUCT PERFORMANCE: بيتطلب مع إيه أكتر، ولو في با�
   assert.deepEqual(row('Blush'), ['• Glass Gloss: 2\n• True Stain Liner: 1\nلوحده في 0 من 2 أوردر', ''], 'Blush مش في الباندل');
 });
 
-test('Today: صف Chance 26 (حساب المسجات) الصرف بس، وتحت الحسابات جدول العروض (صف لكل كلمة من offers.keywords فيها كامبين) و NEW TESTING (كل منتج لوحده)', () => {
-  const probe = env(), today = probe.c.todayKey_(), B = '(blank)';
-  const ad = (acc, camp, name, adId, spend) => Object.assign(adRow(today, adId, spend), { campaign_id: camp, campaign_name: name, adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
-  const flow = (id, adId, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + today + 'T10:00:00+03:00', B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', 'Lip Oil x1', '4655075'];
+test('Today: صف Chance 26 (حساب المسجات) الصرف بس، وتحت الحسابات جدول العروض و NEW TESTING بأرقام طول عمر الكامبين، وكل كامبين لينك لصفها في Meta Campaigns', () => {
+  const probe = env(), today = probe.c.todayKey_(), old = probe.c.shiftKey_(today, -5), B = '(blank)';
+  const ad = (acc, camp, name, adId, spend, day) => Object.assign(adRow(day || today, adId, spend), { campaign_id: camp, campaign_name: name, adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
+  const flow = (id, adId, total, day) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + (day || today) + 'T10:00:00+03:00', B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', 'Lip Oil x1', '4655075'];
   const e = env({ msg: true, orderHead: FLOW_HEAD.slice(0, 17),
     ads: { [A1]: [ad(A1, 'M1', 'Messages | Flash Sale', '1200000000101', 100)],
-      [A2]: [ad(A2, 'F1', 'Flash Sale | 25-11', '1200000000511', 300), ad(A2, 'F2', 'FLASH-SALE Blush', '1200000000512', 100),
-        ad(A2, 'B1', 'Bundle Offer | ABO', '1200000000521', 200), ad(A2, 'T1', 'Lip Oil | New Testing', '1200000000531', 150),
+      [A2]: [ad(A2, 'F1', 'Flash Sale | 25-11', '1200000000511', 300), ad(A2, 'F1', 'Flash Sale | 25-11', '1200000000511', 100, old),
+        ad(A2, 'F2', 'FLASH-SALE Blush', '1200000000512', 100),
+        ad(A2, 'B1', 'Bundle Offer | ABO', '1200000000521', 200), ad(A2, 'B2', 'Old Bundle', '1200000000522', 70, old),
+        ad(A2, 'B3', 'Bundle Running', '1200000000523', 50, old), ad(A2, 'T1', 'Lip Oil | New Testing', '1200000000531', 150),
         ad(A2, 'T2', 'Lip Oil | new test 2', '1200000000532', 50), ad(A2, 'T3', 'Blush | New Product', '1200000000541', 80), ad(A2, 'X1', 'Lip Oil | ABO', '1200000000551', 500)] },
-    orders: [flow(1, '1200000000511', 400), flow(2, '1200000000512', 600), flow(3, '1200000000531', 500)] });
+    activeAds: { [A2]: ['1200000000511', '1200000000512', '1200000000521', '1200000000523', '1200000000531', '1200000000532', '1200000000541', '1200000000551'] },
+    orders: [flow(1, '1200000000511', 400), flow(2, '1200000000512', 600), flow(3, '1200000000531', 500), flow(4, '1200000000511', 300, old)] });
   e.c.setupAll(); e.c.liveTick(); e.c.liveTick();
   // Chance 26: الصرف بس، من غير أوردرات ولا CPP ولا ROAS ولا AOV
   const msg = todayRow(e, 'Chance 26', 2);
   assert.equal(msg[2], 100);
   assert.deepEqual(msg.slice(3, 7), ['', '', '', '']);
-  // العروض: كل الفلاش سيل مع بعض، وكل الباندلز مع بعض (حساب المسجات مش داخل)
-  const v = e.ss.getSheetByName('Today').getDataRange().getValues(), at = v.findIndex(r => /^OFFERS & NEW TESTING — TODAY/.test(String(r[0])));
+  const read = () => { const rg = e.ss.getSheetByName('Today').getDataRange(), v = rg.getValues(), f = rg.getFormulas();
+    return { v, f, at: v.findIndex(r => /^OFFERS & NEW TESTING — OVERALL/.test(String(r[0]))) }; };
+  const { v, f, at } = read();
   assert.ok(at > v.findIndex(r => r[0] === 'GRAND TOTAL'), 'تحت جدول الحسابات');
   assert.deepEqual(v[at + 1].slice(0, 7), ['GROUP', 'CAMPAIGNS', 'AMOUNT SPENT', 'ORDERS (SHOPIFY UTM)', 'CPP', 'SHOPIFY ROAS', 'AOV']);
-  assert.deepEqual(v[at + 2].slice(0, 7), ['OFFERS', 'FLASH SALE (2 CAMPAIGNS)', 400, 2, 200, 2.5, 500]);
-  assert.deepEqual(v[at + 3].slice(1, 7), ['BUNDLE (1 CAMPAIGN)', 200, 0, '', 0, ''], 'كلمة bundle بتمسك Bundles، والكامبين اللي فيها كلمتين على الأولى');
-  // NEW TESTING: كل منتج لوحده، بالأكتر صرفًا
-  assert.deepEqual(v[at + 4].slice(0, 7), ['NEW TESTING', 'Lip Oil (2 CAMPAIGNS)', 200, 1, 200, 2.5, 500]);
-  assert.deepEqual(v[at + 5].slice(1, 4), ['Blush (1 CAMPAIGN)', 80, 0]);
+  // العروض بأرقام طول عمر الكامبين (صرف وأوردر من 5 أيام داخلين)، وحساب المسجات مش داخل
+  assert.deepEqual(v[at + 2].slice(0, 7), ['OFFERS', 'FLASH SALE (2 CAMPAIGNS)', 500, 3, 166.67, 2.6, 433.33]);
+  // كامبينتين: كل كامبين في صف لوحده تحت المجموعة بأرقامها، واسمها لينك لصفها في Meta Campaigns
+  const mc = e.ss.getSheetByName('Meta Campaigns'), mv = mc.getDataRange().getValues(), gid = mc.getSheetId();
+  const rowOf = id => mv.findIndex(r => String(r[22]) === id) + 1;
+  assert.ok(rowOf('F1') > 0 && rowOf('F2') > 0, 'الكامبينات في Meta Campaigns');
+  assert.equal(f[at + 3][1], '=HYPERLINK("#gid=' + gid + '&range=D' + rowOf('F1') + '","↳ Flash Sale | 25-11")');
+  assert.deepEqual(v[at + 3].slice(2, 7), [400, 2, 200, 1.75, 350]);
+  assert.equal(f[at + 4][1], '=HYPERLINK("#gid=' + gid + '&range=D' + rowOf('F2') + '","↳ FLASH-SALE Blush")');
+  assert.deepEqual(v[at + 4].slice(2, 7), [100, 1, 100, 6, 600]);
+  // الباندل: اللي صرفت النهارده واللي إعلانها شغال دلوقتي (حتى لو ماصرفتش النهارده)، والواقفة اللي ماصرفتش النهارده مش داخلة
+  assert.deepEqual(v[at + 5].slice(1, 4), ['BUNDLE (2 CAMPAIGNS)', 250, 0], 'كلمة bundle بتمسك Bundles، والكامبين اللي فيها كلمتين على الأولى');
+  assert.equal(f[at + 5][1], '', 'المجموعة اللي فيها كذا كامبين مش لينك: كل كامبين تحتها لينك');
+  assert.match(f[at + 6][1], /"↳ Bundle Offer \| ABO"\)$/);
+  assert.match(f[at + 7][1], /"↳ Bundle Running"\)$/);
+  // NEW TESTING: كل منتج لوحده، بالأكتر صرفًا؛ كامبين واحدة = اسم المجموعة نفسه لينك
+  assert.deepEqual(v[at + 8].slice(0, 7), ['NEW TESTING', 'Lip Oil (2 CAMPAIGNS)', 200, 1, 200, 2.5, 500]);
+  assert.equal(f[at + 9][1], '=HYPERLINK("#gid=' + gid + '&range=D' + rowOf('T1') + '","↳ Lip Oil | New Testing")');
+  assert.deepEqual(v[at + 9].slice(2, 4), [150, 1]);
+  assert.match(f[at + 10][1], /"↳ Lip Oil \| new test 2"\)$/);
+  const blush = at + 11;
+  assert.equal(f[blush][1], '=HYPERLINK("#gid=' + gid + '&range=D' + rowOf('T3') + '","Blush (1 CAMPAIGN)")');
+  assert.deepEqual(v[blush].slice(2, 4), [80, 0]);
+  // صفوف Meta Campaigns بتتغير (الفترة في B2): اللينك بيتظبط على طول من غير ما Today يترسم
+  const T3 = rowOf('T3');
+  mc.getRange('B2').setValue('آخر 7 أيام');
+  e.c.resetCaches_(); e.c.withLock_(() => e.c.writeMetaCamps_());
+  const T3now = mc.getDataRange().getValues().findIndex(r => String(r[22]) === 'T3') + 1;
+  assert.ok(T3now > 0);
+  assert.equal(e.ss.getSheetByName('Today').getRange(blush + 1, 2).getFormula(), '=HYPERLINK("#gid=' + gid + '&range=D' + T3now + '","Blush (1 CAMPAIGN)")', 'T3 كان في صف ' + T3);
+  // لو الكامبين نزلت صف تاني في Meta Campaigns، اللينك بيتظبط لوحده؛ ولو مش في التاب، اللينك بيفتح التاب من أوله
+  e.c.propSetBig_('MCAMP_LINKS', JSON.stringify({ gid: gid, rows: { 'META|T3': 99 } }));
+  e.c.todayOfferRelink_();
+  const tf = e.ss.getSheetByName('Today').getRange(1, 1, blush + 1, 2).getFormulas();
+  assert.equal(tf[blush][1], '=HYPERLINK("#gid=' + gid + '&range=D99","Blush (1 CAMPAIGN)")');
+  assert.equal(tf[at + 3][1], '=HYPERLINK("#gid=' + gid + '","↳ Flash Sale | 25-11")');
   // الكلمات من Settings (offers.keywords): كلمة مفيش كامبين بيها مابتظهرش، ومفيش ولا كامبين = فاضي ومكتوب كده
   const st = e.ss.getSheetByName('Settings'), keys = () => st.getDataRange().getValues().map(r => r[0]);
   assert.ok(keys().includes('offers.keywords'), 'المفتاح في Settings');
-  st.getRange(keys().indexOf('offers.keywords') + 1, 2).setValue('bundle, mega deal');
+  st.getRange(keys().indexOf('offers.keywords') + 1, 2).setValue('flash sale, mega deal');
   e.c.resetCaches_(); e.c.withLock_(() => e.c.writeToday_());
-  const v2 = e.ss.getSheetByName('Today').getDataRange().getValues(), at2 = v2.findIndex(r => /^OFFERS & NEW TESTING — TODAY/.test(String(r[0])));
-  assert.deepEqual(v2[at2 + 2].slice(0, 3), ['OFFERS', 'BUNDLE (1 CAMPAIGN)', 200]);
-  assert.equal(v2[at2 + 3][0], 'NEW TESTING');
+  const r2 = read();
+  assert.deepEqual(r2.v[r2.at + 2].slice(0, 3), ['OFFERS', 'FLASH SALE (2 CAMPAIGNS)', 500]);
+  assert.equal(r2.v[r2.at + 5][0], 'NEW TESTING');
   st.getRange(keys().indexOf('offers.keywords') + 1, 2).setValue('mega deal');
   e.c.resetCaches_(); e.c.withLock_(() => e.c.writeToday_());
-  const v3 = e.ss.getSheetByName('Today').getDataRange().getValues(), at3 = v3.findIndex(r => /^OFFERS & NEW TESTING — TODAY/.test(String(r[0])));
-  assert.deepEqual(v3[at3 + 2].slice(0, 2), ['OFFERS', 'مفيش كامبين عليها عرض صرفت في الفترة دي (الكلمات في Settings: offers.keywords)']);
+  const r3 = read();
+  assert.deepEqual(r3.v[r3.at + 2].slice(0, 2), ['OFFERS', 'مفيش كامبين عليها عرض شغالة أو صرفت النهارده (الكلمات في Settings: offers.keywords)']);
 });
 
 test('Settings: المفاتيح الجديدة بتتضاف لوحدها في أول تحديث بعد نسخة جديدة، من غير ما تلمس اللي مكتوب', () => {

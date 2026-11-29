@@ -314,7 +314,7 @@ function mcBySpend_(a, b) { return (b.w[3].spend - a.w[3].spend) || (b.w[14].spe
 
 const MCP = {
   PERIODS: ['النهارده', 'إمبارح', 'آخر 3 أيام', 'آخر 7 أيام', 'آخر 14 يوم', 'الشهر ده'],
-  DATA: 'MCAMP_PERIOD_DATA', LIFE: 'MCAMP_LIFE', LIFE_DAY: 'MCAMP_LIFE_DAY', ROWS: 'MCAMP_ROWS',
+  DATA: 'MCAMP_PERIOD_DATA', LIFE: 'MCAMP_LIFE', LIFE_DAY: 'MCAMP_LIFE_DAY', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
@@ -677,6 +677,11 @@ function writeMetaCamps_() {
     props.deleteProperty('GH_' + MC.TAB);
   }
   propSetBig_(MCP.ROWS, JSON.stringify(tasks));
+  // Each campaign's row, for the links in Today's OFFERS & NEW TESTING table (fixed in place there at once).
+  const campRows = {};
+  ids.forEach((x, i) => { const k = String(x[0]).split('|'); if (k[1] === 'campaign') campRows[k[0] + '|' + k.slice(2).join('|')] = first + i; });
+  propSetBig_(MCP.LINKS, JSON.stringify({ gid: sh.getSheetId(), rows: campRows }));
+  try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
   const drew = writeGrid_(sh, g);
   sh.getRange('B2').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MCP.PERIODS, true).setAllowInvalid(false).build());
   if (!drew && same) return;

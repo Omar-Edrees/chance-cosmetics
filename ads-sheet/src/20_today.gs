@@ -266,27 +266,54 @@ function todayClosing_(g, today, sum, rows, gap) {
 
 /*
  * Under the accounts: the campaigns to follow closely, from their names in every Meta and TikTok account (the messages
- * account's left out: its orders aren't tracked).
- *  - OFFERS: a row for each word of offers.keywords in Settings (flash sale, bundle, offer ...) that some campaign which
- *    spent in the period has in its name, every such campaign together (a campaign with two of the words: the first). No
- *    such campaign = the part says so and stays empty.
+ * account's left out: its orders aren't tracked). Which campaigns: the ones running now or that spent in the period
+ * (today); their numbers: OVERALL, since each campaign started (every day the sheet has, Ads Raw and Orders Raw).
+ *  - OFFERS: a row for each word of offers.keywords in Settings (flash sale, bundle, offer ...) that some such campaign
+ *    has in its name, every such campaign together (a campaign with two of the words: the first). No such campaign = the
+ *    part says so and stays empty.
  *  - NEW TESTING: campaigns with "new testing" or "new product" (new test, new products ...) in the name, one row per
  *    product (the product in the campaign's name, else the name itself), so a product on test is followed on its own.
+ * A group of one campaign: "BUNDLE (1 CAMPAIGN)" is a link to that campaign's row in Meta Campaigns. Two or more: the group's
+ * row (their totals), then each campaign on a row of its own under it ("↳ name", its own numbers), each a link to its row.
+ * The links' rows come from the last time Meta Campaigns was drawn (MCP.LINKS), and are fixed in place when it's drawn
+ * again (todayOfferRelink_), so a link never points to an old row for long.
  * Spend from Ads Raw, orders and sales = the Shopify orders whose UTM is the campaign's (like Duplication; DIRECT isn't
  * shared out here), CPP = spend ÷ orders, Shopify ROAS = sales ÷ spend, AOV = sales ÷ orders. Returns the last row.
  */
 const TODAY_OFFERS = {
-  TEST_RX: /new[\s_-]*test(ing)?|new[\s_-]*products?/i, OFFER: '#fde68a', TEST: '#c7d2fe'
+  TEST_RX: /new[\s_-]*test(ing)?|new[\s_-]*products?/i, OFFER: '#fde68a', TEST: '#c7d2fe', START: '2000-01-01',
+  CELLS: 'TODAY_OFFER_CELLS', SIG: 'TODAY_OFFER_SIG', LINK_FC: '#1155cc'
 };
 /* [label, regex] for each word of offers.keywords: spaces / _ / - in between are the same, and so is a plural (bundle = Bundles). */
 function todayOfferWords_() {
   return cfgList_('offers.keywords').map(w => [w.toUpperCase(),
     new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s_-]+/g, '[\\s_-]*'), 'i')]);
 }
+/* Where each campaign's row is in Meta Campaigns, as drawn last: {gid, rows: {'META|id' / 'TIKTOK|id': row}}, or null. */
+function todayOfferRows_() {
+  try { return JSON.parse(propGetBig_(MCP.LINKS) || 'null'); } catch (e) { return null; }
+}
+/* A cell that opens a campaign's row in Meta Campaigns (key = 'META|id'): a HYPERLINK, or the text when the tab isn't there. */
+function todayOfferLink_(text, key, at) {
+  if (!at || at.gid === null || at.gid === undefined) return text;
+  const row = key && at.rows ? at.rows[key] : null;
+  return '=HYPERLINK("#gid=' + at.gid + (row ? '&range=D' + row : '') + '","' + String(text).replace(/"/g, '""') + '")';
+}
 function todayOffers_(g, r, title, from, to) {
-  const S = TODAY, d = dupData_(from, to), msg = msgAccounts_(), camps = [];
-  ['META', 'TIKTOK'].forEach(p => d[p].camps.forEach(c => { if (c.name && !msg.has(String(c.acc)) && (c.sum.spend > 0 || c.sum.utm > 0)) camps.push(c); }));
-  const zero = () => ({ spend: 0, orders: 0, rev: 0, n: 0 }), add = (t, c) => { t.spend += c.sum.spend; t.orders += c.sum.utm; t.rev += c.sum.rev; t.n++; };
+  const S = TODAY, msg = msgAccounts_(), camps = [], at = todayOfferRows_(), cells = [];
+  // Every day the sheet has, read once (the same full read Meta Campaigns does), so the overall numbers cost one pass.
+  rawRows_(APP.T.ADS, ADS_HEADERS.length);
+  if (ss_().getSheetByName(APP.T.ORDERS)) rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length);
+  const d = dupData_(TODAY_OFFERS.START, to), spent = new Set();
+  recentRows_(APP.T.ADS, ADS_HEADERS.length, 1, asKey_, from).forEach(a => {
+    const day = asKey_(a[0]);
+    if (day >= from && day <= to && num_(a[10]) > 0 && a[4]) spent.add(a[1] + '|' + a[4]);
+  });
+  ['META', 'TIKTOK'].forEach(p => d[p].camps.forEach(c => {
+    if (c.name && !msg.has(String(c.acc)) && (c.on || spent.has(p + '|' + c.id)) && (c.sum.spend > 0 || c.sum.utm > 0)) camps.push(Object.assign(c, { plat: p }));
+  }));
+  const zero = () => ({ spend: 0, orders: 0, rev: 0, n: 0, list: [] });
+  const add = (t, c) => { t.spend += c.sum.spend; t.orders += c.sum.utm; t.rev += c.sum.rev; t.n++; t.list.push(c); };
   const groups = todayOfferWords_(), offers = groups.map(x => ({ name: x[0], t: zero() })), tests = new Map();
   camps.forEach(c => {
     const i = groups.findIndex(x => x[1].test(c.name));
@@ -304,28 +331,60 @@ function todayOffers_(g, r, title, from, to) {
   ['GROUP', 'CAMPAIGNS', 'AMOUNT SPENT', 'ORDERS (SHOPIFY UTM)', 'CPP', 'SHOPIFY ROAS', 'AOV']
     .forEach((h, i) => g.set(r, 1 + i, h, { bg: S.YELLOW, b: 'bold', al: 'center' }));
   r++;
-  const line = (name, t, color) => {
-    g.set(r, 2, name + (t.n ? ' (' + t.n + (t.n === 1 ? ' CAMPAIGN)' : ' CAMPAIGNS)') : ''), { wr: true, va: 'middle' });
-    g.set(r, 3, Math.round(t.spend * 100) / 100, { nf: S.MONEY, al: 'right', va: 'middle' });
-    g.set(r, 4, t.orders, { nf: S.COUNT, al: 'right', va: 'middle' });
-    g.set(r, 5, ratioOrBlank_(t.spend, t.orders, 2), { nf: S.MONEY, al: 'right', bg: S.METRIC, va: 'middle' });
-    g.set(r, 6, ratioOrBlank_(t.rev, t.spend, 2), { nf: S.RATIO, al: 'right', bg: S.METRIC, va: 'middle' });
-    g.set(r, 7, ratioOrBlank_(t.rev, t.orders, 2), { nf: S.MONEY, al: 'right', bg: S.METRIC, va: 'middle' });
+  // A row: the name (a link when key is a campaign), then its numbers. Every number of the group's row is bold.
+  const line = (text, key, t, head) => {
+    const st = { va: 'middle', b: head ? 'bold' : 'normal' };
+    if (key) cells.push({ r: r, c: 2, text: text, key: key });
+    g.set(r, 2, key ? todayOfferLink_(text, key, at) : text, Object.assign({}, st, key ? { fc: TODAY_OFFERS.LINK_FC } : {}));
+    g.set(r, 3, Math.round(t.spend * 100) / 100, Object.assign({ nf: S.MONEY, al: 'right' }, st));
+    g.set(r, 4, t.orders, Object.assign({ nf: S.COUNT, al: 'right' }, st));
+    g.set(r, 5, ratioOrBlank_(t.spend, t.orders, 2), Object.assign({ nf: S.MONEY, al: 'right', bg: S.METRIC }, st));
+    g.set(r, 6, ratioOrBlank_(t.rev, t.spend, 2), Object.assign({ nf: S.RATIO, al: 'right', bg: S.METRIC }, st));
+    g.set(r, 7, ratioOrBlank_(t.rev, t.orders, 2), Object.assign({ nf: S.MONEY, al: 'right', bg: S.METRIC }, st));
     r++;
+  };
+  const group = (name, t) => {
+    const label = name + ' (' + t.n + (t.n === 1 ? ' CAMPAIGN)' : ' CAMPAIGNS)'), key = c => c.plat + '|' + c.id;
+    line(label, t.n === 1 ? key(t.list[0]) : '', t, true);
+    if (t.n > 1) t.list.slice().sort((a, b) => b.sum.spend - a.sum.spend)
+      .forEach(c => line('↳ ' + c.name, key(c), { spend: c.sum.spend, orders: c.sum.utm, rev: c.sum.rev }, false));
   };
   const block = (label, color, list, empty) => {
     const first = r;
     if (!list.length) { g.set(r, 2, empty, { fc: '#6b7280', va: 'middle' }); g.merge(r, 2, 1, 6); r++; }
-    list.forEach(x => line(x.name, x.t, color));
+    list.forEach(x => group(x.name, x.t));
     g.set(first, 1, label, { bg: color, b: 'bold', al: 'center', va: 'middle' });
     for (let i = first + 1; i < r; i++) g.cell(i, 1).bg = color;
     if (r - first > 1) g.merge(first, 1, r - first, 1);
   };
   block('OFFERS', TODAY_OFFERS.OFFER, offers.filter(x => x.t.n > 0).sort((a, b) => b.t.spend - a.t.spend),
-    'مفيش كامبين عليها عرض صرفت في الفترة دي (الكلمات في Settings: offers.keywords)');
+    'مفيش كامبين عليها عرض شغالة أو صرفت النهارده (الكلمات في Settings: offers.keywords)');
   const testList = Array.from(tests.keys()).map(k => ({ name: k, t: tests.get(k) })).sort((a, b) => b.t.spend - a.t.spend);
-  block('NEW TESTING', TODAY_OFFERS.TEST, testList, 'مفيش كامبين في اسمها new testing أو new product صرفت في الفترة دي');
+  block('NEW TESTING', TODAY_OFFERS.TEST, testList, 'مفيش كامبين في اسمها new testing أو new product شغالة أو صرفت النهارده');
+  // The link cells, for todayOfferRelink_ when Meta Campaigns is drawn after Today.
+  const props = PropertiesService.getDocumentProperties();
+  props.setProperty(TODAY_OFFERS.CELLS, JSON.stringify(cells));
+  props.setProperty(TODAY_OFFERS.SIG, sha_(JSON.stringify(cells.map(x => todayOfferLink_(x.text, x.key, at)))));
   return r - 1;
+}
+/*
+ * After Meta Campaigns is drawn (its rows move with every draw and with the period in B2): the campaign links in Today's
+ * OFFERS & NEW TESTING table pointed again at the rows they have now, only when one of them changed.
+ */
+function todayOfferRelink_() {
+  const props = PropertiesService.getDocumentProperties(), sh = ss_().getSheetByName(APP.T.TODAY);
+  if (!sh) return;
+  let cells = [];
+  try { cells = JSON.parse(props.getProperty(TODAY_OFFERS.CELLS) || '[]'); } catch (e) { cells = []; }
+  if (!cells.length) return;
+  const at = todayOfferRows_(), links = cells.map(x => todayOfferLink_(x.text, x.key, at)), sig = sha_(JSON.stringify(links));
+  if (props.getProperty(TODAY_OFFERS.SIG) === sig) return;
+  cells.forEach((x, i) => {
+    if (x.r > sh.getLastRow()) return;
+    const cell = sh.getRange(x.r, x.c);
+    if (links[i].charAt(0) === '=') cell.setFormula(links[i]); else cell.setValue(links[i]);
+  });
+  props.setProperty(TODAY_OFFERS.SIG, sig);
 }
 
 /*
@@ -538,7 +597,7 @@ function writeToday_() {
   const shown = Utilities.formatDate(noon, 'UTC', 'dd-MMM-yyyy'), month = Utilities.formatDate(noon, 'UTC', 'MMM-yyyy');
   const gap = todayCardRows_(), cards = gap && todayCardsReady_(), view = cards ? todayCardCells_(g) : gap ? todayCardNote_(g) : null;
   let left = todayClosing_(g, today, sum, rows, gap) + 2;
-  try { left = todayOffers_(g, left, 'OFFERS & NEW TESTING — TODAY | ' + shown, today, today) + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
+  try { left = todayOffers_(g, left, 'OFFERS & NEW TESTING — OVERALL (من أول ما الكامبين بدأت لحد ' + shown + ')', today, today) + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
   todayCampaignWarning_(g, todayStockCover_(g, todayBalances_(g, left, today) + 1, today) + 1);
   let r = todaySlots_(g, 1, today) + 1;
   r = todayBenchmark_(g, r, today, shown) + 1;
