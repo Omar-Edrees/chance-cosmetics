@@ -13,7 +13,8 @@
  * ROAS = 1000 ÷ CPM × CTR × conversion × order value), and what to do about it.
  * Break-even ROAS: the product's break-even (Products tab) and the row's order value; else the store's (be.roas / costs in
  * Settings); else the account's 14-day ROAS.
- * On top, one line per ad account (and all of them): ROAS of the 3 days against the 7 and the 14, the campaigns that pulled
+ * On top, one line per ad account (and all of them), Meta then TikTok: the period's duplication (the platform's orders
+ * against Shopify's), then ROAS of the 3 days against the 7 and the 14, the campaigns that pulled
  * it down (each campaign's share of the change: its spend × (its ROAS − the account's ROAS of the 7 days) ÷ the account's
  * spend, so the shares add up to the change), and the campaigns to scale.
  *
@@ -112,13 +113,9 @@ function refreshMetaCamps_(force) {
     }
     setStatus_('MCAMP', (got.failed.length ? '⚠️ ماقدرتش أقرا: ' + got.failed.join('، ') : '✓') + ' — ' + got.rows.length + ' صف من Meta');
   }
-  // The period chosen in the tab, every update (its numbers move all day): Hook rate, frequency and content views.
+  // Hook rate, frequency and content views of every period of B2 (the chosen one every update: its numbers move all day).
   if (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000) {
-    const per = mcPeriod_(mcChoice_());
-    try {
-      const x = fetchMcPeriod_(per);
-      if (x.ok) propSetBig_(MCP.DATA, JSON.stringify({ from: per.from, to: per.to, at: nowText_(), by: x.by }));
-    } catch (e) { console.error('meta camps period: ' + errText_(e)); }
+    try { mcRefreshPeriods_(force); } catch (e) { console.error('meta camps period: ' + errText_(e)); }
   }
   // Every campaign's spend since it started, once a day (the stopped ones that were good their whole life).
   if (props.getProperty(MCP.LIFE_DAY) !== todayKey_() && (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000)) {
@@ -312,17 +309,35 @@ function mcBySpend_(a, b) { return (b.w[3].spend - a.w[3].spend) || (b.w[14].spe
 
 /* ---------- The tab: a period chosen in B2 (today by default), Meta then TikTok ---------- */
 
+/*
+ * PTAB: hidden, what Meta says for every period of B2 (Hook rate, frequency, content views), the chosen one every update
+ * and the others every PERIOD_MS. CTAB: hidden, every period's numbers of the tab ready to write, so a new choice in B2
+ * shows at once (mcApplyPeriod_). DATA: the property of 1.87 and before (one period), emptied on the first read.
+ */
 const MCP = {
   PERIODS: ['النهارده', 'إمبارح', 'آخر 3 أيام', 'آخر 7 أيام', 'آخر 14 يوم', 'الشهر ده'],
   DATA: 'MCAMP_PERIOD_DATA', LIFE: 'MCAMP_LIFE', LIFE_DAY: 'MCAMP_LIFE_DAY', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
+  PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000, SORT_BY: 2,
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
   NAME_COL: 4, TASK_COL: 22, ID_COL: 23,
-  WIDTHS: [120, 34, 60, 300, 140, 80, 70, 80, 80, 85, 75, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
-  LEGEND: '🟥 وقّفها (تحت التعادل)  🟧 وقعت (كانت كويسة ونزلت)  🟨 سيبها (حوالين التعادل)  🟩 زوّد (فوق التعادل بـ 20%)  🟦 رجّعها (واقفة وكانت كويسة)  ⬜ لسه بدري / واقفة / مسجات',
+  WIDTHS: [120, 30, 60, 300, 140, 80, 70, 80, 80, 85, 75, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
+  LEGEND: '🔴 وقّفها (تحت التعادل)  🟠 وقعت (كانت كويسة ونزلت)  🟡 سيبها (حوالين التعادل)  🟢 زوّد (فوق التعادل بـ 20%)  🔵 رجّعها (واقفة وكانت كويسة)  ⚪ لسه بدري / واقفة / مسجات',
+  /* المؤشر: a small circle of the decision's color, nothing else in the cell. */
+  DOT: { '🔴': '🔴', '🟠': '🟠', '🔁': '🔵', '🟢': '🟢', '🟡': '🟡', '⏳': '⚪', '💬': '⚪', '⏸': '⚪' },
   PRI: { '🔴': 1, '🟠': 2, '🔁': 4, '🟢': 4, '🟡': 3 }
 };
+const MCP_PERIOD_HEADERS = ['Period', 'From', 'To', 'Read at', 'Read ms', 'Key', 'Impressions', 'Reach', 'Video 3s', 'Content views'];
+const MCP_CACHE_HEADERS = ['Period', 'Row', 'Column', 'Cells'];
+
+/* A hidden tab of this file: hidden once (whoever shows it again keeps it shown). */
+function mcHide_(sh) {
+  const props = PropertiesService.getDocumentProperties(), k = 'MCAMP_HIDDEN_' + sh.getName();
+  if (props.getProperty(k)) return;
+  try { sh.hideSheet(); } catch (e) { /* مش مهم */ }
+  props.setProperty(k, '1');
+}
 
 /* The period chosen in B2 → {label, from, to}: every period but إمبارح ends today (so far). */
 function mcPeriod_(choice) {
@@ -348,30 +363,70 @@ function mcInsights_(reqs) {
   });
 }
 /*
- * What the sheet's own tabs don't have, for the chosen period, from Meta: impressions, reach (frequency), 3-second plays
- * (Hook rate) and content views (cost per content view), for every campaign, ad set and ad: {ok, by: {'c|id' / 's|id' / 'a|id': {imp, reach, v3, cv}}}.
+ * What the sheet's own tabs don't have, for these periods, from Meta: impressions, reach (frequency), 3-second plays
+ * (Hook rate) and content views (cost per content view), for every campaign, ad set and ad, all in one go:
+ * {period label: {'c|id' / 'a|id': {imp, reach, v3, cv}}}, only the periods Meta answered for.
  */
-function fetchMcPeriod_(per) {
+function fetchMcPeriods_(pers) {
   const reqs = [], what = [];
-  accounts_('META').forEach(a => MC.LEVELS.forEach(lv => {
+  pers.forEach(per => accounts_('META').forEach(a => MC.LEVELS.forEach(lv => {
     const ids = ['campaign_id'].concat(lv === 'campaign' ? [] : ['adset_id'], lv === 'ad' ? ['ad_id'] : []);
     reqs.push({ path: 'act_' + a.id + '/insights', params: { level: lv, time_range: JSON.stringify({ since: per.from, until: per.to }),
       fields: ids.join(',') + ',impressions,reach,actions', limit: 500 } });
-    what.push(lv);
-  }));
-  const by = {}, act = (list, types) => { const x = (list || []).find(a => types.indexOf(a.action_type) >= 0); return x ? num_(x.value) : 0; };
-  let ok = 0;
+    what.push({ per: per.label, lv: lv });
+  })));
+  const out = {}, act = (list, types) => { const x = (list || []).find(a => types.indexOf(a.action_type) >= 0); return x ? num_(x.value) : 0; };
   mcInsights_(reqs).forEach((list, i) => {
     if (!list) return;
-    ok++;
-    const lv = what[i];
+    const lv = what[i].lv, by = out[what[i].per] = out[what[i].per] || {};
     list.forEach(x => {
       const id = lv === 'campaign' ? x.campaign_id : lv === 'adset' ? x.adset_id : x.ad_id;
       if (id) by[lv.charAt(0) + '|' + id] = { imp: num_(x.impressions), reach: num_(x.reach), v3: act(x.actions, ['video_view']),
         cv: act(x.actions, ['offsite_conversion.fb_pixel_view_content', 'view_content', 'omni_view_content']) };
     });
   });
-  return { ok: ok > 0, by: by };
+  return out;
+}
+/* The hidden period tab: {period label: {from, to, at, ms, by, rows}}. */
+function mcPeriodData_() {
+  const out = {};
+  if (!ss_().getSheetByName(MCP.PTAB)) return out;
+  rawRows_(MCP.PTAB, MCP_PERIOD_HEADERS.length).forEach(r => {
+    const label = String(r[0]);
+    if (MCP.PERIODS.indexOf(label) < 0) return;
+    const p = out[label] = out[label] || { from: asKey_(r[1]) || String(r[1]), to: asKey_(r[2]) || String(r[2]), at: String(r[3]), ms: num_(r[4]), by: {}, rows: [] };
+    p.rows.push(r);
+    if (r[5]) p.by[String(r[5])] = { imp: num_(r[6]), reach: num_(r[7]), v3: num_(r[8]), cv: num_(r[9]) };
+  });
+  return out;
+}
+/*
+ * EXT.live: Meta's numbers of every period of B2, so any choice shows them at once: the chosen period every update, the
+ * others when their read is older than an hour (or their days moved). force = all of them (the menu button).
+ */
+function mcRefreshPeriods_(force) {
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty(MCP.DATA + '_N')) { propSetBig_(MCP.DATA, ''); props.deleteProperty(MCP.DATA + '_N'); }
+  const have = mcPeriodData_(), choice = mcChoice_(), now = Date.now();
+  const due = MCP.PERIODS.map(mcPeriod_).filter(p => {
+    const h = have[p.label];
+    return force || p.label === choice || !h || h.from !== p.from || h.to !== p.to || now - h.ms >= MCP.PERIOD_MS;
+  });
+  if (!due.length) return;
+  const got = fetchMcPeriods_(due), at = nowText_(), rows = [];
+  if (!Object.keys(got).length) return;
+  MCP.PERIODS.forEach(label => {
+    const p = due.find(x => x.label === label), by = got[label];
+    if (p && by) {
+      rows.push([label, p.from, p.to, at, now, '', 0, 0, 0, 0]); // read, even with nothing in it
+      Object.keys(by).forEach(k => rows.push([label, p.from, p.to, at, now, k, by[k].imp, by[k].reach, by[k].v3, by[k].cv]));
+    } else if (have[label]) have[label].rows.forEach(r => rows.push(r));
+  });
+  withLock_(() => {
+    const sh = ensureTab_(MCP.PTAB, MCP_PERIOD_HEADERS);
+    writeRows_(sh, rows, MCP_PERIOD_HEADERS.length, [1, 2, 3, 4, 6]);
+    mcHide_(sh);
+  });
 }
 /* Every Meta campaign's spend since it started (once a day): {id: {name, acc, spend}}, for the stopped ones that were good. */
 function fetchMcLife_() {
@@ -506,13 +561,15 @@ function mcLifeGood_(camps, prods) {
 }
 
 /*
- * EXT.views and B2: the tab. On top the period (B2) and what the colors mean, then a line per Meta account (its 3 days
- * against the 7 and the 14). Then Meta: the campaigns running now, the worst first, each with its ad sets and ads under
+ * EXT.views: the tab. On top the period (B2) and what the colors mean, then a line per Meta account and under them per
+ * TikTok account (each with all of them first): the period's platform orders, Shopify orders and duplication, then its
+ * 3 days against the 7 and the 14. Then Meta: the campaigns running now, the worst first, each with its ad sets and ads under
  * a +; under them the stopped ones that were good (the last 7 or 14 days, or their whole life), to bring back. Then TikTok
  * the same way. Every number of a row is for the period: spend, the platform's orders, Shopify's by UTM and the estimate
  * from DIRECT, the duplication, Shopify ROAS, AOV, conversion (Shopify orders ÷ link clicks), cost per content view, CPM,
- * CTR, Hook rate and frequency (cost per content view, Hook rate and frequency read from Meta for the period every update). The color (المؤشر), the
- * metric that dropped, the reason and what to do are the decision of the 3 days against the 7 and 14 before them (mcJudge_).
+ * CTR, Hook rate and frequency (cost per content view, Hook rate and frequency read from Meta for every period, mcRefreshPeriods_).
+ * المؤشر (a small colored circle), the metric that dropped, the reason and what to do are the decision of the 3 days
+ * against the 7 and 14 before them (mcJudge_). Every period's numbers go to a hidden cache tab too, for B2 (mcApplyPeriod_).
  * ➕ makes the row a task in Actions.
  * When the rows change, the old rows from the table down are deleted (every group with them) and the groups are made again,
  * with the ones that were open opened again.
@@ -528,18 +585,27 @@ function writeMetaCamps_() {
   const accName = id => { const a = accs.find(x => String(x.id) === String(id)); return a ? a.name || a.id : id; };
   const meta = mcJudgeAll_(tree.camps, prods, stock, budgets, msg);
   MC_LAST_ = { camps: tree.camps }; // for the Actions and Analysis tabs
-  const tt = hasTT ? mcTikTok_() : [];
-  mcJudgeAll_(tt, prods, stock, {}, new Set());
-  const choice = mcChoice_(), per = mcPeriod_(choice), dup = dupData_(per.from, per.to), look = new Map();
-  dup.META.camps.forEach(d => { const c = tree.camps.find(x => String(x.id) === String(d.id)); if (!c) mcMergeNew_(tree.camps, [d], d.acc, true); else mcMergeNew_(c.kids, d.kids, c.acc, false); });
-  ['META', 'TIKTOK'].forEach(p => { const walk = n => { look.set(p + '|' + n.level + '|' + n.id, n.sum); n.kids.forEach(walk); }; dup[p].camps.forEach(walk); });
-  let pdata = null;
-  try { pdata = JSON.parse(propGetBig_(MCP.DATA) || 'null'); } catch (e) { pdata = null; }
-  if (pdata && (pdata.from !== per.from || pdata.to !== per.to)) pdata = null;
+  const tt = hasTT ? mcTikTok_() : [], ttJ = mcJudgeAll_(tt, prods, stock, {}, new Set());
+  // Every period of B2 at once: the chosen one is drawn, and all of them wait in a hidden tab so a new choice shows at once.
+  // The rows are the same for every period (new ones that spent or brought an order in any of them), so they never move.
+  const choice = mcChoice_(), ci = MCP.PERIODS.indexOf(choice), pers = MCP.PERIODS.map(mcPeriod_), dups = pers.map(p => dupData_(p.from, p.to));
+  dups.forEach(dup => dup.META.camps.forEach(d => {
+    const c = tree.camps.find(x => String(x.id) === String(d.id));
+    if (!c) mcMergeNew_(tree.camps, [d], d.acc, true); else mcMergeNew_(c.kids, d.kids, c.acc, false);
+  }));
+  const looks = dups.map(dup => {
+    const look = new Map();
+    ['META', 'TIKTOK'].forEach(p => { const walk = n => { look.set(p + '|' + n.level + '|' + n.id, n.sum); n.kids.forEach(walk); }; dup[p].camps.forEach(walk); });
+    return look;
+  });
+  const pall = mcPeriodData_(), pdataOf = pi => { const x = pall[pers[pi].label]; return x && x.from === pers[pi].from && x.to === pers[pi].to ? x : null; };
 
   const g = todayGrid_(), wins = tree.wins, props = PropertiesService.getDocumentProperties(), readAt = Number(props.getProperty(MC.AT_KEY) || 0);
   const day = k => { const p = String(k || '').split('-').map(Number); return p.length === 3 ? Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'd MMM') : ''; };
   const span = k => (wins[k] ? day(wins[k].from) + ' لـ ' + day(wins[k].to) : '');
+  const fx = (v, d) => (typeof v === 'number' && isFinite(v) ? Math.round(v * Math.pow(10, d)) / Math.pow(10, d) : '');
+  const ratio = (a, b, x) => (b > 0 ? a / b * (x || 1) : null);
+  const dupBg = d => (d >= DUP.HIGH ? '#f4cccc' : d <= -DUP.HIGH ? '#fff2cc' : '#d9ead3');
   const dark = { bg: '#1f2937', fc: '#ffffff', b: 'bold' };
   g.width = W;
   g.set(1, 1, 'META & TIKTOK CAMPAIGNS — أرقام الفترة اللي في B2، والمؤشر (اللون) حكم آخر 3 أيام (' + span(3) + ') قدام الـ 7 (' + span(7) + ') والـ 14 يوم (' + span(14) + ') اللي قبلهم بـ Shopify ROAS' +
@@ -549,28 +615,30 @@ function writeMetaCamps_() {
   g.set(2, 1, 'الفترة', { bg: '#f3f4f6', b: 'bold' });
   g.set(2, 2, choice, { bg: '#fff2cc', b: 'bold', al: 'center' });
   g.merge(2, 2, 1, 3);
-  g.set(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
   g.merge(2, 5, 1, 2);
   g.set(2, 7, MCP.LEGEND, { fc: '#374151', b: 'bold' });
   g.merge(2, 7, 1, W - 6);
-  g.set(3, 1, 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
-    'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ شوبيفاي. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. Hook rate والفريكونسي و Cost / content view بيتقروا من Meta للفترة دي مع كل تحديث' +
-    (pdata ? ' (آخر قراية ' + pdata.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
-    'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', { fc: '#374151' });
   g.merge(3, 1, 1, W);
 
-  // The accounts card (Meta).
+  // The accounts cards: Meta, then TikTok. A line per account (and all of them): the period's duplication first, then
+  // ROAS of the 3 days against the 7 and the 14, who pulled it down and what to scale.
   let r = 5;
-  const cardHead = { bg: '#e8eefc', b: 'bold', al: 'center' };
-  g.set(r, 1, 'الحساب', cardHead); g.set(r, 4, 'الرؤاس', cardHead); g.fill(r, 2, 2, cardHead); g.fill(r, 5, 2, cardHead);
-  ['صرف 3 أيام', 'أوردرات 3 أيام', 'رؤاس 3 أيام', 'رؤاس الـ 7 أيام قبلها', 'رؤاس الـ 14 يوم قبلها'].forEach((h, i) => g.set(r, 7 + i, h, cardHead));
-  g.set(r, 12, 'التغيير عن الـ 7', cardHead); g.set(r, 13, 'اللي موقّع الرؤس', cardHead); g.fill(r, 14, 6, cardHead);
-  g.merge(r, 13, 1, 7);
-  g.set(r, 20, 'تقدر تزوّد على', cardHead); g.fill(r, 21, 1, cardHead);
-  g.merge(r, 20, 1, 2);
-  r++;
-  const card = (label, camps) => {
-    const w = meta.accSum(camps), s3 = mcStats_(w[3]), s7 = mcStats_(w[7]), s14 = mcStats_(w[14]);
+  const cardHead = { bg: '#e8eefc', b: 'bold', al: 'center', wr: true, va: 'middle' }, pcards = [];
+  const cardHeader = (word, plat) => {
+    g.set(r, 1, 'حسابات ' + word, cardHead); g.fill(r, 2, 2, cardHead);
+    g.set(r, 4, 'أوردرات ' + word + ' (الفترة)', cardHead);
+    g.set(r, 5, 'أوردرات شوبيفاي (الفترة' + (plat === 'META' ? '، UTM + تقديري)' : '، UTM)'), cardHead);
+    g.set(r, 6, 'الدوبليكيشن', cardHead);
+    g.set(r, 7, 'الرؤاس', cardHead);
+    ['صرف 3 أيام', 'أوردرات 3 أيام', 'رؤاس 3 أيام', 'رؤاس الـ 7 أيام قبلها', 'رؤاس الـ 14 يوم قبلها'].forEach((h, i) => g.set(r, 8 + i, h, cardHead));
+    g.set(r, 13, 'التغيير عن الـ 7', cardHead); g.set(r, 14, 'اللي موقّع الرؤاس', cardHead); g.fill(r, 15, 6, cardHead);
+    g.merge(r, 14, 1, 7);
+    g.set(r, 21, 'تقدر تزوّد على', cardHead); g.fill(r, 22, 1, cardHead);
+    g.merge(r, 21, 1, 2);
+    r++;
+  };
+  const card = (label, camps, J, plat, ids) => {
+    const w = J.accSum(camps), s3 = mcStats_(w[3]), s7 = mcStats_(w[7]), s14 = mcStats_(w[14]);
     const R = typeof s7.roas === 'number' ? s7.roas : s14.roas, S = s3.spend;
     const ch = typeof s3.roas === 'number' && R > 0 ? s3.roas / R - 1 : null;
     const isMsg = camps.length > 0 && camps.every(c => msg.has(String(c.acc)));
@@ -579,57 +647,45 @@ function writeMetaCamps_() {
       .map(c => ({ c: c, v: c.w[3].spend * ((mcStats_(c.w[3]).roas || 0) - R) / S })).filter(x => x.v <= -0.01).sort((a, b) => a.v - b.v).slice(0, 3) : [];
     const up = camps.filter(c => c.verdict.code === '🟢').sort((a, b) => mcStats_(b.w[3]).roas - mcStats_(a.w[3]).roas).slice(0, 3);
     const back = camps.filter(c => c.verdict.code === '🔁').slice(0, 2);
-    g.set(r, 1, label, { b: 'bold' });
+    g.set(r, 1, label, { b: 'bold', va: 'middle' });
     g.merge(r, 1, 1, 3);
-    g.set(r, 4, state, { al: 'center', bg: isMsg ? MC.BG['💬'] : ch === null ? null : ch <= -0.1 ? '#f4cccc' : ch >= 0.1 ? '#d9ead3' : null });
-    [S, s3.orders, s3.roas, s7.roas, s14.roas].forEach((v, i) => g.set(r, 7 + i, typeof v === 'number' ? (i < 2 ? Math.round(v) : round2_(v)) : '',
-      { nf: i < 2 ? '#,##0' : '0.00', al: 'center' }));
-    g.set(r, 12, ch === null ? '' : Math.round(ch * 1000) / 1000, { nf: '+0%;-0%;0%', al: 'center', fc: ch === null || isMsg ? '#000000' : ch < 0 ? '#cc0000' : '#38761d', b: 'bold' });
+    pcards.push({ r: r, plat: plat, ids: ids, isMsg: isMsg }); // the period's duplication (4 to 6): paint
+    g.set(r, 7, state, { al: 'center', va: 'middle', bg: isMsg ? MC.BG['💬'] : ch === null ? null : ch <= -0.1 ? '#f4cccc' : ch >= 0.1 ? '#d9ead3' : null });
+    [S, s3.orders, s3.roas, s7.roas, s14.roas].forEach((v, i) => g.set(r, 8 + i, typeof v === 'number' ? (i < 2 ? Math.round(v) : round2_(v)) : '',
+      { nf: i < 2 ? '#,##0' : '0.00', al: 'center', va: 'middle' }));
+    g.set(r, 13, ch === null ? '' : Math.round(ch * 1000) / 1000, { nf: '+0%;-0%;0%', al: 'center', va: 'middle', fc: ch === null || isMsg ? '#000000' : ch < 0 ? '#cc0000' : '#38761d', b: 'bold' });
     // One campaign a line (a cell with a lot in it is never one long line), at most 3.
-    g.set(r, 13, isMsg ? 'كامبينات مسجات: مش بيتحكم عليها بـ Shopify ROAS' : drag.length ? drag.map(x => x.c.name + ' (' + (Math.round(x.v * 100) / 100) + ')').join('\n') : ch !== null && ch < 0 ? 'نزول خفيف في كذا كامبين' : '—', { wr: true, va: 'middle' });
-    g.merge(r, 13, 1, 7);
-    g.set(r, 20, up.map(c => c.name + ' (' + round2_(mcStats_(c.w[3]).roas) + ')').concat(back.map(c => '🔁 ' + c.name)).join('\n') || '—', { wr: true, va: 'middle' });
-    g.merge(r, 20, 1, 2);
+    g.set(r, 14, isMsg ? 'كامبينات مسجات: مش بيتحكم عليها بـ Shopify ROAS' : drag.length ? drag.map(x => x.c.name + ' (' + (Math.round(x.v * 100) / 100) + ')').join('\n') : ch !== null && ch < 0 ? 'نزول خفيف في كذا كامبين' : '—', { wr: true, va: 'middle' });
+    g.merge(r, 14, 1, 7);
+    g.set(r, 21, up.map(c => c.name + ' (' + round2_(mcStats_(c.w[3]).roas) + ')').concat(back.map(c => '🔁 ' + c.name)).join('\n') || '—', { wr: true, va: 'middle' });
+    g.merge(r, 21, 1, 2);
     r++;
   };
-  if (Object.keys(meta.byAcc).length > 1) card('كل حسابات Meta', tree.camps);
-  Object.keys(meta.byAcc).sort((a, b) => String(accName(a)).localeCompare(String(accName(b)))).forEach(id => card(accName(id), meta.byAcc[id]));
-  if (!tree.camps.length) { g.set(r, 1, 'مفيش كامبينات Meta صرفت في آخر 17 يوم، أو لسه ماتقريتش من Meta', { fc: '#6b7280' }); r++; }
+  const cards = (plat, word, camps, J) => {
+    cardHeader(word, plat);
+    const ids = Object.keys(J.byAcc).sort((a, b) => String(accName(a)).localeCompare(String(accName(b))));
+    if (ids.length > 1) card('كل حسابات ' + word, camps, J, plat, null);
+    ids.forEach(id => card(accName(id), J.byAcc[id], J, plat, new Set([String(id)])));
+    if (!camps.length) { g.set(r, 1, 'مفيش كامبينات ' + word + ' صرفت في آخر 17 يوم' + (plat === 'META' ? '، أو لسه ماتقريتش من Meta' : ''), { fc: '#6b7280' }); r++; }
+  };
+  cards('META', 'Meta', tree.camps, meta);
+  if (hasTT) cards('TIKTOK', 'TikTok', tt, ttJ);
   r++;
 
   // The tables: a band, the header, the running campaigns with their ad sets and ads under them, then the stopped good ones.
-  const head = r - 1, first = r, ids = [], tasks = [];
-  const fx = (v, d) => (typeof v === 'number' && isFinite(v) ? Math.round(v * Math.pow(10, d)) / Math.pow(10, d) : '');
-  const ratio = (a, b, x) => (b > 0 ? a / b * (x || 1) : null);
+  const head = r - 1, first = r, ids = [], tasks = [], prows = [];
   const optOf = m => (/^CPM/.test(m) ? 'CPM' : /^CTR/.test(m) ? 'CTR' : /^التحويل/.test(m) ? 'التحويل' : /^متوسط الأوردر/.test(m) ? 'AOV' : /^صفر/.test(m) ? 'الأوردرات في اليوم' : 'Shopify ROAS');
   const band = (text, bg) => { g.set(r, 1, text, { bg: bg, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: bg }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; };
   const header = () => { MCP.HEADERS.forEach((h, i) => g.set(r, 1 + i, h, { bg: '#fff200', b: 'bold', al: 'center', wr: true, va: 'middle' })); ids.push(['#' + r, 0, 0]); r++; };
   const line = (n, depth, plat, camp) => {
-    const v = n.verdict, s = look.get(plat + '|' + n.level + '|' + n.id) || dupZero_(), x = plat === 'META' && pdata ? pdata.by[n.level.charAt(0) + '|' + n.id] : null;
-    const st = depth === 0 ? { b: 'bold', bg: '#f9fafb', va: 'middle' } : depth === 1 ? { va: 'middle' } : { fc: '#4b5563', va: 'middle' };
-    const num = (c, val, nf, extra) => g.set(r, c, val, Object.assign({}, st, { nf: nf, al: 'center' }, extra || {}));
-    const shop = s.utm + (plat === 'META' ? s.direct : 0), dupR = shop > 0 ? (s.pixel - shop) / shop : null;
+    const v = n.verdict, st = depth === 0 ? { b: 'bold', bg: '#f9fafb', va: 'middle' } : depth === 1 ? { va: 'middle' } : { fc: '#4b5563', va: 'middle' };
     const parts = String(v.reason || '').split(' ← '), why = parts[0], todo = parts.length > 1 ? parts.slice(1).join(' ← ') : v.word;
     g.set(r, 1, depth === 0 ? accName(n.acc) : '', st);
-    g.set(r, 2, '', { bg: MC.BG[v.code] });
+    g.set(r, 2, MCP.DOT[v.code] || '', Object.assign({}, st, { b: 'normal', al: 'center' }));
     g.set(r, 3, n.active ? 'شغالة' : 'واقفة', Object.assign({}, st, { al: 'center', fc: n.active ? '#38761d' : '#6b7280' }));
     g.set(r, 4, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
     g.set(r, 5, n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
-    num(6, Math.round(s.spend), '#,##0');
-    num(7, s.pixel, '0');
-    num(8, s.utm, '0');
-    num(9, plat === 'META' ? fx(s.direct, 1) : '', '0.0');
-    if (dupR !== null) num(10, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupR >= DUP.HIGH ? '#f4cccc' : dupR <= -DUP.HIGH ? '#fff2cc' : '#d9ead3' });
-    else num(10, s.pixel > 0 ? 'مفيش في شوبيفاي' : '', '@', s.pixel > 0 ? { bg: '#f4cccc' } : {});
-    const roas = ratio(s.rev, s.spend), T = n.target && n.target.v;
-    num(11, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
-    num(12, fx(ratio(s.rev, s.utm), 0), '#,##0');
-    num(13, fx(ratio(s.utm, s.clicks), 4), '0.00%');
-    num(14, x ? fx(ratio(s.spend, x.cv), 2) : '', '#,##0.00');
-    num(15, fx(ratio(s.spend, s.imp, 1000), 1), '#,##0.0');
-    num(16, fx(ratio(s.clicks, s.imp), 4), '0.00%');
-    num(17, x ? fx(ratio(x.v3, x.imp), 4) : '', '0.0%');
-    num(18, x ? fx(ratio(x.imp, x.reach), 2) : '', '0.00');
+    prows.push({ r: r, n: n, plat: plat, st: st }); // the period's numbers (6 to 18): paint
     g.set(r, 19, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
     g.set(r, 20, why, Object.assign({}, st, { wr: true }));
     g.set(r, 21, todo, Object.assign({}, st, { wr: true, b: 'bold' }));
@@ -639,13 +695,15 @@ function writeMetaCamps_() {
     ids.push([plat + '|' + n.level + '|' + n.id, depth, n.kids ? n.kids.length : 0]);
     r++;
   };
+  const sortLook = looks[MCP.SORT_BY];
   const table = (plat, label, camps, extra) => {
     const run = camps.filter(c => c.active), good = camps.filter(c => !c.active && c.verdict.code === '🔁').concat(extra || []);
     band(label + ' — الكامبينات الشغالة دلوقتي (' + run.length + ')', plat === 'META' ? '#1d4ed8' : '#111827');
     header();
     const draw = c => { line(c, 0, plat, c.name); c.kids.forEach(s => { line(s, 1, plat, c.name); s.kids.forEach(a => line(a, 2, plat, c.name)); }); };
+    // The order doesn't follow B2 (the rows stay put when it changes): the decision, then the most spend in the last 3 days.
     run.sort((a, b) => (MC.ORDER[a.verdict.code] - MC.ORDER[b.verdict.code]) ||
-      ((look.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (look.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(draw);
+      ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(draw);
     if (!run.length) { g.set(r, 1, 'مفيش كامبينات ' + label + ' شغالة دلوقتي', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
     band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر 7 أو 14 يوم' + (plat === 'META' ? ' أو طول عمرها' : '') + '): لو وقفتها بالغلط رجّعها (' + good.length + ')', '#0e7490');
     good.forEach(draw);
@@ -654,6 +712,65 @@ function writeMetaCamps_() {
   };
   if (hasMeta) table('META', 'META', tree.camps, mcLifeGood_(tree.camps, prods));
   if (hasTT) table('TIKTOK', 'TIKTOK', tt);
+
+  // Everything that changes with B2, for period pi: put(row, column, value, style). The dates (row 2), the note (row 3),
+  // the cards' duplication and every row's numbers. Each row's cells are next to each other (mcApplyPeriod_ writes them so).
+  const cardCells = (c, dup, put) => {
+    const st = { al: 'center', va: 'middle' }, P = dup[c.plat], M = c.plat === 'META';
+    if (c.isMsg) { [4, 5, 6].forEach(k => put(c.r, k, '—', Object.assign({ fc: '#6b7280' }, st))); return; }
+    let pix = 0, shop = 0;
+    const add = (s, sign) => { pix += sign * s.pixel; shop += sign * (s.utm + (M ? s.direct : 0)); };
+    // All of them = the platform's total (like Today's META TOTAL), without the messages account.
+    if (c.ids) P.camps.forEach(x => { if (c.ids.has(String(x.acc))) add(x.sum, 1); });
+    else { add(P.all, 1); P.camps.forEach(x => { if (M && msg.has(String(x.acc))) add(x.sum, -1); }); }
+    const dupR = shop > 0.05 ? (pix - shop) / shop : null;
+    put(c.r, 4, Math.round(pix), Object.assign({ nf: '#,##0' }, st));
+    put(c.r, 5, fx(shop, 1), Object.assign({ nf: '#,##0' }, st));
+    if (dupR !== null) put(c.r, 6, fx(dupR, 3), Object.assign({ nf: '+0%;-0%;0%', b: 'bold', bg: dupBg(dupR) }, st));
+    else put(c.r, 6, pix > 0 ? 'مفيش في شوبيفاي' : '', Object.assign({ nf: '@' }, st, pix > 0 ? { bg: '#f4cccc' } : {}));
+  };
+  const rowCells = (x, look, pd, put) => {
+    const n = x.n, plat = x.plat, s = look.get(plat + '|' + n.level + '|' + n.id) || dupZero_(), m = plat === 'META' && pd ? pd.by[n.level.charAt(0) + '|' + n.id] : null;
+    const num = (c, val, nf, extra) => put(x.r, c, val, Object.assign({}, x.st, { nf: nf, al: 'center' }, extra || {}));
+    const shop = s.utm + (plat === 'META' ? s.direct : 0), dupR = shop > 0 ? (s.pixel - shop) / shop : null;
+    num(6, Math.round(s.spend), '#,##0');
+    num(7, s.pixel, '0');
+    num(8, s.utm, '0');
+    num(9, plat === 'META' ? fx(s.direct, 1) : '', '0.0');
+    if (dupR !== null) num(10, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupBg(dupR) });
+    else num(10, s.pixel > 0 ? 'مفيش في شوبيفاي' : '', '@', s.pixel > 0 ? { bg: '#f4cccc' } : {});
+    const roas = ratio(s.rev, s.spend), T = n.target && n.target.v;
+    num(11, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
+    num(12, fx(ratio(s.rev, s.utm), 0), '#,##0');
+    num(13, fx(ratio(s.utm, s.clicks), 4), '0.00%');
+    num(14, m ? fx(ratio(s.spend, m.cv), 2) : '', '#,##0.00');
+    num(15, fx(ratio(s.spend, s.imp, 1000), 1), '#,##0.0');
+    num(16, fx(ratio(s.clicks, s.imp), 4), '0.00%');
+    num(17, m ? fx(ratio(m.v3, m.imp), 4) : '', '0.0%');
+    num(18, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
+  };
+  const paint = (pi, put) => {
+    const per = pers[pi], pd = pdataOf(pi);
+    put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
+    put(3, 1, 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
+      'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ شوبيفاي، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
+      (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
+      'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', { fc: '#374151' });
+    pcards.forEach(c => cardCells(c, dups[pi], put));
+    prows.forEach(x => rowCells(x, looks[pi], pd, put));
+  };
+  paint(ci, (row, col, v, style) => g.set(row, col, v, style));
+  // Every period, ready to write: a line per row and period, its cells from the first column [value, format, background, color, bold].
+  const cache = [];
+  pers.forEach((p, pi) => {
+    const byRow = new Map();
+    paint(pi, (row, col, v, style) => {
+      const s = Object.assign({ bg: null, fc: '#000000', b: 'normal', nf: 'General' }, style || {});
+      if (!byRow.has(row)) byRow.set(row, []);
+      byRow.get(row).push([col, v === null || v === undefined ? '' : v, s.nf, s.bg, s.fc, s.b]);
+    });
+    byRow.forEach((cells, row) => { cells.sort((a, b) => a[0] - b[0]); cache.push([pi, row, cells[0][0], JSON.stringify(cells.map(x => x.slice(1)))]); });
+  });
 
   // Draw: when the rows changed, or the + / − on the sheet aren't what was drawn last time, every row from the table down is
   // deleted (and every group with it) and the groups are made again from zero, so they can never pile up on old ones.
@@ -684,6 +801,13 @@ function writeMetaCamps_() {
   try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
   const drew = writeGrid_(sh, g);
   sh.getRange('B2').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MCP.PERIODS, true).setAllowInvalid(false).build());
+  const csh = ensureTab_(MCP.CTAB, MCP_CACHE_HEADERS);
+  writeRows_(csh, cache, MCP_CACHE_HEADERS.length, [4]);
+  mcHide_(csh);
+  props.setProperty(MCP.CACHE, JSON.stringify({ day: todayKey_(), sig: sig }));
+  // The widths every time (a narrow المؤشر column even when the rest is the same), and the ID column hidden.
+  MCP.WIDTHS.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.hideColumns(MCP.ID_COL);
   if (!drew && same) return;
   if (!same) {
     try { sh.setRowGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE); } catch (e) { /* قديم */ }
@@ -708,19 +832,44 @@ function writeMetaCamps_() {
     i = k;
   }
   sh.getRange(3, 1, 1, W).setWrap(true);
-  sh.setFrozenColumns(MCP.NAME_COL);
-  MCP.WIDTHS.forEach((w, i) => sh.setColumnWidth(i + 1, w));
-  sh.hideColumns(MCP.ID_COL);
+  // Freezing the first 4 columns fails while a title merged across the whole width crosses them: then nothing is frozen.
+  try { sh.setFrozenColumns(MCP.NAME_COL); } catch (e) { /* عنوان مدموج على العرض كله */ }
 }
 
 /*
- * EXT.edit: the period in B2 draws the tab again at once (Hook rate, frequency and cost per content view of a new period
- * come with the next update); ➕ next to a row makes it a task in Actions (what to do and the campaign, the campaign and
- * the metric to optimize filled in).
+ * B2 changed: every number of the new period is in the hidden cache tab (drawn with the tab), so it's written right away,
+ * a few ranges and no reads from Meta or the big tabs (the edit trigger has 30 seconds). false = the cache isn't for the
+ * tab as it is now (a new day, or the rows changed since): then the tab is drawn from zero.
+ */
+function mcApplyPeriod_() {
+  const props = PropertiesService.getDocumentProperties(), sh = ss_().getSheetByName(MC.TAB), csh = ss_().getSheetByName(MCP.CTAB);
+  let meta = null, grp = null;
+  try { meta = JSON.parse(props.getProperty(MCP.CACHE) || 'null'); grp = JSON.parse(props.getProperty(MC.GROUPS) || 'null'); } catch (e) { return false; }
+  const pi = MCP.PERIODS.indexOf(mcChoice_());
+  if (!sh || !csh || !meta || !grp || meta.sig !== grp.sig || meta.day !== todayKey_() || pi < 0 || csh.getLastRow() < 2) return false;
+  const rows = csh.getRange(2, 1, csh.getLastRow() - 1, MCP_CACHE_HEADERS.length).getValues().filter(x => x[0] !== '' && Number(x[0]) === pi)
+    .map(x => ({ r: Number(x[1]), c: Number(x[2]), cells: JSON.parse(String(x[3])) })).sort((a, b) => a.r - b.r);
+  if (!rows.length) return false;
+  for (let i = 0; i < rows.length;) {
+    let k = i + 1;
+    while (k < rows.length && rows[k].r === rows[k - 1].r + 1 && rows[k].c === rows[i].c && rows[k].cells.length === rows[i].cells.length) k++;
+    const block = rows.slice(i, k), pick = j => block.map(x => x.cells.map(y => y[j]));
+    sh.getRange(block[0].r, block[0].c, block.length, block[0].cells.length).setNumberFormats(pick(1)).setValues(pick(0))
+      .setBackgrounds(pick(2)).setFontColors(pick(3)).setFontWeights(pick(4));
+    i = k;
+  }
+  props.deleteProperty('GH_' + MC.TAB); // the next draw writes the whole page again
+  return true;
+}
+
+/*
+ * EXT.edit: the period in B2 shows at once, every number of it (Hook rate, frequency and cost per content view too), from
+ * the cache of the last drawing (mcApplyPeriod_), else the tab is drawn again; ➕ next to a row makes it a task in Actions
+ * (what to do and the campaign, the campaign and the metric to optimize filled in).
  */
 function mcEdit_(name, a1) {
   if (name !== MC.TAB) return;
-  if (a1 === 'B2') { writeMetaCamps_(); return; }
+  if (a1 === 'B2') { if (!mcApplyPeriod_()) writeMetaCamps_(); return; }
   const m = String(a1).match(/^([A-Z]+)(\d+)$/), col = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.charAt(MCP.TASK_COL - 1);
   if (!m || m[1] !== col) return;
   const sh = tab_(MC.TAB), row = Number(m[2]);
