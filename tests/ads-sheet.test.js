@@ -2373,6 +2373,16 @@ function fakeTikTok(e, opt) {
       return ok({ list: JSON.parse(q.advertiser_ids).map(id => ({ advertiser_id: id, name: 'TT', balance: o.balance === undefined ? 450.75 : o.balance,
         currency: 'EGP', status: o.status || 'STATUS_ENABLE' })) });
     }
+    if (/campaign\/status\/update\//.test(url)) { // الكتابة الوحيدة: ON / OFF
+      const b = JSON.parse(p.payload);
+      (o.posts = o.posts || []).push(b);
+      return o.refuse ? { getResponseCode: () => 200, getContentText: () => JSON.stringify({ code: 40001, message: o.refuse }) } : ok({ campaign_ids: b.campaign_ids });
+    }
+    if (/\/(campaign|adgroup)\/get\//.test(url)) { // الحالة والميزانيات
+      const camp = /\/campaign\/get\//.test(url), ids = JSON.parse(q.filtering).campaign_ids;
+      const list = (camp ? o.camps : o.groups) || [];
+      return ok({ list: list.filter(x => ids.indexOf(x.campaign_id) >= 0), page_info: { page: 1, total_page: 1 } });
+    }
     if (/\/ad\/get\//.test(url)) {
       const ids = JSON.parse(q.filtering).ad_ids;
       return ok({ list: ids.map(id => ({ ad_id: id, landing_page_url: (o.links || {})[id] || '' })), page_info: { page: 1, total_page: 1 } });
@@ -2500,6 +2510,49 @@ test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة 
   sh.getRange('B2').setValue('آخر 7 أيام');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   assert.deepEqual(v()[at(mi, 'Camp')].slice(7, 10), [1300, 6, 3], 'إمبارح داخل: إعلان 111 (2) وأوردر 8');
+});
+
+test('Meta Campaigns: نفس زرار ON / OFF لكامبينات TikTok (بوب اب الأول، وبعدين campaign/status/update)، والميزانية اليومية من TikTok', () => {
+  const probe = env(), today = probe.c.todayKey_();
+  const e = env({ orderHead: FLOW_HEAD, orders: [], ads: { [A1]: [] } });
+  e.user.TIKTOK_TOKEN = 'TTTOKEN';
+  const o = { rows: [{ day: today, ad: '9001', spend: 150, buys: 3 }],
+    camps: [{ campaign_id: 'TC1', operation_status: 'ENABLE', budget: 0, budget_mode: 'BUDGET_MODE_INFINITE' }],
+    groups: [{ adgroup_id: 'TG1', campaign_id: 'TC1', operation_status: 'ENABLE', budget: 250, budget_mode: 'BUDGET_MODE_DAY' }] };
+  fakeTikTok(e, o);
+  e.c.setupAll();
+  e.c.liveTick(); e.c.liveTick();
+  const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
+  const ti = v().findIndex(r => /^TIKTOK — الكامبينات الشغالة/.test(String(r[0])));
+  const tt = v().findIndex((r, i) => i > ti && String(r[4]).trim() === 'TT Camp') + 1;
+  assert.ok(ti > 0 && tt > 0, 'كامبين TikTok في الجدول');
+  const adv = JSON.parse(e.c.propGetBig_('MCAMP_TT_STATE')).adv.TC1;
+  assert.ok(adv, 'الحساب بتاعها اتعرف');
+  // الميزانية على الأد جروب: الكامبين مجموعها رمادي، والأد جروب ميزانيته
+  assert.deepEqual([v()[tt - 1][3], v()[tt - 1][6], v()[tt][6]], [true, 250, 250]);
+  assert.equal(sh.attr(tt, 7).fc, '#6b7280');
+  const asked = [];
+  let say = 'NO';
+  e.c.SpreadsheetApp.getUi = () => ({ alert: (title, text, b) => { asked.push([title, text, b]); return say; }, ButtonSet: { YES_NO: 'YES_NO' }, Button: { YES: 'YES', NO: 'NO' } });
+  const click = value => {
+    sh.getRange(tt, 4).setValue(value);
+    e.c.mcToggleEdit({ range: { getColumn: () => 4, getRow: () => tt, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => value } });
+  };
+  click(false);
+  assert.equal(o.posts, undefined, 'No: مفيش حاجة اتبعتت لـ TikTok');
+  assert.equal(sh.getRange(tt, 4).getValue(), true);
+  assert.match(asked[0][1], /^هتقفل الكامبين دي في TikTok دلوقتي:\n\nTT Camp\n.*\nالميزانية: 250 في اليوم\n\nهتوقف صرف على طول\. متأكد؟$/);
+  say = 'YES';
+  click(false);
+  assert.deepEqual(o.posts, [{ advertiser_id: adv, campaign_ids: ['TC1'], operation_status: 'DISABLE' }]);
+  assert.match(sh.attr(tt, 4).note, /^⏸ اتقفلت في TikTok من الشيت/);
+  assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_TT_STATE')).status.TC1, 'DISABLE');
+  // TikTok رفض (الأبليكيشن مالوش صلاحية): المربع بيرجع والسبب في النوت
+  o.refuse = 'No permission to operate campaign';
+  click(true);
+  assert.deepEqual(o.posts[1], { advertiser_id: adv, campaign_ids: ['TC1'], operation_status: 'ENABLE' });
+  assert.equal(sh.getRange(tt, 4).getValue(), false);
+  assert.match(sh.attr(tt, 4).note, /Campaign Management/);
 });
 
 test('Actions و Analysis: المهم بس في Actions بالأولوية، والتاسكات بقبل وبعد، والجداول الصغيرة فوق في Analysis والتفاصيل تحت + (والستوك + على كل منتج)', () => {

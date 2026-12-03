@@ -106,7 +106,7 @@ function mcStatuses_() {
  * Throws Meta's message when it refuses.
  */
 function metaPost_(path, params, ask) {
-  if (!metaConfirm_(ask)) { const c = new Error('اتلغى: ماوافقتش على التغيير في Meta، فمااتبعتش حاجة.'); c.cancelled = true; throw c; }
+  if (!confirmAct_(ask)) { const c = new Error('اتلغى: ماوافقتش على التغيير في Meta، فمااتبعتش حاجة.'); c.cancelled = true; throw c; }
   const r = UrlFetchApp.fetch(metaUrl_(path, {}), { method: 'post', payload: params, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + metaToken_() } });
   let p = {};
   try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Meta رجعت رد مش مفهوم (HTTP ' + r.getResponseCode() + ').'); }
@@ -116,18 +116,79 @@ function metaPost_(path, params, ask) {
     throw new Error('التوكن مالوش صلاحية تغيير الكامبينات (ads_management). اعمل System User token فيه ads_management واربطه من المنيو: الإعدادات ← ربط توكن Meta.');
   throw new Error('Meta' + (e.code ? ' code ' + e.code : '') + ': ' + (e.error_user_msg || e.message || 'طلب فشل'));
 }
-/* The pop-up before a change in Meta: true only when "Yes" was pressed. */
-function metaConfirm_(ask) {
+/* The pop-up before a change in Meta or TikTok: true only when "Yes" was pressed. */
+function confirmAct_(ask) {
   if (!ask || !ask.text) return false;
   try {
     const ui = SpreadsheetApp.getUi();
-    return ui.alert(ask.title || 'تأكيد قبل التغيير في Meta', ask.text, ui.ButtonSet.YES_NO) === ui.Button.YES;
-  } catch (e) { console.log('metaConfirm_: ' + errText_(e)); return false; }
+    return ui.alert(ask.title || 'تأكيد قبل التغيير', ask.text, ui.ButtonSet.YES_NO) === ui.Button.YES;
+  } catch (e) { console.log('confirmAct_: ' + errText_(e)); return false; }
 }
 
 /*
- * Installable edit trigger (a simple onEdit can't call Meta): the ON / OFF box next to a Meta campaign in Meta Campaigns
- * turns the campaign on (ACTIVE) or off (PAUSED) in Meta right away. One box at a time; the row must still be the
+ * Every write to TikTok goes through here, after the same pop-up (ask = {title, text}): nothing is sent without "Yes".
+ * Returns data; throws TikTok's message when it refuses.
+ */
+function tiktokPost_(path, body, ask) {
+  if (!confirmAct_(ask)) { const c = new Error('اتلغى: ماوافقتش على التغيير في TikTok، فمااتبعتش حاجة.'); c.cancelled = true; throw c; }
+  const token = tiktokToken_();
+  if (!token) throw new Error('TikTok مش متربط. من المنيو: الإعدادات ← ربط TikTok.');
+  const r = UrlFetchApp.fetch(TT.BASE + path, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body),
+    muteHttpExceptions: true, headers: { 'Access-Token': token } });
+  let p = {};
+  try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('TikTok رجع رد مش مفهوم (HTTP ' + r.getResponseCode() + ').'); }
+  if (r.getResponseCode() < 300 && Number(p.code) === 0) return p.data || {};
+  const msg = String(p.message || 'طلب فشل');
+  throw new Error(/permission|scope|authori[sz]/i.test(msg)
+    ? 'الأبليكيشن بتاع TikTok مالوش صلاحية تغيير الكامبينات (Campaign Management). فعّلها للأبليكيشن في TikTok for Business واربط تاني من المنيو: الإعدادات ← ربط TikTok.'
+    : 'TikTok' + (p.code ? ' code ' + p.code : ' HTTP ' + r.getResponseCode()) + ': ' + msg);
+}
+
+/*
+ * TikTok campaigns of the last 17 days (the rows of the TikTok table): each one's status (ENABLE / DISABLE, for the
+ * ON / OFF box), its advertiser, and the daily budgets of the campaigns and their ad groups (a lifetime one negative,
+ * like Meta). An account that fails keeps what was read before. {status, adv, budgets}.
+ */
+function fetchTikTokStates_() {
+  const t = todayKey_(), byAcc = {};
+  dupData_(shiftKey_(t, -17), t).TIKTOK.camps.forEach(c => { (byAcc[String(c.acc)] = byAcc[String(c.acc)] || []).push(String(c.id)); });
+  const out = mcTtState_(), errors = [];
+  const budget = x => {
+    const b = num_(x.budget), mode = String(x.budget_mode || '');
+    return !(b > 0) || /INFINITE/.test(mode) ? 0 : /TOTAL/.test(mode) ? -b : b;
+  };
+  accounts_('TIKTOK').forEach(acc => {
+    const ids = byAcc[String(acc.id)] || [];
+    try {
+      for (let i = 0; i < ids.length; i += 100) {
+        const part = ids.slice(i, i + 100);
+        tiktokAll_('campaign/get/', { advertiser_id: acc.id, fields: ['campaign_id', 'operation_status', 'budget', 'budget_mode'],
+          filtering: { campaign_ids: part }, page_size: 100 }).forEach(c => {
+          const id = String(c.campaign_id);
+          out.status[id] = String(c.operation_status || ''); out.adv[id] = String(acc.id);
+          const b = budget(c); if (b) out.budgets[id] = b; else delete out.budgets[id];
+        });
+        tiktokAll_('adgroup/get/', { advertiser_id: acc.id, fields: ['adgroup_id', 'campaign_id', 'operation_status', 'budget', 'budget_mode'],
+          filtering: { campaign_ids: part }, page_size: 1000 }).forEach(g => {
+          const id = String(g.adgroup_id), b = budget(g);
+          if (b) out.budgets[id] = b; else delete out.budgets[id];
+        });
+      }
+    } catch (e) { errors.push((acc.name || acc.id) + ': ' + errText_(e)); }
+  });
+  if (errors.length) console.error('tiktok states: ' + errors.join(' | '));
+  return out;
+}
+/* The last TikTok states read (or set from the sheet): {status: {id: 'ENABLE' | 'DISABLE'}, adv: {id: advertiser}, budgets: {id: n}}. */
+function mcTtState_() {
+  let x = {};
+  try { x = JSON.parse(propGetBig_(MCP.TT_STATE) || '{}'); } catch (e) { x = {}; }
+  return { status: x.status || {}, adv: x.adv || {}, budgets: x.budgets || {} };
+}
+
+/*
+ * Installable edit trigger (a simple onEdit can't call Meta): the ON / OFF box next to a Meta or TikTok campaign in Meta
+ * Campaigns turns the campaign on (ACTIVE / ENABLE) or off (PAUSED / DISABLE) there right away. One box at a time; the row must still be the
  * campaign drawn there (its ID column), and a pop-up asks first (metaPost_): "No" puts the box back. Done: a note on the box and a message at the bottom. Refused: the box goes back
  * and the note says why. Written to Health ("ON / OFF من الشيت").
  */
@@ -145,34 +206,43 @@ function mcToggle_(sh, row, value) {
   try { map = JSON.parse(propGetBig_(MCP.TOGGLES) || '{}'); } catch (e) { map = {}; }
   const t = map[String(row)];
   if (!t || String(sh.getRange(row, MCP.ID_COL).getValue()) !== String(t.id)) return '';
-  const want = value ? 'ACTIVE' : 'PAUSED', cell = sh.getRange(row, MCP.TOGGLE_COL), toast = (m, title) => { try { ss_().toast(m, title, 8); } catch (e) { /* مش مهم */ } };
+  const tt = t.plat === 'TIKTOK', where = tt ? 'TikTok' : 'Meta', want = tt ? (value ? 'ENABLE' : 'DISABLE') : value ? 'ACTIVE' : 'PAUSED';
+  const cell = sh.getRange(row, MCP.TOGGLE_COL), toast = (m, title) => { try { ss_().toast(m, title, 8); } catch (e) { /* مش مهم */ } };
   const bud = Number(t.budget) || 0;
-  const ask = { title: value ? 'تشغيل كامبين في Meta' : 'قفل كامبين في Meta',
-    text: (value ? 'هتشغّل الكامبين دي في Meta دلوقتي:' : 'هتقفل الكامبين دي في Meta دلوقتي:') + '\n\n' + t.name +
+  const ask = { title: (value ? 'تشغيل كامبين في ' : 'قفل كامبين في ') + where,
+    text: (value ? 'هتشغّل الكامبين دي في ' : 'هتقفل الكامبين دي في ') + where + ' دلوقتي:' + '\n\n' + t.name +
       (t.acc ? '\nالحساب: ' + t.acc : '') + (bud ? '\nالميزانية: ' + Math.round(Math.abs(bud)).toLocaleString('en-US') + (bud < 0 ? ' (lifetime)' : ' في اليوم') : '') +
       '\n\n' + (value ? 'هتبدأ تصرف على طول.' : 'هتوقف صرف على طول.') + ' متأكد؟' };
   try {
-    metaPost_(t.id, { status: want }, ask);
-    const st = mcStatuses_();
-    st[String(t.id)] = want;
-    propSetBig_(MCP.STATUS, JSON.stringify(st));
-    const msg = (value ? '✅ اتشغلت' : '⏸ اتقفلت') + ' في Meta من الشيت ' + nowText_();
+    if (tt) {
+      tiktokPost_('campaign/status/update/', { advertiser_id: t.adv, campaign_ids: [String(t.id)], operation_status: want }, ask);
+      const x = mcTtState_();
+      x.status[String(t.id)] = want;
+      propSetBig_(MCP.TT_STATE, JSON.stringify(x));
+    } else {
+      metaPost_(t.id, { status: want }, ask);
+      const st = mcStatuses_();
+      st[String(t.id)] = want;
+      propSetBig_(MCP.STATUS, JSON.stringify(st));
+    }
+    const msg = (value ? '✅ اتشغلت' : '⏸ اتقفلت') + ' في ' + where + ' من الشيت ' + nowText_();
     cell.setNote(msg);
     setStatus_('MCAMP_TOGGLE', msg + ': ' + t.name);
     toast(t.name, value ? 'الكامبين اتشغلت ✅' : 'الكامبين اتقفلت ⏸');
     return want;
   } catch (e) {
     cell.setValue(!value);
-    if (e && e.cancelled) { cell.setNote('اتلغى ' + nowText_() + ': ماوافقتش، والكامبين زي ما هي في Meta.'); toast(t.name, 'اتلغى، ماتغيرش حاجة'); return ''; }
-    cell.setNote('ماتغيرتش في Meta: ' + errText_(e));
+    if (e && e.cancelled) { cell.setNote('اتلغى ' + nowText_() + ': ماوافقتش، والكامبين زي ما هي في ' + where + '.'); toast(t.name, 'اتلغى، ماتغيرش حاجة'); return ''; }
+    cell.setNote('ماتغيرتش في ' + where + ': ' + errText_(e));
     setStatus_('MCAMP_TOGGLE', '✗ ' + t.name + ': ' + errText_(e));
     toast(errText_(e), 'الكامبين ماتغيرتش ✗');
     return '';
   }
 }
-/* The edit trigger above exists when Meta is connected. have: the triggers' function names. */
+/* The edit trigger above exists when Meta or TikTok is connected. have: the triggers' function names. */
 function ensureMcToggleTrigger_(have) {
-  if (have.indexOf('mcToggleEdit') >= 0 || !PropertiesService.getUserProperties().getProperty('META_TOKEN')) return;
+  const up = PropertiesService.getUserProperties();
+  if (have.indexOf('mcToggleEdit') >= 0 || (!up.getProperty('META_TOKEN') && !up.getProperty('TIKTOK_TOKEN'))) return;
   ScriptApp.newTrigger('mcToggleEdit').forSpreadsheet(ss_()).onEdit().create();
 }
 
@@ -181,6 +251,9 @@ function ensureMcToggleTrigger_(have) {
  * every update. force = the menu button.
  */
 function refreshMetaCamps_(force) {
+  if (accounts_('TIKTOK').length && tiktokToken_() && (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000)) {
+    try { propSetBig_(MCP.TT_STATE, JSON.stringify(fetchTikTokStates_())); } catch (e) { console.error('tiktok states: ' + errText_(e)); }
+  }
   if (!accounts_('META').length) return false;
   const props = PropertiesService.getDocumentProperties(), at = Number(props.getProperty(MC.AT_KEY) || 0);
   const due = force || props.getProperty(MC.DAY_KEY) !== todayKey_() || Date.now() - at >= MC.EVERY_MS;
@@ -502,7 +575,7 @@ const MCP = {
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
   TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, TASK_COL: 24, ID_COL: 25,
   WIDTHS: [120, 30, 60, 60, 300, 140, 85, 80, 70, 80, 80, 85, 75, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
-  STATUS: 'MCAMP_STATUS', TOGGLES: 'MCAMP_TOGGLES',
+  STATUS: 'MCAMP_STATUS', TOGGLES: 'MCAMP_TOGGLES', TT_STATE: 'MCAMP_TT_STATE',
   LEGEND: '🔴 وقّفها (تحت التعادل)  🟠 وقعت (كانت كويسة ونزلت)  🟡 سيبها (حوالين التعادل)  🟢 زوّد (فوق التعادل بـ 20%)  🔵 رجّعها (واقفة وكانت كويسة)  ⚪ لسه بدري / واقفة / مسجات',
   /* المؤشر: a small circle of the decision's color, nothing else in the cell. */
   DOT: { '🔴': '🔴', '🟠': '🟠', '🔁': '🔵', '🟢': '🟢', '🟡': '🟡', '⏳': '⚪', '💬': '⚪', '⏸': '⚪' },
@@ -765,7 +838,7 @@ function writeMetaCamps_() {
   const accName = id => { const a = accs.find(x => String(x.id) === String(id)); return a ? a.name || a.id : id; };
   const meta = mcJudgeAll_(tree.camps, prods, stock, budgets, msg);
   MC_LAST_ = { camps: tree.camps }; // for the Actions and Analysis tabs
-  const tt = hasTT ? mcTikTok_() : [], ttJ = mcJudgeAll_(tt, prods, stock, {}, new Set());
+  const ttState = mcTtState_(), tt = hasTT ? mcTikTok_() : [], ttJ = mcJudgeAll_(tt, prods, stock, ttState.budgets, new Set());
   // Every period of B2 at once: the chosen one is drawn, and all of them wait in a hidden tab so a new choice shows at once.
   // The rows are the same for every period (new ones that spent or brought an order in any of them), so they never move.
   const choice = mcChoice_(), ci = MCP.PERIODS.indexOf(choice), pers = MCP.PERIODS.map(mcPeriod_), dups = pers.map(p => dupData_(p.from, p.to));
@@ -864,8 +937,13 @@ function writeMetaCamps_() {
     g.set(r, 2, MCP.DOT[v.code] || '', Object.assign({}, st, { b: 'normal', al: 'center' }));
     g.set(r, 3, n.active ? 'شغالة' : 'واقفة', Object.assign({}, st, { al: 'center', fc: n.active ? '#38761d' : '#6b7280' }));
     // ON / OFF: a box for a Meta campaign whose status Meta gave (ticked = ACTIVE); clicking it changes the campaign in Meta (mcToggleEdit).
-    const status = plat === 'META' && depth === 0 ? statuses[String(n.id)] : '';
-    if (status === 'ACTIVE' || status === 'PAUSED') { g.set(r, MCP.TOGGLE_COL, status === 'ACTIVE', { al: 'center', va: 'middle' }); toggles[r] = { id: String(n.id), name: n.name || String(n.id), acc: accName(n.acc), budget: n.budget || budgets[String(n.id)] || 0 }; }
+    // TikTok: ENABLE / DISABLE, and its advertiser to send the change to.
+    const status = depth !== 0 ? '' : plat === 'META' ? statuses[String(n.id)] : ttState.status[String(n.id)];
+    if (['ACTIVE', 'PAUSED', 'ENABLE', 'DISABLE'].indexOf(status) >= 0) {
+      g.set(r, MCP.TOGGLE_COL, status === 'ACTIVE' || status === 'ENABLE', { al: 'center', va: 'middle' });
+      toggles[r] = { id: String(n.id), name: n.name || String(n.id), acc: accName(n.acc), budget: n.budget || budgets[String(n.id)] || 0, plat: plat };
+      if (plat !== 'META') toggles[r].adv = ttState.adv[String(n.id)] || String(n.acc);
+    }
     else g.set(r, MCP.TOGGLE_COL, '', st);
     g.set(r, MCP.NAME_COL, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
     g.set(r, 6, n.page ? n.page : n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);

@@ -1,5 +1,6 @@
 /*
- * TikTok Marketing API (TikTok API for Business), read-only. The developer app is approved by TikTok; the advertiser
+ * TikTok Marketing API (TikTok API for Business). Reads, plus one write after a Yes / No pop-up: the ON / OFF box in
+ * Meta Campaigns (tiktokPost_ in 34_meta_camps.gs). The developer app is approved by TikTok; the advertiser
  * authorizes it once from the menu (الإعدادات ← ربط TikTok): the auth code becomes a long-term access token kept in
  * User Properties, never in the sheet. While a token exists, fetchTikTokTab_ reads TikTok from here instead of the
  * TikTok Data tab: one row per ad per day (spend, impressions, destination clicks, complete payments) and each ad's
