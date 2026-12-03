@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.91.0',
+  VERSION: '1.92.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -2678,7 +2678,7 @@ function orderPatch_(id) {
  * covers (from 1 Jul 2026 with the archive of older orders; before that they're blank). META ORDERS = Meta's pixel
  * purchases, for the funnel rates.
  * Colors: each cell against the BENCHMARK row (row 4): green = as good or better, yellow = worse by up to B2 (20%),
- * red = worse by more. The benchmark is each column's best month of the last 3 (the whole business, month totals); a number typed in row 4 by hand stays,
+ * red = worse by more. The benchmark is the last 3 months together (the whole business, each column from their totals); a number typed in row 4 by hand stays,
  * and clearing it brings the average back. Read-only on Meta. Refreshed every 3 hours (not 3–9 AM Cairo) and from the menu.
  */
 const FUNNEL = {
@@ -2886,15 +2886,14 @@ function writeFunnel_(data) {
     return raw;
   };
   const metricOf = (raw, m) => (m[2] === 'one' ? (m[1] in raw ? raw[m[1]] : '') : funnelValue_(raw, m));
-  // The benchmark: each column's best month of the 3 before this one, the whole business (all accounts' month totals, not an
-  // average; SHOPIFY ORDERS = every store order but those from an ad account not in the sheet). Lower is better for costs;
-  // a step rate over 100% (an event not fully tracked) is used only if no month is at or under 100%.
-  const pastRaws = past.map(ym => bizShop(funnelShopAdd_(funnelSum_(data.accounts.filter(a => !a.error).map(a => a.months[ym] || {})),
-    shop.all, allSpend, shop, ym + '-01', monthEnd(ym), true), ym + '-01', monthEnd(ym)));
+  // The benchmark (from 1.92.0): the 3 months before this one together, the whole business: each column from the 3 months'
+  // totals (CPP = their spend ÷ their orders, AOV = their sales ÷ their orders, ROAS = sales ÷ spend ...), not the best month
+  // and not an average of the months; the order counts are the 3 months' totals. Same numbers as the business's "آخر 3 شهور"
+  // row (SHOPIFY ORDERS = every store order but those from an ad account not in the sheet).
+  const pastRaw = bizShop(funnelShopAdd_(funnelSum_(data.accounts.filter(a => !a.error).map(a => funnelSum_(past.map(ym => a.months[ym] || {})))),
+    shop.all, allSpend, shop, pastFrom, pastTo, true), pastFrom, pastTo);
   const auto = {}, bench = F.METRICS.map(m => {
-    let vals = pastRaws.map(raw => metricOf(raw, m)).filter(v => typeof v === 'number' && isFinite(v) && v > 0);
-    if (m[7] && vals.some(v => v <= 1)) vals = vals.filter(v => v <= 1);
-    const v = vals.length ? (m[5] ? Math.min.apply(null, vals) : Math.max.apply(null, vals)) : '';
+    const x = metricOf(pastRaw, m), v = typeof x === 'number' && isFinite(x) && x > 0 ? x : '';
     const a = v === '' ? '' : Math.round(v * 10000) / 10000, p = prev[m[0]];
     auto[m[0]] = a;
     return !old && typeof p === 'number' && p > 0 && p !== lastAuto[m[0]] ? p : a;
@@ -2909,14 +2908,14 @@ function writeFunnel_(data) {
   g.set(2, 2, yellow, { nf: '0%', bg: F.AMBER, b: 'bold', al: 'center' });
   const pct = Math.round(yellow * 100) + '%';
   g.set(2, 3, '🟢 أحسن من البنشمارك أو زيه   🟡 أسوأ لحد ' + pct + '   🔴 أسوأ بأكتر من ' + pct +
-    ' — البنشمارك = أحسن شهر في ' + range3 + ' لكل عمود، للبيزنس كله (مجموع الشهر مش متوسط؛ أقل تكلفة وأعلى نسبة وأكتر أوردرات)' +
+    ' — البنشمارك = آخر 3 شهور (' + range3 + ') مع بعض للبيزنس كله: كل عمود من مجموع التلات شهور (CPP = صرفهم ÷ أوردراتهم، AOV = مبيعاتهم ÷ أوردراتهم، ROAS = مبيعاتهم ÷ صرفهم)، مش أحسن شهر ولا متوسط الشهور؛ والأوردرات مجموع التلات شهور' +
     '. SHOPIFY ORDERS = أوردرات المتجر من إعلانات الحساب (UTM)، وأوردرات DIRECT على الحساب اللي بيصرف على المنتج اللي اتشرى، والمانيول على attribution.manual_account في Settings (إلا لو هو حساب المسجات: مفيش أوردرات عليه لحد ما التراكنج يشتغل)؛ وفي البيزنس كله: كل أوردرات شوبيفاي من أي مصدر ماعدا الأكاونت اللي مش معانا. وعليها CPP و AOV و SHOPIFY ROAS (في البيزنس كله على صرف Meta + TikTok زي Closing و Actual ROAS، فالرؤاس هو هو في التلات تابات). META ORDERS = مشتريات البيكسل.' +
     ' صفوف الشهور: الصرف والأوردرات مجموع الشهر، والنسب من مجموع الأرقام.' +
     ' نسبة خطوة فوق 100% (زي Pur/Chk) رمادي من غير لون: الخطوة اللي قبلها مش بتتسجل كلها (فورم الكاش مابيبعتش Checkout).');
   g.merge(2, 3, 1, W - 2);
   ['DATE', 'SPEND'].concat(F.METRICS.map(m => m[0])).forEach((h, i) => g.set(3, 1 + i, h, { bg: '#fff200', b: 'bold', al: 'center' }));
   g.set(F.BENCH_ROW, 1, 'BENCHMARK', { bg: F.BENCH_BG, b: 'bold', al: 'center' });
-  g.set(F.BENCH_ROW, 2, 'أحسن شهر ' + range3, { bg: F.BENCH_BG, b: 'bold', al: 'center' });
+  g.set(F.BENCH_ROW, 2, 'آخر 3 شهور ' + range3, { bg: F.BENCH_BG, b: 'bold', al: 'center' });
   F.METRICS.forEach((m, i) => g.set(F.BENCH_ROW, 3 + i, bench[i], { nf: m[4], bg: F.BENCH_BG, b: 'bold', al: 'center' }));
 
   let r = F.BENCH_ROW + 1;
