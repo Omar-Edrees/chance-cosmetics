@@ -3,7 +3,9 @@
  * each of the 3 months before it, those 3 together, then the last 30 days), with what really happened to the store orders
  * instead of Meta's funnel: SPEND, TOTAL ORDERS, CANCELLED (before shipping), CONFIRMED (shipped), RETURNED (shipped and came
  * back), IN SHIPPING (shipped, not delivered or back yet), DELIVERED (delivered and paid), then AOV, REVENUE (delivered
- * orders only), ROAS and CPO (spend per delivered order).
+ * orders only), ROAS and CPO (spend per delivered order). After each count its rate: CANCELLED and CONFIRMED of the orders,
+ * RETURNED of the shipped ones, DELIVERED of the shipped ones and then of all the orders. "Of the orders" = the orders of the
+ * days that have a status (known), so a newer order doesn't pull the rates down.
  * The whole business: the same day totals as Closing and its archives (bizDays_ in 28_closing.gs), so the two tabs can't
  * differ. An account: the orders from its ads, DIRECT and MANUAL ones as in funnelShop_. Where each order stands comes from
  * 19_order_status.gs; a newer order counts in TOTAL ORDERS only.
@@ -15,8 +17,11 @@ const ACTUAL = {
   TITLE: 'ACTUAL ROAS', BAND: '#1f2937', MONTH_BG: '#f3f4f6', AVG3_BG: '#e8eefc',
   /* [column, field or [numerator, denominator], number format] */
   COLS: [
-    ['TOTAL ORDERS', 'orders', '0'], ['CANCELLED', 'cancelled', '0'], ['CONFIRMED', 'confirmed', '0'], ['RETURNED', 'returned', '0'],
-    ['IN SHIPPING', 'shipping', '0'], ['DELIVERED', 'delivered', '0'], ['AOV', ['revenue', 'delivered'], '#,##0.00'], ['REVENUE', 'revenue', '#,##0.00'],
+    ['TOTAL ORDERS', 'orders', '0'], ['CANCELLED', 'cancelled', '0'], ['CANCEL RATE', ['cancelled', 'known'], '0.0%'],
+    ['CONFIRMED', 'confirmed', '0'], ['CONFIRMATION RATE', ['confirmed', 'known'], '0.0%'],
+    ['RETURNED', 'returned', '0'], ['RETURN RATE', ['returned', 'confirmed'], '0.0%'], ['IN SHIPPING', 'shipping', '0'],
+    ['DELIVERED', 'delivered', '0'], ['DELIVERY RATE', ['delivered', 'confirmed'], '0.0%'], ['OVERALL DELIVERY RATE', ['delivered', 'known'], '0.0%'],
+    ['AOV', ['revenue', 'delivered'], '#,##0.00'], ['REVENUE', 'revenue', '#,##0.00'],
     ['ROAS', ['revenue', 'spend'], '0.00"x"'], ['CPO', ['spend', 'delivered'], '#,##0.00']
   ]
 };
@@ -26,10 +31,12 @@ const ACTUAL = {
  * {all: {day: counts + spend}, acc: {id: {day: counts}}, spend: {account id: {day: spend}}}.
  */
 function actualShop_(from) {
-  const out = { all: {}, acc: {}, spend: {} }, z = () => ({ orders: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 });
+  const out = { all: {}, acc: {}, spend: {} }, statusDay = orderStatusDay_();
+  const z = () => ({ orders: 0, known: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 });
   const add = (map, d, o, st) => {
     const x = map[d] = map[d] || z();
     x.orders++;
+    if (d <= statusDay) x.known++; // a day with a status (like Closing): the rates' orders
     if (!st) return;
     if (st.code === 'C') x.cancelled++;
     if ('RDS'.indexOf(st.code) >= 0) x.confirmed++;
@@ -43,7 +50,7 @@ function actualShop_(from) {
   const biz = bizDays_(from, todayKey_());
   Object.keys(biz).forEach(d => {
     const t = biz[d];
-    out.all[d] = { orders: t.orders, cancelled: t.cancelled, confirmed: t.confirmed, returned: t.returned, shipping: t.shipping,
+    out.all[d] = { orders: t.orders, known: t.knownOrders, cancelled: t.cancelled, confirmed: t.confirmed, returned: t.returned, shipping: t.shipping,
       delivered: t.delivered, revenue: t.revenue, spend: t.spend };
   });
   return out;
@@ -54,7 +61,7 @@ function actualSpend_(days, from, to, meta, cover) {
   return Object.keys(days || {}).reduce((s, d) => s + (d >= from && d <= to ? num_(days[d]) : 0), 0);
 }
 function actualSum_(days, from, to, spend) {
-  const t = { spend: spend || 0, orders: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 };
+  const t = { spend: spend || 0, orders: 0, known: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 };
   Object.keys(days || {}).forEach(d => { if (d >= from && d <= to) Object.keys(days[d]).forEach(k => { if (k !== 'spend') t[k] += days[d][k]; }); });
   return t;
 }
@@ -71,7 +78,9 @@ function writeActual_(data) {
   g.merge(1, 1, 1, W);
   g.set(2, 1, 'TOTAL ORDERS = أوردرات شوبيفاي (البيزنس كله: كلها ماعدا الأكاونت اللي مش معانا؛ الأكاونت: اللي جت من إعلاناته، و DIRECT على الأكاونت اللي بيصرف على المنتج، والمانيول على أكاونت المسيجات). ' +
     'CANCELLED = اتلغى قبل الشحن. CONFIRMED = اتشحن (RETURNED + IN SHIPPING + DELIVERED). RETURNED = اتشحن ورجع أو اتلغى بعد الشحن. ' +
-    'IN SHIPPING = في الشحن ولسه ماتسلمش ولا رجع. DELIVERED = اتسلم واتحصّل. REVENUE = مبيعات المتسلم بس، و AOV عليه. ROAS = REVENUE ÷ SPEND. CPO = SPEND ÷ DELIVERED. ' +
+    'IN SHIPPING = في الشحن ولسه ماتسلمش ولا رجع. DELIVERED = اتسلم واتحصّل. ' +
+    'CANCEL RATE و CONFIRMATION RATE = من TOTAL ORDERS. RETURN RATE و DELIVERY RATE = من CONFIRMED. OVERALL DELIVERY RATE = DELIVERED ÷ TOTAL ORDERS. ' +
+    'النسب على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و AOV عليه. ROAS = REVENUE ÷ SPEND. CPO = SPEND ÷ DELIVERED. ' +
     'البيزنس كله = نفس أرقام Closing والأرشيف بالظبط (SPEND = Meta + TikTok). SPEND من الشيت من ' + (cover || '—') +
     '، وقبل كده من Meta. صرف الشيت بيتقارن بصرف Meta كل 3 ساعات (Health ← مطابقة الصرف مع Meta). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأوردر الأحدث محسوب في TOTAL ORDERS بس.', { al: 'left' });

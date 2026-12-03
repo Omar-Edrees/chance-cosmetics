@@ -13,8 +13,11 @@
  * before discounts, no shipping, after the order's edits (a piece added counts, one taken off or swapped doesn't), on the day the
  * order was made; cancellations and returns don't change it: 32_shopify_orders.gs), NET SALES (the Total sales card without shipping: Shopify's total_sales of the
  * day − its shipping_charges, refreshShopNet_ in 30_shopify_tab.gs; every store order, after that day's returns), REVENUE (delivered orders only, what was
- * collected), TOTAL UNITS, UPO (units ÷ orders), TOTAL ORDERS again (next to the status columns), CONFIRMED (shipped),
- * IN SHIPPING (shipped, not delivered or back yet), DELIVERED, CPL (spend ÷ orders), CPO (spend ÷ delivered), CROSS-SELL REVENUE (what was added to delivered orders after they were placed).
+ * collected), TOTAL UNITS, UPO (units ÷ orders), TOTAL ORDERS again (next to the status columns), CANCEL RATE (cancelled before
+ * shipping ÷ the orders), CONFIRMATION RATE (shipped ÷ the orders), IN SHIPPING (shipped, not delivered or back yet), DELIVERY RATE
+ * (delivered ÷ shipped), DELIVERED, OVERALL DELIVERY RATE (delivered ÷ the orders), CPL (spend ÷ orders), CPO (spend ÷ delivered),
+ * CROSS-SELL REVENUE (what was added to delivered orders after they were placed). The rates of a week or month count only
+ * the orders of the days that have a status (knownOrders).
  * Where each order stands comes from 19_order_status.gs (read from Shopify up to ORDER_STATUS_AT): later days show those
  * columns empty, and ACTUAL ROAS / CPO of a week or month use only the spend of the days that have them.
  */
@@ -39,9 +42,12 @@ const CLOSING = {
     ['TOTAL UNITS', t => t.units, '#,##0', false],
     ['UPO', t => ratioOrBlank_(t.units, t.orders, 2), '0.00', false],
     ['TOTAL ORDERS', t => t.orders, '#,##0', false],
-    ['CONFIRMED ORDERS', t => (t.known ? t.confirmed : ''), '#,##0', true],
+    ['CANCEL RATE', t => (t.known ? ratioOrBlank_(t.cancelled, t.knownOrders, 4) : ''), '0.0%', true],
+    ['CONFIRMATION RATE', t => (t.known ? ratioOrBlank_(t.confirmed, t.knownOrders, 4) : ''), '0.0%', true],
     ['IN SHIPPING', t => (t.known ? t.shipping : ''), '#,##0', true],
+    ['DELIVERY RATE', t => (t.known ? ratioOrBlank_(t.delivered, t.confirmed, 4) : ''), '0.0%', true], // of the shipped ones
     ['DELIVERED ORDERS', t => (t.known ? t.delivered : ''), '#,##0', true],
+    ['OVERALL DELIVERY RATE', t => (t.known ? ratioOrBlank_(t.delivered, t.knownOrders, 4) : ''), '0.0%', true], // of all the orders
     ['CPL', t => ratioOrBlank_(t.spend, t.orders, 0), '#,##0', false],
     ['CPO', t => (t.known ? ratioOrBlank_(t.knownSpend, t.delivered, 0) : ''), '#,##0', true],
     ['CROSS-SELL REVENUE', t => (t.known ? round2_(t.cross) : ''), '#,##0', true]
@@ -57,7 +63,7 @@ function closingMonthName_(month) {
 }
 function closingArchiveName_(month) { return closingMonthName_(month) + CLOSING.ARCHIVE_SUFFIX; }
 function closingZero_() {
-  return { spend: 0, knownSpend: 0, orders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
+  return { spend: 0, knownSpend: 0, orders: 0, knownOrders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
     shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false };
 }
 function closingAdd_(into, x) { Object.keys(into).forEach(k => { if (k === 'known') into.known = into.known || x.known; else into[k] += x[k]; }); return into; }
@@ -89,7 +95,7 @@ function bizDays_(from, to) {
     if (st.code === 'S') t.shipping++;
     if (st.code === 'D') { t.delivered++; t.revenue += st.revenue === null || st.revenue === undefined ? num_(o[7]) : st.revenue; t.cross += st.cross || 0; }
   });
-  Object.keys(days).forEach(k => { if (k <= orderStatusDay_()) { days[k].known = true; days[k].knownSpend = days[k].spend; } });
+  Object.keys(days).forEach(k => { if (k <= orderStatusDay_()) { days[k].known = true; days[k].knownSpend = days[k].spend; days[k].knownOrders = days[k].orders; } });
   return days;
 }
 
@@ -110,11 +116,13 @@ function closingGrid_(month, title, note, today, updated) {
   g.merge(2, 5, 1, 2);
   g.set(2, 7, note, { fc: C.SOFT });
   g.merge(2, 7, 1, W - 6);
-  g.set(3, 1, 'TOTAL ORDERS = كل أوردرات شوبيفاي (ماعدا الأكاونت اللي مش معانا)، ومتكرر قبل CONFIRMED عشان المقارنة. ' +
+  g.set(3, 1, 'TOTAL ORDERS = كل أوردرات شوبيفاي (ماعدا الأكاونت اللي مش معانا)، ومتكرر قبل النسب عشان المقارنة. ' +
     'ROAS = إجمالي كل الأوردرات وقت ما اتعملت (بعد الخصم ومعاه الشحن) ÷ الصرف، و AOV = المنتجات بعد الخصم ومن غير الشحن، بعد تعديلات الأوردر ÷ الأوردرات اللي اتقرت. ' +
     'GROSS SALES = المنتجات بسعرها قبل الخصم ومن غير الشحن، بعد أي تعديل على الأوردر (المنتج اللي اتزود بيتحسب، واللي اتشال أو اتبدل لأ)، في يوم الأوردر. الإلغاء والمرتجع مابيغيروهوش (فاضي لحد ما يتقري من شوبيفاي). ' +
     'NET SALES = Total sales بتاع شوبيفاي (زي الكارت في Today) من غير الشحن: كل أوردرات المتجر، ومتشال منها المرتجعات والإلغاء اللي اتسجلوا في اليوم ده. ' +
-    'CONFIRMED = اتشحن. IN SHIPPING = اتشحن ولسه في الشحن (مااتسلمش ومارجعش). DELIVERED = اتسلم واتحصّل. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف. ' +
+    'CANCEL RATE = اللي اتلغى قبل الشحن ÷ TOTAL ORDERS. CONFIRMATION RATE = اللي اتشحن ÷ TOTAL ORDERS. IN SHIPPING = اتشحن ولسه في الشحن (مااتسلمش ومارجعش). ' +
+    'DELIVERY RATE = المتسلم ÷ اللي اتشحن (بتعلى لما الشحنات توصل). DELIVERED = اتسلم واتحصّل. OVERALL DELIVERY RATE = المتسلم ÷ TOTAL ORDERS. ' +
+    'نسب الأسبوع والشهر على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف. ' +
     'UPO = القطع ÷ الأوردرات. CPL = الصرف ÷ كل الأوردرات. CPO = الصرف ÷ المتسلم. CROSS-SELL REVENUE = اللي اتزود على الأوردرات المتسلمة بعد ما اتعملت (جوه REVENUE). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأيام اللي بعدها أعمدة الحالة فيها فاضية لحد التحديث الجاي.', { fc: C.SOFT });
   g.merge(3, 1, 1, W);
@@ -134,7 +142,7 @@ function closingGrid_(month, title, note, today, updated) {
       const k = closingKey_(month, d), label = Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, d, 12)), 'UTC', 'EEE dd-MMM');
       if (today && k > today) { line(label, null, { fc: '#9ca3af' }, false); continue; }
       const t = data[k] || closingZero_();
-      if (k <= orderStatusDay_()) t.known = true;
+      if (k <= orderStatusDay_()) { t.known = true; t.knownOrders = t.orders; }
       if (typeof shop[k] === 'number') { t.shop = shop[k]; t.shopN = 1; } else t.shopMiss = 1;
       closingAdd_(sum, t);
       line(label, t, today && k === today ? { bg: C.TODAY, b: 'bold' } : {}, true);
@@ -180,14 +188,16 @@ function writeClosing_() {
  */
 function refreshArchives_(today) {
   const props = PropertiesService.getDocumentProperties();
-  if (!props.getProperty(CLOSING.DIRTY_KEY) && props.getProperty(CLOSING.REFRESH_KEY) === today) return [];
+  // The columns are part of the stamp: a new layout (new code pasted) rewrites the archives on the next update, not tomorrow.
+  const stamp = today + '|' + CLOSING.COLS.map(c => c[0]).join(',');
+  if (!props.getProperty(CLOSING.DIRTY_KEY) && props.getProperty(CLOSING.REFRESH_KEY) === stamp) return [];
   const from = spendFrom_(), done = [];
   let m = today.slice(0, 7);
   for (let i = 0; i < FUNNEL.MONTHS; i++) {
     m = closingPrevMonth_(m);
     if (from && m + '-01' >= from && ss_().getSheetByName(closingArchiveName_(m))) { archiveClosing_(m); done.push(m); }
   }
-  props.setProperty(CLOSING.REFRESH_KEY, today);
+  props.setProperty(CLOSING.REFRESH_KEY, stamp);
   props.deleteProperty(CLOSING.DIRTY_KEY);
   return done;
 }

@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.88.0',
+  VERSION: '1.89.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -3702,7 +3702,9 @@ function writeToday_() {
  * each of the 3 months before it, those 3 together, then the last 30 days), with what really happened to the store orders
  * instead of Meta's funnel: SPEND, TOTAL ORDERS, CANCELLED (before shipping), CONFIRMED (shipped), RETURNED (shipped and came
  * back), IN SHIPPING (shipped, not delivered or back yet), DELIVERED (delivered and paid), then AOV, REVENUE (delivered
- * orders only), ROAS and CPO (spend per delivered order).
+ * orders only), ROAS and CPO (spend per delivered order). After each count its rate: CANCELLED and CONFIRMED of the orders,
+ * RETURNED of the shipped ones, DELIVERED of the shipped ones and then of all the orders. "Of the orders" = the orders of the
+ * days that have a status (known), so a newer order doesn't pull the rates down.
  * The whole business: the same day totals as Closing and its archives (bizDays_ in 28_closing.gs), so the two tabs can't
  * differ. An account: the orders from its ads, DIRECT and MANUAL ones as in funnelShop_. Where each order stands comes from
  * 19_order_status.gs; a newer order counts in TOTAL ORDERS only.
@@ -3714,8 +3716,11 @@ const ACTUAL = {
   TITLE: 'ACTUAL ROAS', BAND: '#1f2937', MONTH_BG: '#f3f4f6', AVG3_BG: '#e8eefc',
   /* [column, field or [numerator, denominator], number format] */
   COLS: [
-    ['TOTAL ORDERS', 'orders', '0'], ['CANCELLED', 'cancelled', '0'], ['CONFIRMED', 'confirmed', '0'], ['RETURNED', 'returned', '0'],
-    ['IN SHIPPING', 'shipping', '0'], ['DELIVERED', 'delivered', '0'], ['AOV', ['revenue', 'delivered'], '#,##0.00'], ['REVENUE', 'revenue', '#,##0.00'],
+    ['TOTAL ORDERS', 'orders', '0'], ['CANCELLED', 'cancelled', '0'], ['CANCEL RATE', ['cancelled', 'known'], '0.0%'],
+    ['CONFIRMED', 'confirmed', '0'], ['CONFIRMATION RATE', ['confirmed', 'known'], '0.0%'],
+    ['RETURNED', 'returned', '0'], ['RETURN RATE', ['returned', 'confirmed'], '0.0%'], ['IN SHIPPING', 'shipping', '0'],
+    ['DELIVERED', 'delivered', '0'], ['DELIVERY RATE', ['delivered', 'confirmed'], '0.0%'], ['OVERALL DELIVERY RATE', ['delivered', 'known'], '0.0%'],
+    ['AOV', ['revenue', 'delivered'], '#,##0.00'], ['REVENUE', 'revenue', '#,##0.00'],
     ['ROAS', ['revenue', 'spend'], '0.00"x"'], ['CPO', ['spend', 'delivered'], '#,##0.00']
   ]
 };
@@ -3725,10 +3730,12 @@ const ACTUAL = {
  * {all: {day: counts + spend}, acc: {id: {day: counts}}, spend: {account id: {day: spend}}}.
  */
 function actualShop_(from) {
-  const out = { all: {}, acc: {}, spend: {} }, z = () => ({ orders: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 });
+  const out = { all: {}, acc: {}, spend: {} }, statusDay = orderStatusDay_();
+  const z = () => ({ orders: 0, known: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 });
   const add = (map, d, o, st) => {
     const x = map[d] = map[d] || z();
     x.orders++;
+    if (d <= statusDay) x.known++; // a day with a status (like Closing): the rates' orders
     if (!st) return;
     if (st.code === 'C') x.cancelled++;
     if ('RDS'.indexOf(st.code) >= 0) x.confirmed++;
@@ -3742,7 +3749,7 @@ function actualShop_(from) {
   const biz = bizDays_(from, todayKey_());
   Object.keys(biz).forEach(d => {
     const t = biz[d];
-    out.all[d] = { orders: t.orders, cancelled: t.cancelled, confirmed: t.confirmed, returned: t.returned, shipping: t.shipping,
+    out.all[d] = { orders: t.orders, known: t.knownOrders, cancelled: t.cancelled, confirmed: t.confirmed, returned: t.returned, shipping: t.shipping,
       delivered: t.delivered, revenue: t.revenue, spend: t.spend };
   });
   return out;
@@ -3753,7 +3760,7 @@ function actualSpend_(days, from, to, meta, cover) {
   return Object.keys(days || {}).reduce((s, d) => s + (d >= from && d <= to ? num_(days[d]) : 0), 0);
 }
 function actualSum_(days, from, to, spend) {
-  const t = { spend: spend || 0, orders: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 };
+  const t = { spend: spend || 0, orders: 0, known: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 };
   Object.keys(days || {}).forEach(d => { if (d >= from && d <= to) Object.keys(days[d]).forEach(k => { if (k !== 'spend') t[k] += days[d][k]; }); });
   return t;
 }
@@ -3770,7 +3777,9 @@ function writeActual_(data) {
   g.merge(1, 1, 1, W);
   g.set(2, 1, 'TOTAL ORDERS = أوردرات شوبيفاي (البيزنس كله: كلها ماعدا الأكاونت اللي مش معانا؛ الأكاونت: اللي جت من إعلاناته، و DIRECT على الأكاونت اللي بيصرف على المنتج، والمانيول على أكاونت المسيجات). ' +
     'CANCELLED = اتلغى قبل الشحن. CONFIRMED = اتشحن (RETURNED + IN SHIPPING + DELIVERED). RETURNED = اتشحن ورجع أو اتلغى بعد الشحن. ' +
-    'IN SHIPPING = في الشحن ولسه ماتسلمش ولا رجع. DELIVERED = اتسلم واتحصّل. REVENUE = مبيعات المتسلم بس، و AOV عليه. ROAS = REVENUE ÷ SPEND. CPO = SPEND ÷ DELIVERED. ' +
+    'IN SHIPPING = في الشحن ولسه ماتسلمش ولا رجع. DELIVERED = اتسلم واتحصّل. ' +
+    'CANCEL RATE و CONFIRMATION RATE = من TOTAL ORDERS. RETURN RATE و DELIVERY RATE = من CONFIRMED. OVERALL DELIVERY RATE = DELIVERED ÷ TOTAL ORDERS. ' +
+    'النسب على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و AOV عليه. ROAS = REVENUE ÷ SPEND. CPO = SPEND ÷ DELIVERED. ' +
     'البيزنس كله = نفس أرقام Closing والأرشيف بالظبط (SPEND = Meta + TikTok). SPEND من الشيت من ' + (cover || '—') +
     '، وقبل كده من Meta. صرف الشيت بيتقارن بصرف Meta كل 3 ساعات (Health ← مطابقة الصرف مع Meta). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأوردر الأحدث محسوب في TOTAL ORDERS بس.', { al: 'left' });
@@ -4331,8 +4340,11 @@ function todayMakeRoom_(g) {
  * before discounts, no shipping, after the order's edits (a piece added counts, one taken off or swapped doesn't), on the day the
  * order was made; cancellations and returns don't change it: 32_shopify_orders.gs), NET SALES (the Total sales card without shipping: Shopify's total_sales of the
  * day − its shipping_charges, refreshShopNet_ in 30_shopify_tab.gs; every store order, after that day's returns), REVENUE (delivered orders only, what was
- * collected), TOTAL UNITS, UPO (units ÷ orders), TOTAL ORDERS again (next to the status columns), CONFIRMED (shipped),
- * IN SHIPPING (shipped, not delivered or back yet), DELIVERED, CPL (spend ÷ orders), CPO (spend ÷ delivered), CROSS-SELL REVENUE (what was added to delivered orders after they were placed).
+ * collected), TOTAL UNITS, UPO (units ÷ orders), TOTAL ORDERS again (next to the status columns), CANCEL RATE (cancelled before
+ * shipping ÷ the orders), CONFIRMATION RATE (shipped ÷ the orders), IN SHIPPING (shipped, not delivered or back yet), DELIVERY RATE
+ * (delivered ÷ shipped), DELIVERED, OVERALL DELIVERY RATE (delivered ÷ the orders), CPL (spend ÷ orders), CPO (spend ÷ delivered),
+ * CROSS-SELL REVENUE (what was added to delivered orders after they were placed). The rates of a week or month count only
+ * the orders of the days that have a status (knownOrders).
  * Where each order stands comes from 19_order_status.gs (read from Shopify up to ORDER_STATUS_AT): later days show those
  * columns empty, and ACTUAL ROAS / CPO of a week or month use only the spend of the days that have them.
  */
@@ -4357,9 +4369,12 @@ const CLOSING = {
     ['TOTAL UNITS', t => t.units, '#,##0', false],
     ['UPO', t => ratioOrBlank_(t.units, t.orders, 2), '0.00', false],
     ['TOTAL ORDERS', t => t.orders, '#,##0', false],
-    ['CONFIRMED ORDERS', t => (t.known ? t.confirmed : ''), '#,##0', true],
+    ['CANCEL RATE', t => (t.known ? ratioOrBlank_(t.cancelled, t.knownOrders, 4) : ''), '0.0%', true],
+    ['CONFIRMATION RATE', t => (t.known ? ratioOrBlank_(t.confirmed, t.knownOrders, 4) : ''), '0.0%', true],
     ['IN SHIPPING', t => (t.known ? t.shipping : ''), '#,##0', true],
+    ['DELIVERY RATE', t => (t.known ? ratioOrBlank_(t.delivered, t.confirmed, 4) : ''), '0.0%', true], // of the shipped ones
     ['DELIVERED ORDERS', t => (t.known ? t.delivered : ''), '#,##0', true],
+    ['OVERALL DELIVERY RATE', t => (t.known ? ratioOrBlank_(t.delivered, t.knownOrders, 4) : ''), '0.0%', true], // of all the orders
     ['CPL', t => ratioOrBlank_(t.spend, t.orders, 0), '#,##0', false],
     ['CPO', t => (t.known ? ratioOrBlank_(t.knownSpend, t.delivered, 0) : ''), '#,##0', true],
     ['CROSS-SELL REVENUE', t => (t.known ? round2_(t.cross) : ''), '#,##0', true]
@@ -4375,7 +4390,7 @@ function closingMonthName_(month) {
 }
 function closingArchiveName_(month) { return closingMonthName_(month) + CLOSING.ARCHIVE_SUFFIX; }
 function closingZero_() {
-  return { spend: 0, knownSpend: 0, orders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
+  return { spend: 0, knownSpend: 0, orders: 0, knownOrders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
     shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false };
 }
 function closingAdd_(into, x) { Object.keys(into).forEach(k => { if (k === 'known') into.known = into.known || x.known; else into[k] += x[k]; }); return into; }
@@ -4407,7 +4422,7 @@ function bizDays_(from, to) {
     if (st.code === 'S') t.shipping++;
     if (st.code === 'D') { t.delivered++; t.revenue += st.revenue === null || st.revenue === undefined ? num_(o[7]) : st.revenue; t.cross += st.cross || 0; }
   });
-  Object.keys(days).forEach(k => { if (k <= orderStatusDay_()) { days[k].known = true; days[k].knownSpend = days[k].spend; } });
+  Object.keys(days).forEach(k => { if (k <= orderStatusDay_()) { days[k].known = true; days[k].knownSpend = days[k].spend; days[k].knownOrders = days[k].orders; } });
   return days;
 }
 
@@ -4428,11 +4443,13 @@ function closingGrid_(month, title, note, today, updated) {
   g.merge(2, 5, 1, 2);
   g.set(2, 7, note, { fc: C.SOFT });
   g.merge(2, 7, 1, W - 6);
-  g.set(3, 1, 'TOTAL ORDERS = كل أوردرات شوبيفاي (ماعدا الأكاونت اللي مش معانا)، ومتكرر قبل CONFIRMED عشان المقارنة. ' +
+  g.set(3, 1, 'TOTAL ORDERS = كل أوردرات شوبيفاي (ماعدا الأكاونت اللي مش معانا)، ومتكرر قبل النسب عشان المقارنة. ' +
     'ROAS = إجمالي كل الأوردرات وقت ما اتعملت (بعد الخصم ومعاه الشحن) ÷ الصرف، و AOV = المنتجات بعد الخصم ومن غير الشحن، بعد تعديلات الأوردر ÷ الأوردرات اللي اتقرت. ' +
     'GROSS SALES = المنتجات بسعرها قبل الخصم ومن غير الشحن، بعد أي تعديل على الأوردر (المنتج اللي اتزود بيتحسب، واللي اتشال أو اتبدل لأ)، في يوم الأوردر. الإلغاء والمرتجع مابيغيروهوش (فاضي لحد ما يتقري من شوبيفاي). ' +
     'NET SALES = Total sales بتاع شوبيفاي (زي الكارت في Today) من غير الشحن: كل أوردرات المتجر، ومتشال منها المرتجعات والإلغاء اللي اتسجلوا في اليوم ده. ' +
-    'CONFIRMED = اتشحن. IN SHIPPING = اتشحن ولسه في الشحن (مااتسلمش ومارجعش). DELIVERED = اتسلم واتحصّل. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف. ' +
+    'CANCEL RATE = اللي اتلغى قبل الشحن ÷ TOTAL ORDERS. CONFIRMATION RATE = اللي اتشحن ÷ TOTAL ORDERS. IN SHIPPING = اتشحن ولسه في الشحن (مااتسلمش ومارجعش). ' +
+    'DELIVERY RATE = المتسلم ÷ اللي اتشحن (بتعلى لما الشحنات توصل). DELIVERED = اتسلم واتحصّل. OVERALL DELIVERY RATE = المتسلم ÷ TOTAL ORDERS. ' +
+    'نسب الأسبوع والشهر على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف. ' +
     'UPO = القطع ÷ الأوردرات. CPL = الصرف ÷ كل الأوردرات. CPO = الصرف ÷ المتسلم. CROSS-SELL REVENUE = اللي اتزود على الأوردرات المتسلمة بعد ما اتعملت (جوه REVENUE). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأيام اللي بعدها أعمدة الحالة فيها فاضية لحد التحديث الجاي.', { fc: C.SOFT });
   g.merge(3, 1, 1, W);
@@ -4452,7 +4469,7 @@ function closingGrid_(month, title, note, today, updated) {
       const k = closingKey_(month, d), label = Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, d, 12)), 'UTC', 'EEE dd-MMM');
       if (today && k > today) { line(label, null, { fc: '#9ca3af' }, false); continue; }
       const t = data[k] || closingZero_();
-      if (k <= orderStatusDay_()) t.known = true;
+      if (k <= orderStatusDay_()) { t.known = true; t.knownOrders = t.orders; }
       if (typeof shop[k] === 'number') { t.shop = shop[k]; t.shopN = 1; } else t.shopMiss = 1;
       closingAdd_(sum, t);
       line(label, t, today && k === today ? { bg: C.TODAY, b: 'bold' } : {}, true);
@@ -4498,14 +4515,16 @@ function writeClosing_() {
  */
 function refreshArchives_(today) {
   const props = PropertiesService.getDocumentProperties();
-  if (!props.getProperty(CLOSING.DIRTY_KEY) && props.getProperty(CLOSING.REFRESH_KEY) === today) return [];
+  // The columns are part of the stamp: a new layout (new code pasted) rewrites the archives on the next update, not tomorrow.
+  const stamp = today + '|' + CLOSING.COLS.map(c => c[0]).join(',');
+  if (!props.getProperty(CLOSING.DIRTY_KEY) && props.getProperty(CLOSING.REFRESH_KEY) === stamp) return [];
   const from = spendFrom_(), done = [];
   let m = today.slice(0, 7);
   for (let i = 0; i < FUNNEL.MONTHS; i++) {
     m = closingPrevMonth_(m);
     if (from && m + '-01' >= from && ss_().getSheetByName(closingArchiveName_(m))) { archiveClosing_(m); done.push(m); }
   }
-  props.setProperty(CLOSING.REFRESH_KEY, today);
+  props.setProperty(CLOSING.REFRESH_KEY, stamp);
   props.deleteProperty(CLOSING.DIRTY_KEY);
   return done;
 }
@@ -6774,6 +6793,23 @@ function refreshMetaCamps_(force) {
   }
   const raw = rawRows_(MC.RAW, MC_RAW_HEADERS.length), ids = new Set();
   raw.forEach(r => { if (r[3]) ids.add(String(r[3])); if (r[5]) ids.add(String(r[5])); });
+  // Which ads Meta splits by product are real catalog ads, and the category of the others: every campaign with such ads once
+  // a day, and a campaign with one not read yet right away.
+  if (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000) {
+    try {
+      const cat = catalogAdIds_(), have = mcCatalogKinds_(), all = force || props.getProperty(MCP.KIND_DAY) !== todayKey_(), camps = new Set(), want = new Set();
+      raw.forEach(r => {
+        if (String(r[1]) !== 'ad' || !r[7] || !cat.has('META|' + String(r[7])) || (!all && have[String(r[7])])) return;
+        camps.add(String(r[3])); want.add(String(r[7]));
+      });
+      const x = camps.size ? fetchMcCatalogKinds_(Array.from(camps)) : null;
+      if (x && x.ok) {
+        want.forEach(id => { if (!x.by[id]) x.by[id] = { none: 1 }; }); // Meta didn't say: stays CATALOG, not asked again today
+        propSetBig_(MCP.KIND, JSON.stringify(Object.assign(have, x.by)));
+        if (all) props.setProperty(MCP.KIND_DAY, todayKey_());
+      }
+    } catch (e) { console.error('meta camps catalog kinds: ' + errText_(e)); }
+  }
   if (ids.size) {
     try { propSetBig_(MC.BUDGETS, JSON.stringify(fetchMetaBudgets_(Array.from(ids)))); } catch (e) { console.error('budgets: ' + errText_(e)); }
   }
@@ -6846,10 +6882,17 @@ function mcTree_() {
   });
   // Running now, and the product: each ad's from the Ad Map, an ad set's / campaign's = most spend.
   const on = new Set(propGetBig_(MC.ACTIVE_ADS).split(',').filter(Boolean)), idx = adMapIndex_(), catAds = catalogAdIds_();
+  const links = mcAdLinks_(), kinds = mcCatalogKinds_();
   const weight = n => n.w[3].spend + n.w[14].spend;
   const top = list => {
     const by = {};
     list.forEach(n => { if (n.product) by[n.product] = (by[n.product] || 0) + weight(n) + 1e-9; });
+    return Object.keys(by).sort((x, y) => by[y] - by[x])[0] || '';
+  };
+  // The page an ad set / campaign shows: its kids' (the one with the most spend), only when its product is theirs too.
+  const topPage = list => {
+    const p = top(list), by = {};
+    list.forEach(n => { if (n.page && n.product === p) by[n.page] = (by[n.page] || 0) + weight(n) + 1e-9; });
     return Object.keys(by).sort((x, y) => by[y] - by[x])[0] || '';
   };
   camps.forEach(c => {
@@ -6858,14 +6901,76 @@ function mcTree_() {
         a.active = on.has(a.id);
         const m = idx.get(adKey_('META', a.id, '', '', ''));
         a.product = catAds.has('META|' + a.id) ? APP.CATALOG : m ? m.product : '';
+        if (a.product === APP.CATALOG || a.product === APP.MULTI) a.page = mcPageLabel_(links.get(a.id) || [], kinds[a.id], a.product === APP.CATALOG);
       });
       s.active = s.kids.some(a => a.active);
       s.product = top(s.kids);
+      s.page = topPage(s.kids);
     });
     c.active = c.kids.some(s => s.active);
     c.product = top(c.kids);
+    c.page = topPage(c.kids);
   });
   return { camps: Array.from(camps.values()), wins: wins };
+}
+
+/* Every Meta ad's links from the Ad Map: ad id → [links]. */
+function mcAdLinks_() {
+  const out = new Map();
+  if (!ss_().getSheetByName(APP.T.ADMAP)) return out;
+  rawRows_(APP.T.ADMAP, ADMAP_HEADERS.length).forEach(r => {
+    if (r[AM.PLAT] !== 'META' || !r[AM.ID]) return;
+    out.set(String(r[AM.ID]), String(r[AM.LINKS] || '').split(',').map(x => x.trim()).filter(x => x && x !== '-'));
+  });
+  return out;
+}
+function mcCatalogKinds_() {
+  try { return JSON.parse(propGetBig_(MCP.KIND) || '{}'); } catch (e) { return {}; }
+}
+
+/*
+ * Not every ad Meta splits by product is a catalog ad: a video or photo with the catalog's products under it (product
+ * extensions) goes to its own page, often a category ("Brushes | Testing" → collections/brushes). What the المنتج column
+ * says for such an ad (or one to a page with many products), from its link and kind (fetchMcCatalogKinds_):
+ * a real catalog ad (Dynamic: its creative has a product set) → '' (it stays CATALOG); a collection → "كاتيجوري: <its name>"
+ * (the name you gave it in Campaign Map, else Shopify's); else the product set under it → "كاتيجوري: <the set>"; else its
+ * page (the home page, a page like the flash sale). '' = nothing better than what it is. catalog = Meta splits it by product.
+ */
+function mcPageLabel_(links, kind, catalog) {
+  if ((kind && kind.dpa) || (catalog && (!kind || kind.none))) return ''; // a catalog ad not read (yet) stays CATALOG
+  const keys = Array.from(new Set(links.map(pageKeyOf_).filter(Boolean))), named = pageNames_(), coll = shopCollections_();
+  const nice = h => String(h).replace(/[-_]+/g, ' ').replace(/\b\w/g, x => x.toUpperCase());
+  const ck = keys.find(k => /^collections\/[^\/]+$/.test(k));
+  if (ck) { const h = ck.split('/')[1]; return 'كاتيجوري: ' + (named[ck] || coll[h] || nice(h)); }
+  if (kind && kind.set) return 'كاتيجوري: ' + kind.set;
+  const k = keys.find(x => !/^products?\//.test(x));
+  if (!k) return '';
+  if (named[k]) return named[k];
+  if (k === CMAP.HOME) return CMAP.HOME + (catalog ? ' + منتجات من الكتالوج' : '');
+  return 'صفحة: ' + nice(k.split('/').pop());
+}
+
+/*
+ * EXT.live, once a day: for the campaigns with ads Meta splits by product, which of their ads are real catalog ads (the
+ * creative has a product set: Dynamic) and, for the others, the name of the product set shown under them:
+ * {ad id: {dpa: 1 | 0, set: name or ''}}. A product set the token can't read stays ''.
+ */
+function fetchMcCatalogKinds_(campIds) {
+  const out = {}, sets = new Set();
+  const lists = mcInsights_(campIds.map(id => ({ path: id + '/ads',
+    params: { fields: 'id,creative{product_set_id,creative_sourcing_spec{associated_product_set_id}}', limit: 200 } })));
+  lists.forEach(list => (list || []).forEach(x => {
+    if (!x || !x.id) return;
+    const c = x.creative || {}, dpa = !!c.product_set_id, set = dpa ? '' : String((c.creative_sourcing_spec || {}).associated_product_set_id || '');
+    out[String(x.id)] = { dpa: dpa ? 1 : 0, set: set };
+    if (set) sets.add(set);
+  }));
+  const ids = Array.from(sets), names = {};
+  if (ids.length) metaMany_(ids.map(id => ({ path: id, params: { fields: 'name' } }))).forEach((r, i) => {
+    if (r.payload && r.payload.name) names[ids[i]] = String(r.payload.name);
+  });
+  Object.keys(out).forEach(id => { out[id].set = names[out[id].set] || ''; });
+  return { ok: lists.some(Boolean), by: out };
 }
 
 /* Break-even ROAS of a row: {v, src}. ref = the account's 14-day stats (the last fallback). */
@@ -6964,7 +7069,9 @@ function mcBySpend_(a, b) { return (b.w[3].spend - a.w[3].spend) || (b.w[14].spe
  */
 const MCP = {
   PERIODS: ['النهارده', 'إمبارح', 'آخر 3 أيام', 'آخر 7 أيام', 'آخر 14 يوم', 'الشهر ده'],
-  DATA: 'MCAMP_PERIOD_DATA', LIFE: 'MCAMP_LIFE', LIFE_DAY: 'MCAMP_LIFE_DAY', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
+  DATA: 'MCAMP_PERIOD_DATA', LIFE: 'MCAMP_LIFE', LIFE_DAY: 'MCAMP_LIFE_DAY', KIND: 'MCAMP_CAT_KIND', KIND_DAY: 'MCAMP_CAT_KIND_DAY',
+  // The stopped campaigns that were good show the numbers of this period (آخر 14 يوم) whatever B2 says.
+  GOOD_PERIOD: 'آخر 14 يوم', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000, SORT_BY: 2,
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
@@ -7325,15 +7432,15 @@ function writeMetaCamps_() {
   const optOf = m => (/^CPM/.test(m) ? 'CPM' : /^CTR/.test(m) ? 'CTR' : /^التحويل/.test(m) ? 'التحويل' : /^متوسط الأوردر/.test(m) ? 'AOV' : /^صفر/.test(m) ? 'الأوردرات في اليوم' : 'Shopify ROAS');
   const band = (text, bg) => { g.set(r, 1, text, { bg: bg, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: bg }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; };
   const header = () => { MCP.HEADERS.forEach((h, i) => g.set(r, 1 + i, h, { bg: '#fff200', b: 'bold', al: 'center', wr: true, va: 'middle' })); ids.push(['#' + r, 0, 0]); r++; };
-  const line = (n, depth, plat, camp) => {
+  const line = (n, depth, plat, camp, fixed) => {
     const v = n.verdict, st = depth === 0 ? { b: 'bold', bg: '#f9fafb', va: 'middle' } : depth === 1 ? { va: 'middle' } : { fc: '#4b5563', va: 'middle' };
     const parts = String(v.reason || '').split(' ← '), why = parts[0], todo = parts.length > 1 ? parts.slice(1).join(' ← ') : v.word;
     g.set(r, 1, depth === 0 ? accName(n.acc) : '', st);
     g.set(r, 2, MCP.DOT[v.code] || '', Object.assign({}, st, { b: 'normal', al: 'center' }));
     g.set(r, 3, n.active ? 'شغالة' : 'واقفة', Object.assign({}, st, { al: 'center', fc: n.active ? '#38761d' : '#6b7280' }));
     g.set(r, 4, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
-    g.set(r, 5, n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
-    prows.push({ r: r, n: n, plat: plat, st: st }); // the period's numbers (6 to 18): paint
+    g.set(r, 5, n.page ? n.page : n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
+    prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (6 to 18): paint
     g.set(r, 19, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
     g.set(r, 20, why, Object.assign({}, st, { wr: true }));
     g.set(r, 21, todo, Object.assign({}, st, { wr: true, b: 'bold' }));
@@ -7348,13 +7455,15 @@ function writeMetaCamps_() {
     const run = camps.filter(c => c.active), good = camps.filter(c => !c.active && c.verdict.code === '🔁').concat(extra || []);
     band(label + ' — الكامبينات الشغالة دلوقتي (' + run.length + ')', plat === 'META' ? '#1d4ed8' : '#111827');
     header();
-    const draw = c => { line(c, 0, plat, c.name); c.kids.forEach(s => { line(s, 1, plat, c.name); s.kids.forEach(a => line(a, 2, plat, c.name)); }); };
+    // fixed: the period whose numbers a row shows whatever B2 says (the stopped good ones: the last 14 days).
+    const draw = (c, fixed) => { line(c, 0, plat, c.name, fixed); c.kids.forEach(s => { line(s, 1, plat, c.name, fixed); s.kids.forEach(a => line(a, 2, plat, c.name, fixed)); }); };
     // The order doesn't follow B2 (the rows stay put when it changes): the decision, then the most spend in the last 3 days.
     run.sort((a, b) => (MC.ORDER[a.verdict.code] - MC.ORDER[b.verdict.code]) ||
-      ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(draw);
+      ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(c => draw(c));
     if (!run.length) { g.set(r, 1, 'مفيش كامبينات ' + label + ' شغالة دلوقتي', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
-    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر 7 أو 14 يوم' + (plat === 'META' ? ' أو طول عمرها' : '') + '): لو وقفتها بالغلط رجّعها (' + good.length + ')', '#0e7490');
-    good.forEach(draw);
+    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر 7 أو 14 يوم' + (plat === 'META' ? ' أو طول عمرها' : '') + '): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات وكله) مجموع ' + MCP.GOOD_PERIOD +
+      '، مش الفترة اللي في B2', '#0e7490');
+    good.forEach(c => draw(c, MCP.PERIODS.indexOf(MCP.GOOD_PERIOD)));
     if (!good.length) { g.set(r, 1, 'مفيش', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
     g.set(r, 1, ''); ids.push(['#' + r, 0, 0]); r++;
   };
@@ -7371,22 +7480,22 @@ function writeMetaCamps_() {
     // All of them = the platform's total (like Today's META TOTAL), without the messages account.
     if (c.ids) P.camps.forEach(x => { if (c.ids.has(String(x.acc))) add(x.sum, 1); });
     else { add(P.all, 1); P.camps.forEach(x => { if (M && msg.has(String(x.acc))) add(x.sum, -1); }); }
-    const dupR = shop > 0.05 ? (pix - shop) / shop : null;
+    const dupR = dupRate_(pix, shop);
     put(c.r, 4, Math.round(pix), Object.assign({ nf: '#,##0' }, st));
     put(c.r, 5, fx(shop, 1), Object.assign({ nf: '#,##0' }, st));
     if (dupR !== null) put(c.r, 6, fx(dupR, 3), Object.assign({ nf: '+0%;-0%;0%', b: 'bold', bg: dupBg(dupR) }, st));
-    else put(c.r, 6, pix > 0 ? 'مفيش في شوبيفاي' : '', Object.assign({ nf: '@' }, st, pix > 0 ? { bg: '#f4cccc' } : {}));
+    else put(c.r, 6, '', Object.assign({ nf: '@' }, st));
   };
   const rowCells = (x, look, pd, put) => {
     const n = x.n, plat = x.plat, s = look.get(plat + '|' + n.level + '|' + n.id) || dupZero_(), m = plat === 'META' && pd ? pd.by[n.level.charAt(0) + '|' + n.id] : null;
     const num = (c, val, nf, extra) => put(x.r, c, val, Object.assign({}, x.st, { nf: nf, al: 'center' }, extra || {}));
-    const shop = s.utm + (plat === 'META' ? s.direct : 0), dupR = shop > 0 ? (s.pixel - shop) / shop : null;
+    const shop = s.utm + (plat === 'META' ? s.direct : 0), dupR = dupRate_(s.pixel, shop);
     num(6, Math.round(s.spend), '#,##0');
     num(7, s.pixel, '0');
     num(8, s.utm, '0');
     num(9, plat === 'META' ? fx(s.direct, 1) : '', '0.0');
     if (dupR !== null) num(10, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupBg(dupR) });
-    else num(10, s.pixel > 0 ? 'مفيش في شوبيفاي' : '', '@', s.pixel > 0 ? { bg: '#f4cccc' } : {});
+    else num(10, '', '@');
     const roas = ratio(s.rev, s.spend), T = n.target && n.target.v;
     num(11, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
     num(12, fx(ratio(s.rev, s.utm), 0), '#,##0');
@@ -7401,11 +7510,11 @@ function writeMetaCamps_() {
     const per = pers[pi], pd = pdataOf(pi);
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
-      'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ شوبيفاي، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
+      'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', { fc: '#374151' });
     pcards.forEach(c => cardCells(c, dups[pi], put));
-    prows.forEach(x => rowCells(x, looks[pi], pd, put));
+    prows.forEach(x => { const k = typeof x.fixed === 'number' && x.fixed >= 0 ? x.fixed : pi; rowCells(x, looks[k], k === pi ? pd : pdataOf(k), put); });
   };
   paint(ci, (row, col, v, style) => g.set(row, col, v, style));
   // Every period, ready to write: a line per row and period, its cells from the first column [value, format, background, color, bold].
@@ -7811,13 +7920,19 @@ function tiktokConnect() {
  *    stopped campaigns that had spend or orders in the period under one + of their own.
  *  - A row: spend, the platform's orders, Shopify orders by UTM (exact: the order's ad, else its ad set (utm_term), else
  *    its campaign (utm_id, else the campaign's name in the UTM)), DIRECT orders shared out (an estimate), the Shopify total,
- *    the gap (platform − Shopify) and the duplication = gap ÷ Shopify. The order's ad is Orders Raw's Ad ID, else an ad ID
+ *    the gap (platform − Shopify) and the duplication = gap ÷ the platform's orders (dupRate_). The order's ad is Orders Raw's Ad ID, else an ad ID
  *    in utm_content.
  *  - DIRECT, estimate: each order goes to the Meta ads that spent on its product that day, by their spend; when none did,
  *    to every Meta ad that spent that day; when no Meta ad spent that day, it stays in a row of its own.
  * What's open stays open when the tab is drawn again. Everything is read from the sheet's own tabs: nothing from Meta here.
  */
 const DUP = { TAB: 'Duplication', HIGH: 0.2 };
+
+/*
+ * The duplication: the share of the platform's orders Shopify doesn't have = (platform − Shopify) ÷ platform. 100 on Meta
+ * and 80 in Shopify = 20%; 70 = 30%; 30 = 70%. Negative when Shopify has more. null when the platform has no orders.
+ */
+function dupRate_(pixel, shop) { return pixel > 0 ? (pixel - shop) / pixel : null; }
 
 /* rev: the UTM orders' sales (Today's offers table, ROAS in Meta Campaigns); imp and clicks for CPM / CTR / conversion. */
 function dupZero_() { return { spend: 0, pixel: 0, utm: 0, direct: 0, rev: 0, imp: 0, clicks: 0 }; }
@@ -7965,7 +8080,7 @@ const ANA = {
   FUNNEL_KEY: 'ANA_FUNNEL', DONE_KEY: 'ANA_DONE', ROWS_KEY: 'ANA_ROWS', FIND_KEY: 'ANA_FINDS', PENDING_KEY: 'ANA_PENDING', DONE_DAYS: 7,
   AT_KEY: 'ANA_AT', STALE_MIN: 14,
   STOCK_COLOR: 5, STOCK_NO_ADS: 30, STOCK_ACT: 15, STOCK_ROWS: 15, ACT_GOOD: 5, ACT_ITEMS: 15, TOP_LIST: 8,
-  MIN_SPEND: 1000, DROP: 0.2, WORSE: 0.15, WINDOW_LOW: 0.7, WINDOW_MIN: 500, DUP: 0.5, DUP_MIN: 3, DUP_SPEND: 1000,
+  MIN_SPEND: 1000, DROP: 0.2, WORSE: 0.15, WINDOW_LOW: 0.7, WINDOW_MIN: 500, DUP: 0.3, DUP_MIN: 3, DUP_SPEND: 1000,
   PRI: { 1: '🔴 عاجل', 2: '🟠 مهم', 3: '🟡 راقب', 4: '🟢 فرصة' },
   PRI_BG: { 1: '#f4cccc', 2: '#fce5cd', 3: '#fff2cc', 4: '#d9ead3' },
   STATUS: ['لسه', 'شغال فيها', 'خلصت'],
@@ -8567,12 +8682,12 @@ function anaDup_(F, ctx) {
   const out = [], rows = [], data = dupData_(shiftKey_(F.today, -6), F.today);
   ['META', 'TIKTOK'].forEach(p => (data[p] ? data[p].camps : []).forEach(c => {
     if (F.msg.has(String(c.acc))) return;
-    const s = c.sum, shop = s.utm + s.direct, gap = s.pixel - shop, dup = shop > 0 ? gap / shop : null;
+    const s = c.sum, shop = s.utm + s.direct, gap = s.pixel - shop, dup = dupRate_(s.pixel, shop);
     if (!(s.spend >= ANA.DUP_SPEND) || !(s.pixel >= 5) || gap < ANA.DUP_MIN || (dup !== null && dup < ANA.DUP)) return;
     const acc = F.accName[c.acc] || (p === 'TIKTOK' ? 'TikTok' : c.acc), cppP = s.spend / s.pixel, cppS = shop > 0 ? s.spend / shop : null;
     rows.push({ name: c.name, acc: acc, plat: p, s: s, shop: shop, dup: dup, cppP: cppP, cppS: cppS, on: c.on });
     anaFind_(out, { id: 'dup|' + c.id, pri: c.on ? 2 : 3, area: 'الدوبليكيشن',
-      title: 'المنصة بتعد أوردرات أكتر من شوبيفاي' + (dup !== null ? ' بـ ' + Math.round(dup * 100) + '%' : '') + ' في الكامبين:', item: c.name + ' (' + acc + ')',
+      title: 'المنصة بتعد أوردرات أكتر من شوبيفاي' + (dup !== null ? ' (دوبليكيشن ' + Math.round(dup * 100) + '%)' : '') + ' في الكامبين:', item: c.name + ' (' + acc + ')',
       short: 'المنصة ' + Math.round(s.pixel) + ' وشوبيفاي ' + Math.round(shop * 10) / 10,
       detail: anaList_(['أوردرات المنصة ' + Math.round(s.pixel) + ' وشوبيفاي ' + Math.round(shop * 10) / 10 + ' في آخر 7 أيام', 'الصرف ' + anaMoney_(s.spend),
         'CPP المنصة ' + anaMoney_(cppP), 'CPP الحقيقي ' + (cppS ? anaMoney_(cppS) : '—')]),
@@ -9670,7 +9785,7 @@ function anaDrawCancel_(g, r, part) {
 function anaDrawDup_(g, r, part) {
   const R = ANA.R;
   r = anaHead_(g, r, '🔁 الدوبليكيشن (' + (part && part.rows ? part.rows.length : 0) + ' كامبين)', ['الكامبين', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي', 'الدوبليكيشن', 'الحساب', 'CPP المنصة', 'CPP الحقيقي', 'الحالة'],
-    'آخر 7 أيام: الكامبينات اللي صرفت ' + ANA.DUP_SPEND + ' أو أكتر والمنصة بتعد فيها أوردرات أكتر من شوبيفاي بـ ' + Math.round(ANA.DUP * 100) + '% أو أكتر.');
+    'آخر 7 أيام: الكامبينات اللي صرفت ' + ANA.DUP_SPEND + ' أو أكتر والدوبليكيشن فيها ' + Math.round(ANA.DUP * 100) + '% أو أكتر (الدوبليكيشن = (أوردرات المنصة − شوبيفاي) ÷ أوردرات المنصة).');
   if (part && part.all) ['META', 'TIKTOK'].forEach(p => {
     const a = part.all[p] && part.all[p].all;
     if (!a || !(a.spend > 0)) return;
@@ -9679,7 +9794,7 @@ function anaDrawDup_(g, r, part) {
     g.set(r, R + 1, anaNum_(a.spend, 0), { nf: ANA.MONEY, al: 'right', bg: ANA.BLUE });
     g.set(r, R + 2, a.pixel, { nf: ANA.COUNT, al: 'center', bg: ANA.BLUE });
     g.set(r, R + 3, anaNum_(shop, 1), { al: 'center', bg: ANA.BLUE });
-    g.set(r, R + 4, shop > 0 ? (a.pixel - shop) / shop : '—', { nf: '0%', al: 'center', b: 'bold', bg: ANA.BLUE });
+    g.set(r, R + 4, a.pixel > 0 ? dupRate_(a.pixel, shop) : '—', { nf: '0%', al: 'center', b: 'bold', bg: ANA.BLUE });
     g.fill(r, R + 5, 4, { bg: ANA.BLUE });
     r++;
   });

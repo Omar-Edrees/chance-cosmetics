@@ -855,7 +855,7 @@ function anaDrawCancel_(g, r, part) {
 function anaDrawDup_(g, r, part) {
   const R = ANA.R;
   r = anaHead_(g, r, '🔁 الدوبليكيشن (' + (part && part.rows ? part.rows.length : 0) + ' كامبين)', ['الكامبين', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي', 'الدوبليكيشن', 'الحساب', 'CPP المنصة', 'CPP الحقيقي', 'الحالة'],
-    'آخر 7 أيام: الكامبينات اللي صرفت ' + ANA.DUP_SPEND + ' أو أكتر والمنصة بتعد فيها أوردرات أكتر من شوبيفاي بـ ' + Math.round(ANA.DUP * 100) + '% أو أكتر.');
+    'آخر 7 أيام: الكامبينات اللي صرفت ' + ANA.DUP_SPEND + ' أو أكتر والدوبليكيشن فيها ' + Math.round(ANA.DUP * 100) + '% أو أكتر (الدوبليكيشن = (أوردرات المنصة − شوبيفاي) ÷ أوردرات المنصة).');
   if (part && part.all) ['META', 'TIKTOK'].forEach(p => {
     const a = part.all[p] && part.all[p].all;
     if (!a || !(a.spend > 0)) return;
@@ -864,7 +864,7 @@ function anaDrawDup_(g, r, part) {
     g.set(r, R + 1, anaNum_(a.spend, 0), { nf: ANA.MONEY, al: 'right', bg: ANA.BLUE });
     g.set(r, R + 2, a.pixel, { nf: ANA.COUNT, al: 'center', bg: ANA.BLUE });
     g.set(r, R + 3, anaNum_(shop, 1), { al: 'center', bg: ANA.BLUE });
-    g.set(r, R + 4, shop > 0 ? (a.pixel - shop) / shop : '—', { nf: '0%', al: 'center', b: 'bold', bg: ANA.BLUE });
+    g.set(r, R + 4, a.pixel > 0 ? dupRate_(a.pixel, shop) : '—', { nf: '0%', al: 'center', b: 'bold', bg: ANA.BLUE });
     g.fill(r, R + 5, 4, { bg: ANA.BLUE });
     r++;
   });

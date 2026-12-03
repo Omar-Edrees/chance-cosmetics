@@ -85,6 +85,8 @@ function env(options) {
       return { data: Object.keys(byDay).map(d => ({ date_start: d, spend: String(byDay[d].spend), impressions: String(byDay[d].imp),
         actions: [{ action_type: 'offsite_conversion.fb_pixel_purchase', value: String(byDay[d].buys) }] })) };
     }
+    const campAds = (url.match(/\/v[\d.]+\/([^\/?]+)\/ads\?/) || [])[1]; // Meta Campaigns: إعلانات كامبين والكرياتيف بتاعها
+    if (campAds && !id && opt.campAds) return { data: opt.campAds[campAds] || [] };
     if (/\/ads\?/.test(url)) return { data: (activeAds[id] || []).map(x => ({ id: x, campaign_id: 'C1' })) };
     const adId = (url.match(/\/v[\d.]+\/(\d+)\?/) || [])[1];
     if (adId && creatives[adId]) return { creative: { object_story_spec: { link_data: { link: creatives[adId] } } } };
@@ -369,7 +371,7 @@ function dayLabel(c, key) {
 
 test('Closing: يوم بيوم والأسبوع والشهر من نفس الأرقام، والشهر ده بس', () => {
   const e = scenario(), sh = e.ss.getSheetByName('Closing'), v = sh.getDataRange().getValues();
-  assert.equal(sh.getLastColumn(), 18, 'مفيش أعمدة زيادة جنب الجدول');
+  assert.equal(sh.getLastColumn(), 21, 'مفيش أعمدة زيادة جنب الجدول');
   const day = closingRow(sh, dayLabel(e.c, e.today)), month = closingRow(sh, 'MONTH TOTAL');
   assert.equal(day['TOTAL SPEND'], 1100);
   assert.equal(day['TOTAL ORDERS'], 3);
@@ -385,14 +387,14 @@ test('Closing: يوم بيوم والأسبوع والشهر من نفس الأ�
   const next = e.c.shiftKey_(e.today, 1);
   if (next.slice(0, 7) === e.today.slice(0, 7)) assert.equal(closingRow(sh, dayLabel(e.c, next))['TOTAL SPEND'], '', 'الأيام اللي لسه ماجتش فاضية');
   assert.deepEqual(v.find(r => r[0] === 'DATE'), ['DATE', 'TOTAL SPEND', 'TOTAL ORDERS', 'ROAS', 'ACTUAL ROAS', 'AOV', 'GROSS SALES', 'NET SALES', 'REVENUE', 'TOTAL UNITS', 'UPO',
-    'TOTAL ORDERS', 'CONFIRMED ORDERS', 'IN SHIPPING', 'DELIVERED ORDERS', 'CPL', 'CPO', 'CROSS-SELL REVENUE']);
+    'TOTAL ORDERS', 'CANCEL RATE', 'CONFIRMATION RATE', 'IN SHIPPING', 'DELIVERY RATE', 'DELIVERED ORDERS', 'OVERALL DELIVERY RATE', 'CPL', 'CPO', 'CROSS-SELL REVENUE']);
 });
 
 test('Closing: الأعمدة اللي على يمين الجدول من الشكل القديم بتتمسح', () => {
   const e = scenario(), sh = e.ss.getSheetByName('Closing');
-  sh.getRange(10, 19, 1, 2).setValues([['AOV قديم', 1313.4]]);
+  sh.getRange(10, 22, 1, 2).setValues([['AOV قديم', 1313.4]]);
   e.c.liveTick();
-  assert.equal(sh.getLastColumn(), 18);
+  assert.equal(sh.getLastColumn(), 21);
 });
 
 test('Closing: المتأكد والمتسلم و REVENUE الفعلي والكروس سيل من حالة شوبيفاي، والأيام بعد آخر قراية فاضية', () => {
@@ -407,14 +409,18 @@ test('Closing: المتأكد والمتسلم و REVENUE الفعلي والك�
   e.c.setupAll();
   e.c.liveTick(); e.c.liveTick();
   const sh = e.ss.getSheetByName('Closing'), a = closingRow(sh, dayLabel(e.c, d1));
-  assert.deepEqual([a['TOTAL SPEND'], a['TOTAL ORDERS'], a.ROAS, a.AOV, a['TOTAL UNITS'], a['CONFIRMED ORDERS'], a['IN SHIPPING'], a['DELIVERED ORDERS'], a.REVENUE,
-    a['ACTUAL ROAS'], a.CPO, a['CROSS-SELL REVENUE'], a.CPL], [1000, 5, 1.5, '', 7, 4, 1, 2, 1100, 1.1, 500, 300, 200],
+  assert.deepEqual([a['TOTAL SPEND'], a['TOTAL ORDERS'], a.ROAS, a.AOV, a['TOTAL UNITS'], a['IN SHIPPING'], a['DELIVERED ORDERS'], a.REVENUE,
+    a['ACTUAL ROAS'], a.CPO, a['CROSS-SELL REVENUE'], a.CPL], [1000, 5, 1.5, '', 7, 1, 2, 1100, 1.1, 500, 300, 200],
   'المتسلم: أوردر 1 (اتزود عليه 300 بعد ما اتعمل) وأوردر 2؛ والقطع من شوبيفاي لأوردر 1؛ و AOV فاضي لحد ما NET SALES يتقري من شوبيفاي');
+  // 5 أوردرات: 1 اتلغى، و 4 اتشحنوا (2 اتسلموا و 1 رجع و 1 في الشحن)
+  assert.deepEqual([a['CANCEL RATE'], a['CONFIRMATION RATE'], a['DELIVERY RATE'], a['OVERALL DELIVERY RATE']], [0.2, 0.8, 0.5, 0.4],
+    'الإلغاء والتأكيد من كل الأوردرات، والتسليم من المتأكد، والتسليم الكلي من كل الأوردرات');
   if (today >= d2) {
     const b = closingRow(sh, dayLabel(e.c, d2));
-    assert.deepEqual([b['TOTAL ORDERS'], b['CONFIRMED ORDERS'], b.REVENUE, b['ACTUAL ROAS']], [1, '', '', ''], 'بعد آخر قراية للحالة: فاضي');
+    assert.deepEqual([b['TOTAL ORDERS'], b['CONFIRMATION RATE'], b['CANCEL RATE'], b.REVENUE, b['ACTUAL ROAS']], [1, '', '', '', ''], 'بعد آخر قراية للحالة: فاضي');
     const w = closingRow(sh, 'WEEK 1 TOTAL');
     assert.deepEqual([w['TOTAL SPEND'], w['ACTUAL ROAS'], w.CPO], [1500, 1.1, 500], 'ACTUAL ROAS و CPO للأسبوع على صرف الأيام اللي ليها حالة بس');
+    assert.deepEqual([w['TOTAL ORDERS'], w['CONFIRMATION RATE'], w['OVERALL DELIVERY RATE']], [6, 0.8, 0.4], 'نسب الأسبوع على أوردرات الأيام اللي ليها حالة بس (5 مش 6)');
   }
 });
 
@@ -473,12 +479,12 @@ test('صرف حساب ناقص من الشيت (اتضاف بعد ما صرف): 
   pullAll();
   e.c.liveTick(); // بعد السحب: الأرشيف و Actual ROAS بيتحدثوا لوحدهم في التحديث اللي بعده، حتى بالليل
   const m = closingRow(e.ss.getSheetByName(name), 'MONTH TOTAL');
-  assert.deepEqual([m['TOTAL SPEND'], m['TOTAL ORDERS'], m['CONFIRMED ORDERS'], m['IN SHIPPING'], m['DELIVERED ORDERS'], m.REVENUE, m['ACTUAL ROAS'], m.CPO],
-    [8000, 3, 3, 1, 2, 14000, 1.75, 4000], 'الأرشيف اتكتب تاني لوحده بالصرف كله');
+  assert.deepEqual([m['TOTAL SPEND'], m['TOTAL ORDERS'], m['CONFIRMATION RATE'], m['IN SHIPPING'], m['DELIVERY RATE'], m['DELIVERED ORDERS'], m['OVERALL DELIVERY RATE'],
+    m.REVENUE, m['ACTUAL ROAS'], m.CPO], [8000, 3, 1, 1, 0.6667, 2, 0.6667, 14000, 1.75, 4000], 'الأرشيف اتكتب تاني لوحده بالصرف كله');
   const v = e.ss.getSheetByName('Actual ROAS').getDataRange().getValues(), k = v.findIndex(r => r[0] === 'كل الحسابات (البيزنس كله)');
   const row = v.find((r, i) => i > k && r[0] === probe.c.funnelMonthName_(prev));
-  assert.deepEqual([row[1], row[2], row[4], row[6], row[7], row[9], row[10], row[11]],
-    [m['TOTAL SPEND'], m['TOTAL ORDERS'], m['CONFIRMED ORDERS'], m['IN SHIPPING'], m['DELIVERED ORDERS'], m.REVENUE, m['ACTUAL ROAS'], m.CPO],
+  assert.deepEqual([row[1], row[2], row[6], row[9], row[11], row[10], row[12], row[14], row[15], row[16]],
+    [m['TOTAL SPEND'], m['TOTAL ORDERS'], m['CONFIRMATION RATE'], m['IN SHIPPING'], m['DELIVERY RATE'], m['DELIVERED ORDERS'], m['OVERALL DELIVERY RATE'], m.REVENUE, m['ACTUAL ROAS'], m.CPO],
     'Actual ROAS للشهر ده = الأرشيف بالظبط');
   e.c.refreshNow();
   assert.match(e.c.getStatus_('SPEND_CHECK'), /✓ صرف كل حساب في الشيت = صرف Meta/);
@@ -1048,12 +1054,14 @@ test('Actual ROAS: الإلغاء والتأكيد والمرتجع والمتس
   e.c.liveTick(); e.c.liveTick();
   e.c.refreshFunnelNow();
   const v = e.ss.getSheetByName('Actual ROAS').getDataRange().getValues();
-  assert.deepEqual(v[2], ['DATE', 'SPEND', 'TOTAL ORDERS', 'CANCELLED', 'CONFIRMED', 'RETURNED', 'IN SHIPPING', 'DELIVERED', 'AOV', 'REVENUE', 'ROAS', 'CPO']);
+  assert.deepEqual(v[2], ['DATE', 'SPEND', 'TOTAL ORDERS', 'CANCELLED', 'CANCEL RATE', 'CONFIRMED', 'CONFIRMATION RATE', 'RETURNED', 'RETURN RATE', 'IN SHIPPING',
+    'DELIVERED', 'DELIVERY RATE', 'OVERALL DELIVERY RATE', 'AOV', 'REVENUE', 'ROAS', 'CPO']);
   const k = v.findIndex(r => r[0] === 'كل الحسابات (البيزنس كله)');
   assert.ok(k > 0);
-  assert.deepEqual(v[k + 2].slice(1), [3000, 5, 1, 4, 1, 1, 2, 675, 1350, 0.45, 1500], 'الشهر اللي فات للبيزنس: 5 أوردرات (من غير الأكاونت اللي مش معانا)، منهم 1 في الشحن');
+  // بعد كل عدد نسبته: الإلغاء والتأكيد من كل الأوردرات، والمرتجع والمتسلم من المتأكد، وبعدها المتسلم من كل الأوردرات
+  assert.deepEqual(v[k + 2].slice(1), [3000, 5, 1, 0.2, 4, 0.8, 1, 0.25, 1, 2, 0.5, 0.4, 675, 1350, 0.45, 1500], 'الشهر اللي فات للبيزنس: 5 أوردرات (من غير الأكاونت اللي مش معانا)، منهم 1 في الشحن');
   const i = v.findIndex(r => /Chance 26/.test(String(r[0])));
-  assert.deepEqual(v[i + 2].slice(1, 8), [3000, 3, 1, 2, 0, 0, 2], 'Chance 26: أوردراته بس');
+  assert.deepEqual(v[i + 2].slice(1, 13), [3000, 3, 1, 0.3333, 2, 0.6667, 0, 0, 0, 2, 1, 0.6667], 'Chance 26: أوردراته بس');
 });
 
 test('توب 100: الأكثر مبيعًا والأعلى ROAS والستوك واللي بيتباع من غير إعلانات والرواكد، والمتلغي والمرتجع مش محسوبين', () => {
@@ -1403,8 +1411,8 @@ test('شوبيفاي: كل تحديث بيقرا الأوردرات اللي ا�
   const st = e.ss.getSheetByName('Order Status');
   assert.ok(st && st.hidden, 'تاب مخفي');
   const a = closingRow(e.ss.getSheetByName('Closing'), dayLabel(e.c, d1));
-  assert.deepEqual([a['TOTAL ORDERS'], a['CONFIRMED ORDERS'], a['DELIVERED ORDERS'], a.REVENUE, a['CROSS-SELL REVENUE'], a['TOTAL UNITS']],
-    [3, 2, 1, 800, 300, 4], 'أوردر 1 اتسلم واتزود عليه 300 (قطعتين)، وأوردر 2 في الشحن، وأوردر 3 اتلغى');
+  assert.deepEqual([a['TOTAL ORDERS'], a['CONFIRMATION RATE'], a['DELIVERY RATE'], a['DELIVERED ORDERS'], a.REVENUE, a['CROSS-SELL REVENUE'], a['TOTAL UNITS']],
+    [3, 0.6667, 0.5, 1, 800, 300, 4], 'أوردر 1 اتسلم واتزود عليه 300 (قطعتين)، وأوردر 2 في الشحن، وأوردر 3 اتلغى');
   assert.match(e.ss.getSheetByName('Health').getDataRange().getValues().map(r => r.join(' ')).join('\n'), /حالة الأوردرات من شوبيفاي \(الأبليكيشن\) .*✓/);
 });
 
@@ -2127,13 +2135,17 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   assert.match(v()[rowOf('Camp C3') - 1][19], /^كانت كويسة \(رؤاس 4 والتعادل 2\)$/);
   assert.match(v()[rowOf('Camp C7') - 1][19], /^كانت كويسة على طول عمرها \(رؤاس 12 والتعادل 2، صرف 100 و 3 أوردر\)$/);
   assert.equal(v()[rowOf('Camp C7') - 1][20], 'رجّعها بميزانية صغيرة وراقب يومين');
+  // الواقفة أرقامها مجموع آخر 14 يوم مهما كانت الفترة في B2 (النهارده دلوقتي): C3 صرفت 100 في أيام 3 و 11 و 12 و 13 وجابت 3 أوردرات
+  assert.match(v()[stopBand][0], /أرقامها \(الصرف والأوردرات وكله\) مجموع آخر 14 يوم، مش الفترة اللي في B2$/);
+  assert.deepEqual([v()[rowOf('Camp C3') - 1][5], v()[rowOf('Camp C3') - 1][7]], [400, 3]);
+  assert.deepEqual([v()[rowOf('Camp C1') - 1][5], v()[rowOf('Camp C1') - 1][7]], [0, 0], 'الشغالة بأرقام الفترة (النهارده)');
   // أرقام الفترة: النهارده مفيش صرف، فـ آخر 14 يوم من B2
   assert.equal(v()[1][1], 'النهارده');
   sh.getRange('B2').setValue('آخر 14 يوم');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   let C1 = v()[rowOf('Camp C1') - 1];
-  // 13 يوم × 100، و 13 أوردر بـ 400، والبيكسل 2 في اليوم: الدوبليكيشن 100%
-  assert.deepEqual(C1.slice(5, 13), [1300, 26, 13, 0, 1, 4, 400, 0.05]);
+  // 13 يوم × 100، و 13 أوردر بـ 400، والبيكسل 2 في اليوم: الدوبليكيشن = (26 − 13) ÷ 26 = 50%
+  assert.deepEqual(C1.slice(5, 13), [1300, 26, 13, 0, 0.5, 4, 400, 0.05]);
   assert.deepEqual([C1[14], C1[15]], [100, 0.02], 'CPM و CTR من الشيت');
   // على طول من غير ما يستنى تحديث: كل الفترات اتقرت من Meta قبل كده، والأرقام جاهزة في تاب مخفي
   assert.deepEqual([C1[16], C1[17]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة على طول');
@@ -2150,6 +2162,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   assert.equal(v()[1][4], d(1));
   assert.equal(JSON.parse(e.doc.MCAMP_CACHE).day, today, 'اترسم من الأول والكاش اتعمل تاني');
+  assert.deepEqual([v()[rowOf('Camp C3') - 1][5], v()[rowOf('Camp C3') - 1][7], v()[rowOf('Camp C1') - 1][5]], [400, 3, 100], 'إمبارح: الواقفة لسه 14 يوم، والشغالة إمبارح');
   sh.getRange('B2').setValue('آخر 14 يوم');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   e.c.liveTick();
@@ -2216,6 +2229,38 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   const before = sh.depth.slice();
   e.c.liveTick();
   assert.deepEqual(sh.depth, before);
+});
+
+test('Meta Campaigns: إعلان Meta بتقسم صرفه على المنتجات بس رايح على كاتيجوري بيتكتب الكاتيجوري، والكتالوج الحقيقي (Dynamic) بس اللي كتالوج', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId, impressions: '1000', inline_link_clicks: '20' });
+  const cat = (n, adId, name, spend) => ({ date_start: d(n), ad_id: adId, product_id: '5056' + spend + ', ' + name, spend: String(spend), actions: [] });
+  const rows = [], split = [];
+  [1, 2, 3].forEach(n => ['1200000000811', '1200000000911', '1200000000999'].forEach((id, i) => {
+    rows.push(ad(n, ['C8', 'C9', 'CA'][i], id, 100)); split.push(cat(n, id, 'Brush Kit', 60), cat(n, id, 'Lip Oil', 40));
+  }));
+  const e = env({ ads: { [A1]: rows }, catalog: { [A1]: split },
+    activeAds: { [A1]: ['1200000000811', '1200000000911', '1200000000999'] },
+    // الفرش: فيديو عليه منتجات من مجموعة "Brushes" ورايح على كاتيجوري الفرش. الويدينج: فيديو رايح على الرئيسية وعليه مجموعة "Wedding Offers".
+    // CA: إعلان كتالوج حقيقي (Dynamic: الكرياتيف نفسه عليه product set).
+    creatives: { 1200000000811: 'https://chancestoreegy.com/collections/brushes', 1200000000911: 'http://chancestoreegy.com/', 1200000000999: 'http://chancestoreegy.com/' },
+    campAds: { C8: [{ id: '1200000000811', creative: { creative_sourcing_spec: { associated_product_set_id: '777' } } }],
+      C9: [{ id: '1200000000911', creative: { creative_sourcing_spec: { associated_product_set_id: '778' } } }],
+      CA: [{ id: '1200000000999', creative: { product_set_id: '999' } }] },
+    objects: { 777: { id: '777', name: 'Brushes' }, 778: { id: '778', name: 'Wedding Offers' } } });
+  e.c.setupAll();
+  const pull = () => { for (let i = 0; i < 20 && e.doc.BACKFILL; i++) e.c.backfillStep(); };
+  delete e.doc.BACKFILL;
+  e.c.startBackfill_(d(3), d(1));
+  pull();
+  e.c.liveTick(); e.c.liveTick();
+  e.c.refreshMetaCampsNow();
+  const v = e.ss.getSheetByName('Meta Campaigns').getDataRange().getValues(), prod = name => (v.find(r => String(r[3]).trim() === name) || [])[4];
+  assert.equal(prod('Camp C8'), 'كاتيجوري: Brushes', 'رايحة على كاتيجوري الفرش');
+  assert.equal(prod('Camp C9'), 'كاتيجوري: Wedding Offers', 'رايحة على الرئيسية وعليها مجموعة Wedding Offers');
+  assert.equal(prod('Camp CA'), 'CATALOG (كل إعلانات الكتالوج)', 'الكتالوج الحقيقي بيفضل كتالوج');
+  assert.deepEqual(Object.keys(JSON.parse(e.c.propGetBig_('MCAMP_CAT_KIND'))).sort(), ['1200000000811', '1200000000911', '1200000000999']);
 });
 
 /* TikTok API وهمي: report/integrated/get (صفحتين) و ad/get، وتبادل الكود بالتوكن. */
@@ -2353,7 +2398,7 @@ test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة 
   const at = (from, name) => v().findIndex((r, i) => i > from && String(r[3]).trim() === name);
   assert.equal(e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[0] === 'META TOTAL')[3], 5, 'META TOTAL: 3 بالـ UTM + 2 DIRECT');
   // الكامبين الشغالة: DIRECT بتاع Lip Oil على 111 و 222 بالصرف (0.6 و 0.4)، و Mask مفيش إعلان عليه فعلى كل اللي صرفوا النهارده (1000 من 1100)
-  // الصرف، أوردرات المنصة، شوبيفاي بالـ UTM، التقديري، الدوبليكيشن = (4 − 3.9) ÷ 3.9
+  // الصرف، أوردرات المنصة، شوبيفاي بالـ UTM، التقديري، الدوبليكيشن = (4 − 3.9) ÷ 4 (من أوردرات المنصة)
   const c1 = at(mi, 'Camp');
   assert.deepEqual(v()[c1].slice(5, 10), [1000, 4, 2, 1.9, 0.023]);
   assert.deepEqual([v()[c1][0], v()[c1][2]], ['Chance 26', 'شغالة']);
@@ -2361,15 +2406,15 @@ test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة 
   assert.equal(at(mi, 'Camp 2'), -1, 'Camp 2 واقفة ومالهاش رؤاس كويس: مش هنا');
   // TikTok: 3 من المنصة، وأوردر واحد من شوبيفاي اتربط بالكامبين من اسمها في الـ UTM، ومن غير تقديري
   const tt = at(ti, 'TT Camp');
-  assert.deepEqual(v()[tt].slice(5, 10), [150, 3, 1, '', 2]);
+  assert.deepEqual(v()[tt].slice(5, 10), [150, 3, 1, '', 0.667], 'الدوبليكيشن = (3 − 1) ÷ 3');
   assert.equal(sh.attr(tt + 1, 10).bg, '#f4cccc', 'المنصة بتعد أكتر بـ 20%');
   // الكارت اللي فوق: Meta وتحته TikTok، والدوبليكيشن في أوله: Meta 6 من المنصة (الكامبينتين) قدام 3 بالـ UTM و 2 DIRECT (زي META TOTAL)
   const hm = v().findIndex(r => r[0] === 'حسابات Meta'), ht = v().findIndex(r => r[0] === 'حسابات TikTok');
   assert.ok(hm > 0 && ht > hm && ht < mi, 'كارت TikTok تحت كارت Meta وفوق الجداول');
-  assert.deepEqual(v()[hm + 1].slice(0, 6), ['Chance 26', '', '', 6, 5, 0.2]);
-  assert.equal(sh.attr(hm + 2, 6).bg, '#f4cccc', 'المنصة بتعد أكتر بـ 20%');
+  assert.deepEqual(v()[hm + 1].slice(0, 6), ['Chance 26', '', '', 6, 5, 0.167], 'الدوبليكيشن = (6 − 5) ÷ 6');
+  assert.equal(sh.attr(hm + 2, 6).bg, '#d9ead3', 'أقل من 20%: أخضر');
   assert.deepEqual(v()[ht].slice(3, 6), ['أوردرات TikTok (الفترة)', 'أوردرات شوبيفاي (الفترة، UTM)', 'الدوبليكيشن']);
-  assert.deepEqual(v()[ht + 1].slice(3, 6), [3, 1, 2]);
+  assert.deepEqual(v()[ht + 1].slice(3, 6), [3, 1, 0.667]);
   // الفترة من القايمة في B2
   sh.getRange('B2').setValue('آخر 7 أيام');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });

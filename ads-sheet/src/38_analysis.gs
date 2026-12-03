@@ -35,7 +35,7 @@ const ANA = {
   FUNNEL_KEY: 'ANA_FUNNEL', DONE_KEY: 'ANA_DONE', ROWS_KEY: 'ANA_ROWS', FIND_KEY: 'ANA_FINDS', PENDING_KEY: 'ANA_PENDING', DONE_DAYS: 7,
   AT_KEY: 'ANA_AT', STALE_MIN: 14,
   STOCK_COLOR: 5, STOCK_NO_ADS: 30, STOCK_ACT: 15, STOCK_ROWS: 15, ACT_GOOD: 5, ACT_ITEMS: 15, TOP_LIST: 8,
-  MIN_SPEND: 1000, DROP: 0.2, WORSE: 0.15, WINDOW_LOW: 0.7, WINDOW_MIN: 500, DUP: 0.5, DUP_MIN: 3, DUP_SPEND: 1000,
+  MIN_SPEND: 1000, DROP: 0.2, WORSE: 0.15, WINDOW_LOW: 0.7, WINDOW_MIN: 500, DUP: 0.3, DUP_MIN: 3, DUP_SPEND: 1000,
   PRI: { 1: '🔴 عاجل', 2: '🟠 مهم', 3: '🟡 راقب', 4: '🟢 فرصة' },
   PRI_BG: { 1: '#f4cccc', 2: '#fce5cd', 3: '#fff2cc', 4: '#d9ead3' },
   STATUS: ['لسه', 'شغال فيها', 'خلصت'],
@@ -637,12 +637,12 @@ function anaDup_(F, ctx) {
   const out = [], rows = [], data = dupData_(shiftKey_(F.today, -6), F.today);
   ['META', 'TIKTOK'].forEach(p => (data[p] ? data[p].camps : []).forEach(c => {
     if (F.msg.has(String(c.acc))) return;
-    const s = c.sum, shop = s.utm + s.direct, gap = s.pixel - shop, dup = shop > 0 ? gap / shop : null;
+    const s = c.sum, shop = s.utm + s.direct, gap = s.pixel - shop, dup = dupRate_(s.pixel, shop);
     if (!(s.spend >= ANA.DUP_SPEND) || !(s.pixel >= 5) || gap < ANA.DUP_MIN || (dup !== null && dup < ANA.DUP)) return;
     const acc = F.accName[c.acc] || (p === 'TIKTOK' ? 'TikTok' : c.acc), cppP = s.spend / s.pixel, cppS = shop > 0 ? s.spend / shop : null;
     rows.push({ name: c.name, acc: acc, plat: p, s: s, shop: shop, dup: dup, cppP: cppP, cppS: cppS, on: c.on });
     anaFind_(out, { id: 'dup|' + c.id, pri: c.on ? 2 : 3, area: 'الدوبليكيشن',
-      title: 'المنصة بتعد أوردرات أكتر من شوبيفاي' + (dup !== null ? ' بـ ' + Math.round(dup * 100) + '%' : '') + ' في الكامبين:', item: c.name + ' (' + acc + ')',
+      title: 'المنصة بتعد أوردرات أكتر من شوبيفاي' + (dup !== null ? ' (دوبليكيشن ' + Math.round(dup * 100) + '%)' : '') + ' في الكامبين:', item: c.name + ' (' + acc + ')',
       short: 'المنصة ' + Math.round(s.pixel) + ' وشوبيفاي ' + Math.round(shop * 10) / 10,
       detail: anaList_(['أوردرات المنصة ' + Math.round(s.pixel) + ' وشوبيفاي ' + Math.round(shop * 10) / 10 + ' في آخر 7 أيام', 'الصرف ' + anaMoney_(s.spend),
         'CPP المنصة ' + anaMoney_(cppP), 'CPP الحقيقي ' + (cppS ? anaMoney_(cppS) : '—')]),

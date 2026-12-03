@@ -8,13 +8,19 @@
  *    stopped campaigns that had spend or orders in the period under one + of their own.
  *  - A row: spend, the platform's orders, Shopify orders by UTM (exact: the order's ad, else its ad set (utm_term), else
  *    its campaign (utm_id, else the campaign's name in the UTM)), DIRECT orders shared out (an estimate), the Shopify total,
- *    the gap (platform − Shopify) and the duplication = gap ÷ Shopify. The order's ad is Orders Raw's Ad ID, else an ad ID
+ *    the gap (platform − Shopify) and the duplication = gap ÷ the platform's orders (dupRate_). The order's ad is Orders Raw's Ad ID, else an ad ID
  *    in utm_content.
  *  - DIRECT, estimate: each order goes to the Meta ads that spent on its product that day, by their spend; when none did,
  *    to every Meta ad that spent that day; when no Meta ad spent that day, it stays in a row of its own.
  * What's open stays open when the tab is drawn again. Everything is read from the sheet's own tabs: nothing from Meta here.
  */
 const DUP = { TAB: 'Duplication', HIGH: 0.2 };
+
+/*
+ * The duplication: the share of the platform's orders Shopify doesn't have = (platform − Shopify) ÷ platform. 100 on Meta
+ * and 80 in Shopify = 20%; 70 = 30%; 30 = 70%. Negative when Shopify has more. null when the platform has no orders.
+ */
+function dupRate_(pixel, shop) { return pixel > 0 ? (pixel - shop) / pixel : null; }
 
 /* rev: the UTM orders' sales (Today's offers table, ROAS in Meta Campaigns); imp and clicks for CPM / CTR / conversion. */
 function dupZero_() { return { spend: 0, pixel: 0, utm: 0, direct: 0, rev: 0, imp: 0, clicks: 0 }; }

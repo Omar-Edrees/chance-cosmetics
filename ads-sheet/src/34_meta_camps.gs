@@ -126,6 +126,23 @@ function refreshMetaCamps_(force) {
   }
   const raw = rawRows_(MC.RAW, MC_RAW_HEADERS.length), ids = new Set();
   raw.forEach(r => { if (r[3]) ids.add(String(r[3])); if (r[5]) ids.add(String(r[5])); });
+  // Which ads Meta splits by product are real catalog ads, and the category of the others: every campaign with such ads once
+  // a day, and a campaign with one not read yet right away.
+  if (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000) {
+    try {
+      const cat = catalogAdIds_(), have = mcCatalogKinds_(), all = force || props.getProperty(MCP.KIND_DAY) !== todayKey_(), camps = new Set(), want = new Set();
+      raw.forEach(r => {
+        if (String(r[1]) !== 'ad' || !r[7] || !cat.has('META|' + String(r[7])) || (!all && have[String(r[7])])) return;
+        camps.add(String(r[3])); want.add(String(r[7]));
+      });
+      const x = camps.size ? fetchMcCatalogKinds_(Array.from(camps)) : null;
+      if (x && x.ok) {
+        want.forEach(id => { if (!x.by[id]) x.by[id] = { none: 1 }; }); // Meta didn't say: stays CATALOG, not asked again today
+        propSetBig_(MCP.KIND, JSON.stringify(Object.assign(have, x.by)));
+        if (all) props.setProperty(MCP.KIND_DAY, todayKey_());
+      }
+    } catch (e) { console.error('meta camps catalog kinds: ' + errText_(e)); }
+  }
   if (ids.size) {
     try { propSetBig_(MC.BUDGETS, JSON.stringify(fetchMetaBudgets_(Array.from(ids)))); } catch (e) { console.error('budgets: ' + errText_(e)); }
   }
@@ -198,10 +215,17 @@ function mcTree_() {
   });
   // Running now, and the product: each ad's from the Ad Map, an ad set's / campaign's = most spend.
   const on = new Set(propGetBig_(MC.ACTIVE_ADS).split(',').filter(Boolean)), idx = adMapIndex_(), catAds = catalogAdIds_();
+  const links = mcAdLinks_(), kinds = mcCatalogKinds_();
   const weight = n => n.w[3].spend + n.w[14].spend;
   const top = list => {
     const by = {};
     list.forEach(n => { if (n.product) by[n.product] = (by[n.product] || 0) + weight(n) + 1e-9; });
+    return Object.keys(by).sort((x, y) => by[y] - by[x])[0] || '';
+  };
+  // The page an ad set / campaign shows: its kids' (the one with the most spend), only when its product is theirs too.
+  const topPage = list => {
+    const p = top(list), by = {};
+    list.forEach(n => { if (n.page && n.product === p) by[n.page] = (by[n.page] || 0) + weight(n) + 1e-9; });
     return Object.keys(by).sort((x, y) => by[y] - by[x])[0] || '';
   };
   camps.forEach(c => {
@@ -210,14 +234,76 @@ function mcTree_() {
         a.active = on.has(a.id);
         const m = idx.get(adKey_('META', a.id, '', '', ''));
         a.product = catAds.has('META|' + a.id) ? APP.CATALOG : m ? m.product : '';
+        if (a.product === APP.CATALOG || a.product === APP.MULTI) a.page = mcPageLabel_(links.get(a.id) || [], kinds[a.id], a.product === APP.CATALOG);
       });
       s.active = s.kids.some(a => a.active);
       s.product = top(s.kids);
+      s.page = topPage(s.kids);
     });
     c.active = c.kids.some(s => s.active);
     c.product = top(c.kids);
+    c.page = topPage(c.kids);
   });
   return { camps: Array.from(camps.values()), wins: wins };
+}
+
+/* Every Meta ad's links from the Ad Map: ad id → [links]. */
+function mcAdLinks_() {
+  const out = new Map();
+  if (!ss_().getSheetByName(APP.T.ADMAP)) return out;
+  rawRows_(APP.T.ADMAP, ADMAP_HEADERS.length).forEach(r => {
+    if (r[AM.PLAT] !== 'META' || !r[AM.ID]) return;
+    out.set(String(r[AM.ID]), String(r[AM.LINKS] || '').split(',').map(x => x.trim()).filter(x => x && x !== '-'));
+  });
+  return out;
+}
+function mcCatalogKinds_() {
+  try { return JSON.parse(propGetBig_(MCP.KIND) || '{}'); } catch (e) { return {}; }
+}
+
+/*
+ * Not every ad Meta splits by product is a catalog ad: a video or photo with the catalog's products under it (product
+ * extensions) goes to its own page, often a category ("Brushes | Testing" → collections/brushes). What the المنتج column
+ * says for such an ad (or one to a page with many products), from its link and kind (fetchMcCatalogKinds_):
+ * a real catalog ad (Dynamic: its creative has a product set) → '' (it stays CATALOG); a collection → "كاتيجوري: <its name>"
+ * (the name you gave it in Campaign Map, else Shopify's); else the product set under it → "كاتيجوري: <the set>"; else its
+ * page (the home page, a page like the flash sale). '' = nothing better than what it is. catalog = Meta splits it by product.
+ */
+function mcPageLabel_(links, kind, catalog) {
+  if ((kind && kind.dpa) || (catalog && (!kind || kind.none))) return ''; // a catalog ad not read (yet) stays CATALOG
+  const keys = Array.from(new Set(links.map(pageKeyOf_).filter(Boolean))), named = pageNames_(), coll = shopCollections_();
+  const nice = h => String(h).replace(/[-_]+/g, ' ').replace(/\b\w/g, x => x.toUpperCase());
+  const ck = keys.find(k => /^collections\/[^\/]+$/.test(k));
+  if (ck) { const h = ck.split('/')[1]; return 'كاتيجوري: ' + (named[ck] || coll[h] || nice(h)); }
+  if (kind && kind.set) return 'كاتيجوري: ' + kind.set;
+  const k = keys.find(x => !/^products?\//.test(x));
+  if (!k) return '';
+  if (named[k]) return named[k];
+  if (k === CMAP.HOME) return CMAP.HOME + (catalog ? ' + منتجات من الكتالوج' : '');
+  return 'صفحة: ' + nice(k.split('/').pop());
+}
+
+/*
+ * EXT.live, once a day: for the campaigns with ads Meta splits by product, which of their ads are real catalog ads (the
+ * creative has a product set: Dynamic) and, for the others, the name of the product set shown under them:
+ * {ad id: {dpa: 1 | 0, set: name or ''}}. A product set the token can't read stays ''.
+ */
+function fetchMcCatalogKinds_(campIds) {
+  const out = {}, sets = new Set();
+  const lists = mcInsights_(campIds.map(id => ({ path: id + '/ads',
+    params: { fields: 'id,creative{product_set_id,creative_sourcing_spec{associated_product_set_id}}', limit: 200 } })));
+  lists.forEach(list => (list || []).forEach(x => {
+    if (!x || !x.id) return;
+    const c = x.creative || {}, dpa = !!c.product_set_id, set = dpa ? '' : String((c.creative_sourcing_spec || {}).associated_product_set_id || '');
+    out[String(x.id)] = { dpa: dpa ? 1 : 0, set: set };
+    if (set) sets.add(set);
+  }));
+  const ids = Array.from(sets), names = {};
+  if (ids.length) metaMany_(ids.map(id => ({ path: id, params: { fields: 'name' } }))).forEach((r, i) => {
+    if (r.payload && r.payload.name) names[ids[i]] = String(r.payload.name);
+  });
+  Object.keys(out).forEach(id => { out[id].set = names[out[id].set] || ''; });
+  return { ok: lists.some(Boolean), by: out };
 }
 
 /* Break-even ROAS of a row: {v, src}. ref = the account's 14-day stats (the last fallback). */
@@ -316,7 +402,9 @@ function mcBySpend_(a, b) { return (b.w[3].spend - a.w[3].spend) || (b.w[14].spe
  */
 const MCP = {
   PERIODS: ['النهارده', 'إمبارح', 'آخر 3 أيام', 'آخر 7 أيام', 'آخر 14 يوم', 'الشهر ده'],
-  DATA: 'MCAMP_PERIOD_DATA', LIFE: 'MCAMP_LIFE', LIFE_DAY: 'MCAMP_LIFE_DAY', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
+  DATA: 'MCAMP_PERIOD_DATA', LIFE: 'MCAMP_LIFE', LIFE_DAY: 'MCAMP_LIFE_DAY', KIND: 'MCAMP_CAT_KIND', KIND_DAY: 'MCAMP_CAT_KIND_DAY',
+  // The stopped campaigns that were good show the numbers of this period (آخر 14 يوم) whatever B2 says.
+  GOOD_PERIOD: 'آخر 14 يوم', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000, SORT_BY: 2,
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
@@ -677,15 +765,15 @@ function writeMetaCamps_() {
   const optOf = m => (/^CPM/.test(m) ? 'CPM' : /^CTR/.test(m) ? 'CTR' : /^التحويل/.test(m) ? 'التحويل' : /^متوسط الأوردر/.test(m) ? 'AOV' : /^صفر/.test(m) ? 'الأوردرات في اليوم' : 'Shopify ROAS');
   const band = (text, bg) => { g.set(r, 1, text, { bg: bg, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: bg }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; };
   const header = () => { MCP.HEADERS.forEach((h, i) => g.set(r, 1 + i, h, { bg: '#fff200', b: 'bold', al: 'center', wr: true, va: 'middle' })); ids.push(['#' + r, 0, 0]); r++; };
-  const line = (n, depth, plat, camp) => {
+  const line = (n, depth, plat, camp, fixed) => {
     const v = n.verdict, st = depth === 0 ? { b: 'bold', bg: '#f9fafb', va: 'middle' } : depth === 1 ? { va: 'middle' } : { fc: '#4b5563', va: 'middle' };
     const parts = String(v.reason || '').split(' ← '), why = parts[0], todo = parts.length > 1 ? parts.slice(1).join(' ← ') : v.word;
     g.set(r, 1, depth === 0 ? accName(n.acc) : '', st);
     g.set(r, 2, MCP.DOT[v.code] || '', Object.assign({}, st, { b: 'normal', al: 'center' }));
     g.set(r, 3, n.active ? 'شغالة' : 'واقفة', Object.assign({}, st, { al: 'center', fc: n.active ? '#38761d' : '#6b7280' }));
     g.set(r, 4, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
-    g.set(r, 5, n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
-    prows.push({ r: r, n: n, plat: plat, st: st }); // the period's numbers (6 to 18): paint
+    g.set(r, 5, n.page ? n.page : n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
+    prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (6 to 18): paint
     g.set(r, 19, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
     g.set(r, 20, why, Object.assign({}, st, { wr: true }));
     g.set(r, 21, todo, Object.assign({}, st, { wr: true, b: 'bold' }));
@@ -700,13 +788,15 @@ function writeMetaCamps_() {
     const run = camps.filter(c => c.active), good = camps.filter(c => !c.active && c.verdict.code === '🔁').concat(extra || []);
     band(label + ' — الكامبينات الشغالة دلوقتي (' + run.length + ')', plat === 'META' ? '#1d4ed8' : '#111827');
     header();
-    const draw = c => { line(c, 0, plat, c.name); c.kids.forEach(s => { line(s, 1, plat, c.name); s.kids.forEach(a => line(a, 2, plat, c.name)); }); };
+    // fixed: the period whose numbers a row shows whatever B2 says (the stopped good ones: the last 14 days).
+    const draw = (c, fixed) => { line(c, 0, plat, c.name, fixed); c.kids.forEach(s => { line(s, 1, plat, c.name, fixed); s.kids.forEach(a => line(a, 2, plat, c.name, fixed)); }); };
     // The order doesn't follow B2 (the rows stay put when it changes): the decision, then the most spend in the last 3 days.
     run.sort((a, b) => (MC.ORDER[a.verdict.code] - MC.ORDER[b.verdict.code]) ||
-      ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(draw);
+      ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(c => draw(c));
     if (!run.length) { g.set(r, 1, 'مفيش كامبينات ' + label + ' شغالة دلوقتي', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
-    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر 7 أو 14 يوم' + (plat === 'META' ? ' أو طول عمرها' : '') + '): لو وقفتها بالغلط رجّعها (' + good.length + ')', '#0e7490');
-    good.forEach(draw);
+    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر 7 أو 14 يوم' + (plat === 'META' ? ' أو طول عمرها' : '') + '): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات وكله) مجموع ' + MCP.GOOD_PERIOD +
+      '، مش الفترة اللي في B2', '#0e7490');
+    good.forEach(c => draw(c, MCP.PERIODS.indexOf(MCP.GOOD_PERIOD)));
     if (!good.length) { g.set(r, 1, 'مفيش', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
     g.set(r, 1, ''); ids.push(['#' + r, 0, 0]); r++;
   };
@@ -723,22 +813,22 @@ function writeMetaCamps_() {
     // All of them = the platform's total (like Today's META TOTAL), without the messages account.
     if (c.ids) P.camps.forEach(x => { if (c.ids.has(String(x.acc))) add(x.sum, 1); });
     else { add(P.all, 1); P.camps.forEach(x => { if (M && msg.has(String(x.acc))) add(x.sum, -1); }); }
-    const dupR = shop > 0.05 ? (pix - shop) / shop : null;
+    const dupR = dupRate_(pix, shop);
     put(c.r, 4, Math.round(pix), Object.assign({ nf: '#,##0' }, st));
     put(c.r, 5, fx(shop, 1), Object.assign({ nf: '#,##0' }, st));
     if (dupR !== null) put(c.r, 6, fx(dupR, 3), Object.assign({ nf: '+0%;-0%;0%', b: 'bold', bg: dupBg(dupR) }, st));
-    else put(c.r, 6, pix > 0 ? 'مفيش في شوبيفاي' : '', Object.assign({ nf: '@' }, st, pix > 0 ? { bg: '#f4cccc' } : {}));
+    else put(c.r, 6, '', Object.assign({ nf: '@' }, st));
   };
   const rowCells = (x, look, pd, put) => {
     const n = x.n, plat = x.plat, s = look.get(plat + '|' + n.level + '|' + n.id) || dupZero_(), m = plat === 'META' && pd ? pd.by[n.level.charAt(0) + '|' + n.id] : null;
     const num = (c, val, nf, extra) => put(x.r, c, val, Object.assign({}, x.st, { nf: nf, al: 'center' }, extra || {}));
-    const shop = s.utm + (plat === 'META' ? s.direct : 0), dupR = shop > 0 ? (s.pixel - shop) / shop : null;
+    const shop = s.utm + (plat === 'META' ? s.direct : 0), dupR = dupRate_(s.pixel, shop);
     num(6, Math.round(s.spend), '#,##0');
     num(7, s.pixel, '0');
     num(8, s.utm, '0');
     num(9, plat === 'META' ? fx(s.direct, 1) : '', '0.0');
     if (dupR !== null) num(10, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupBg(dupR) });
-    else num(10, s.pixel > 0 ? 'مفيش في شوبيفاي' : '', '@', s.pixel > 0 ? { bg: '#f4cccc' } : {});
+    else num(10, '', '@');
     const roas = ratio(s.rev, s.spend), T = n.target && n.target.v;
     num(11, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
     num(12, fx(ratio(s.rev, s.utm), 0), '#,##0');
@@ -753,11 +843,11 @@ function writeMetaCamps_() {
     const per = pers[pi], pd = pdataOf(pi);
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
-      'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ شوبيفاي، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
+      'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', { fc: '#374151' });
     pcards.forEach(c => cardCells(c, dups[pi], put));
-    prows.forEach(x => rowCells(x, looks[pi], pd, put));
+    prows.forEach(x => { const k = typeof x.fixed === 'number' && x.fixed >= 0 ? x.fixed : pi; rowCells(x, looks[k], k === pi ? pd : pdataOf(k), put); });
   };
   paint(ci, (row, col, v, style) => g.set(row, col, v, style));
   // Every period, ready to write: a line per row and period, its cells from the first column [value, format, background, color, bold].
