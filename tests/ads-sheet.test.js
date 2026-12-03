@@ -53,10 +53,10 @@ function env(options) {
       return { data: Object.keys(by).map(k => { const x = by[k]; return Object.assign({}, x, { spend: String(x.spend), impressions: String(x.impressions),
         reach: String(x.reach), inline_link_clicks: String(x.inline_link_clicks), actions: [{ action_type: 'video_view', value: String(x.v3) }], v3: undefined }); }) };
     }
-    if (/\/v[\d.]+\/\?ids=/.test(url)) { // ميزانيات الكامبينات والأد سيتس
-      const out = {};
-      decodeURIComponent(url.match(/ids=([^&]+)/)[1]).split(',').forEach(x => { if ((opt.budgets || {})[x]) out[x] = Object.assign({ id: x }, opt.budgets[x]); });
-      return out;
+    if (/\/v[\d.]+\/\?ids=/.test(url)) return { error: { code: 100, message: 'The ids query parameter is deprecated in v26.0+.' } }; // زي Meta
+    if (/\/act_\d+\/(campaigns|adsets)\?/.test(url)) { // ميزانيات الكامبينات والأد سيتس: من قايمة كل حساب
+      const camp = /\/campaigns\?/.test(url);
+      return { data: Object.keys(opt.budgets || {}).filter(x => (x.charAt(0) === 'C') === camp).map(x => Object.assign({ id: x }, opt.budgets[x])) };
     }
     if (/\/insights\?/.test(url) && /breakdowns=product_id/.test(url)) { // كتالوج: الصرف لكل منتج
       const t = JSON.parse(decodeURIComponent(url.match(/time_range=([^&]+)/)[1]));
@@ -2110,6 +2110,8 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   const sh = e.ss.getSheetByName('Meta Campaigns');
   assert.ok(sh, 'التاب اتعمل');
   assert.equal(e.ss.getSheetByName('Meta Campaigns Raw').hidden, true, 'تاب الأرقام الخام مخفي');
+  // الميزانيات من قايمة كامبينات وأد سيتس كل حساب (Meta بقت بترفض ?ids= من v26.0)
+  assert.deepEqual(JSON.parse(e.c.propGetBig_('MCAMP_BUDGETS')), { C1: 500, S4: 200 });
   const v = () => sh.getDataRange().getValues(), head = () => v().findIndex(r => r[0] === 'الحساب' && r[3] === 'الكامبين / الأد سيت / الإعلان');
   const rowOf = name => v().findIndex((r, i) => i > head() && String(r[3]).trim().replace(/^[↳•]\s*/, '') === name) + 1;
   const sig = name => v()[rowOf(name) - 1][1];

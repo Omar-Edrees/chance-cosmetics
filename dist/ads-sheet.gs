@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.89.0',
+  VERSION: '1.89.1',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -6742,19 +6742,22 @@ function fetchMetaCamps_() {
   return { rows: rows, failed: Array.from(failed) };
 }
 
-/* Daily budgets of these campaigns / ad sets (account currency; a lifetime budget is kept negative). */
+/*
+ * Daily budgets of these campaigns / ad sets (account currency; a lifetime budget is kept negative). Read from each
+ * account's campaigns and ad sets (one list each, archived and deleted ones left out): Meta refuses "?ids=" since v26.0,
+ * which left every budget empty (no "زوّد 20%" on a winner).
+ */
 function fetchMetaBudgets_(ids) {
-  const reqs = [], out = {};
-  for (let i = 0; i < ids.length; i += 50) reqs.push({ path: '', params: { ids: ids.slice(i, i + 50).join(','), fields: 'daily_budget,lifetime_budget' } });
-  metaMany_(reqs).forEach(r => {
-    if (!r.payload) return;
-    Object.keys(r.payload).forEach(id => {
-      const x = r.payload[id];
-      if (!x || typeof x !== 'object') return;
-      const d = num_(x.daily_budget) / 100, l = num_(x.lifetime_budget) / 100;
-      if (d > 0) out[id] = d; else if (l > 0) out[id] = -l;
-    });
-  });
+  const want = new Set(ids.map(String)), out = {}, reqs = [];
+  const live = JSON.stringify(['ACTIVE', 'PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES', 'PENDING_REVIEW', 'DISAPPROVED', 'PREAPPROVED',
+    'PENDING_BILLING_INFO']);
+  accounts_('META').forEach(a => ['campaigns', 'adsets'].forEach(edge => reqs.push({ path: 'act_' + a.id + '/' + edge,
+    params: { fields: 'id,daily_budget,lifetime_budget', effective_status: live, limit: 500 } })));
+  mcInsights_(reqs).forEach(list => (list || []).forEach(x => {
+    if (!x || !want.has(String(x.id))) return;
+    const d = num_(x.daily_budget) / 100, l = num_(x.lifetime_budget) / 100;
+    if (d > 0) out[String(x.id)] = d; else if (l > 0) out[String(x.id)] = -l;
+  }));
   return out;
 }
 
