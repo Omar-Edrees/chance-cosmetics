@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.92.0',
+  VERSION: '1.93.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -6751,8 +6751,8 @@ function fetchMetaBudgets_(ids) {
   const want = new Set(ids.map(String)), out = {}, status = {}, reqs = [];
   const live = JSON.stringify(['ACTIVE', 'PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES', 'PENDING_REVIEW', 'DISAPPROVED', 'PREAPPROVED',
     'PENDING_BILLING_INFO']);
-  accounts_('META').forEach(a => ['campaigns', 'adsets'].forEach(edge => reqs.push({ path: 'act_' + a.id + '/' + edge,
-    params: { fields: 'id,daily_budget,lifetime_budget' + (edge === 'campaigns' ? ',status' : ''), effective_status: live, limit: 500 } })));
+  accounts_('META').forEach(a => ['campaigns', 'adsets', 'ads'].forEach(edge => reqs.push({ path: 'act_' + a.id + '/' + edge,
+    params: { fields: edge === 'ads' ? 'id,status' : 'id,daily_budget,lifetime_budget,status', effective_status: live, limit: 500 } })));
   mcInsights_(reqs).forEach(list => (list || []).forEach(x => {
     if (!x || !want.has(String(x.id))) return;
     const d = num_(x.daily_budget) / 100, l = num_(x.lifetime_budget) / 100;
@@ -6762,7 +6762,7 @@ function fetchMetaBudgets_(ids) {
   return { budgets: out, status: status };
 }
 
-/* Each Meta campaign's own status, as last read (or as set from the sheet): {id: 'ACTIVE' | 'PAUSED' | …}. */
+/* Each Meta campaign's, ad set's and ad's own status, as last read (or as set from the sheet): {id: 'ACTIVE' | 'PAUSED' | …}. */
 function mcStatuses_() {
   try { return JSON.parse(propGetBig_(MCP.STATUS) || '{}'); } catch (e) { return {}; }
 }
@@ -6812,8 +6812,8 @@ function tiktokPost_(path, body, ask) {
 }
 
 /*
- * TikTok campaigns of the last 17 days (the rows of the TikTok table): each one's status (ENABLE / DISABLE, for the
- * ON / OFF box), its advertiser, and the daily budgets of the campaigns and their ad groups (a lifetime one negative,
+ * TikTok campaigns of the last 17 days (the rows of the TikTok table): the status of each campaign, ad group and ad
+ * (ENABLE / DISABLE, for the ON / OFF box), its advertiser, and the daily budgets of the campaigns and their ad groups (a lifetime one negative,
  * like Meta). An account that fails keeps what was read before. {status, adv, budgets}.
  */
 function fetchTikTokStates_() {
@@ -6838,8 +6838,11 @@ function fetchTikTokStates_() {
         tiktokAll_('adgroup/get/', { advertiser_id: acc.id, fields: ['adgroup_id', 'campaign_id', 'operation_status', 'budget', 'budget_mode'],
           filtering: { campaign_ids: part }, page_size: 1000 }).forEach(g => {
           const id = String(g.adgroup_id), b = budget(g);
+          out.status[id] = String(g.operation_status || ''); out.adv[id] = String(acc.id);
           if (b) out.budgets[id] = b; else delete out.budgets[id];
         });
+        tiktokAll_('ad/get/', { advertiser_id: acc.id, fields: ['ad_id', 'operation_status'], filtering: { campaign_ids: part }, page_size: 1000 })
+          .forEach(a => { const id = String(a.ad_id); out.status[id] = String(a.operation_status || ''); out.adv[id] = String(acc.id); });
       }
     } catch (e) { errors.push((acc.name || acc.id) + ': ' + errText_(e)); }
   });
@@ -6854,55 +6857,120 @@ function mcTtState_() {
 }
 
 /*
- * Installable edit trigger (a simple onEdit can't call Meta): the ON / OFF box next to a Meta or TikTok campaign in Meta
- * Campaigns turns the campaign on (ACTIVE / ENABLE) or off (PAUSED / DISABLE) there right away. One box at a time; the row must still be the
- * campaign drawn there (its ID column), and a pop-up asks first (metaPost_): "No" puts the box back. Done: a note on the box and a message at the bottom. Refused: the box goes back
- * and the note says why. Written to Health ("ON / OFF من الشيت").
+ * Installable edit trigger (a simple onEdit can't call Meta) on Meta Campaigns, one cell at a time, the row still the one
+ * drawn there (its ID column), and a Yes / No pop-up first (metaPost_ / tiktokPost_): "No" puts the cell back.
+ *  - ON / OFF box: turns the campaign, ad set (TikTok ad group) or ad on (ACTIVE / ENABLE) or off (PAUSED / DISABLE).
+ *  - الميزانية اليومية: a new number there becomes the daily budget of that campaign or ad set (where the budget is set:
+ *    the campaign with CBO, else each ad set; not a lifetime budget).
+ * Done: a note on the cell and a message at the bottom. Refused: the cell goes back and the note says why. Health: "MCAMP_TOGGLE".
  */
 function mcToggleEdit(e) {
   try {
     const rg = e && e.range;
-    if (!rg || rg.getColumn() !== MCP.TOGGLE_COL || rg.getSheet().getName() !== MC.TAB) return;
-    if (rg.getNumRows() !== 1 || rg.getNumColumns() !== 1) return;
-    mcToggle_(rg.getSheet(), rg.getRow(), rg.getValue());
+    if (!rg || rg.getSheet().getName() !== MC.TAB || rg.getNumRows() !== 1 || rg.getNumColumns() !== 1) return;
+    if (rg.getColumn() === MCP.TOGGLE_COL) mcToggle_(rg.getSheet(), rg.getRow(), rg.getValue());
+    else if (rg.getColumn() === MCP.BUDGET_COL) mcBudget_(rg.getSheet(), rg.getRow(), rg.getValue());
   } catch (err) { console.log('mcToggleEdit: ' + errText_(err)); }
 }
-function mcToggle_(sh, row, value) {
-  if (value !== true && value !== false) return '';
+/* The row's entry drawn in the table ({id, name, acc, plat, level, adv, status, budget, own, shown}), if the row is still it. */
+function mcRowEntry_(sh, row) {
   let map = {};
   try { map = JSON.parse(propGetBig_(MCP.TOGGLES) || '{}'); } catch (e) { map = {}; }
   const t = map[String(row)];
-  if (!t || String(sh.getRange(row, MCP.ID_COL).getValue()) !== String(t.id)) return '';
-  const tt = t.plat === 'TIKTOK', where = tt ? 'TikTok' : 'Meta', want = tt ? (value ? 'ENABLE' : 'DISABLE') : value ? 'ACTIVE' : 'PAUSED';
-  const cell = sh.getRange(row, MCP.TOGGLE_COL), toast = (m, title) => { try { ss_().toast(m, title, 8); } catch (e) { /* مش مهم */ } };
+  return t && String(sh.getRange(row, MCP.ID_COL).getValue()) === String(t.id) ? { t: t, map: map } : null;
+}
+const MC_LEVEL_WORD = { META: { campaign: 'الكامبين', adset: 'الأد سيت', ad: 'الإعلان' }, TIKTOK: { campaign: 'الكامبين', adset: 'الأد جروب', ad: 'الإعلان' } };
+function mcToast_(m, title) { try { ss_().toast(m, title, 8); } catch (e) { /* مش مهم */ } }
+function mcToggle_(sh, row, value) {
+  if (value !== true && value !== false) return '';
+  const x = mcRowEntry_(sh, row);
+  if (!x || !x.t.status) return '';
+  const t = x.t, tt = t.plat === 'TIKTOK', where = tt ? 'TikTok' : 'Meta', want = tt ? (value ? 'ENABLE' : 'DISABLE') : value ? 'ACTIVE' : 'PAUSED';
+  const word = (MC_LEVEL_WORD[t.plat] || MC_LEVEL_WORD.META)[t.level] || 'الكامبين', cell = sh.getRange(row, MCP.TOGGLE_COL);
   const bud = Number(t.budget) || 0;
-  const ask = { title: (value ? 'تشغيل كامبين في ' : 'قفل كامبين في ') + where,
-    text: (value ? 'هتشغّل الكامبين دي في ' : 'هتقفل الكامبين دي في ') + where + ' دلوقتي:' + '\n\n' + t.name +
+  const ask = { title: (value ? 'تشغيل ' : 'قفل ') + word.replace(/^ال/, '') + ' في ' + where,
+    text: (value ? 'هتشغّل ' : 'هتقفل ') + word + ' ده في ' + where + ' دلوقتي:' + '\n\n' + t.name + (t.camp && t.level !== 'campaign' ? '\nفي كامبين: ' + t.camp : '') +
       (t.acc ? '\nالحساب: ' + t.acc : '') + (bud ? '\nالميزانية: ' + Math.round(Math.abs(bud)).toLocaleString('en-US') + (bud < 0 ? ' (lifetime)' : ' في اليوم') : '') +
-      '\n\n' + (value ? 'هتبدأ تصرف على طول.' : 'هتوقف صرف على طول.') + ' متأكد؟' };
+      '\n\n' + (value ? 'هيبدأ يصرف على طول.' : 'هيوقف صرف على طول.') + ' متأكد؟' };
+  if (t.level === 'campaign') ask.text = ask.text.replace(word + ' ده', word + ' دي').replace('هيبدأ يصرف', 'هتبدأ تصرف').replace('هيوقف صرف', 'هتوقف صرف');
   try {
     if (tt) {
-      tiktokPost_('campaign/status/update/', { advertiser_id: t.adv, campaign_ids: [String(t.id)], operation_status: want }, ask);
-      const x = mcTtState_();
-      x.status[String(t.id)] = want;
-      propSetBig_(MCP.TT_STATE, JSON.stringify(x));
+      const path = t.level === 'ad' ? 'ad/status/update/' : t.level === 'adset' ? 'adgroup/status/update/' : 'campaign/status/update/';
+      const key = t.level === 'ad' ? 'ad_ids' : t.level === 'adset' ? 'adgroup_ids' : 'campaign_ids', body = { advertiser_id: t.adv, operation_status: want };
+      body[key] = [String(t.id)];
+      tiktokPost_(path, body, ask);
+      const st = mcTtState_();
+      st.status[String(t.id)] = want;
+      propSetBig_(MCP.TT_STATE, JSON.stringify(st));
     } else {
       metaPost_(t.id, { status: want }, ask);
       const st = mcStatuses_();
       st[String(t.id)] = want;
       propSetBig_(MCP.STATUS, JSON.stringify(st));
     }
-    const msg = (value ? '✅ اتشغلت' : '⏸ اتقفلت') + ' في ' + where + ' من الشيت ' + nowText_();
+    t.status = want;
+    propSetBig_(MCP.TOGGLES, JSON.stringify(x.map));
+    const fem = t.level === 'campaign' ? 'ت' : '', msg = (value ? '✅ اتشغل' : '⏸ اتقفل') + fem + ' في ' + where + ' من الشيت ' + nowText_();
     cell.setNote(msg);
     setStatus_('MCAMP_TOGGLE', msg + ': ' + t.name);
-    toast(t.name, value ? 'الكامبين اتشغلت ✅' : 'الكامبين اتقفلت ⏸');
+    mcToast_(t.name, word + (value ? ' اتشغل' : ' اتقفل') + fem + (value ? ' ✅' : ' ⏸'));
     return want;
   } catch (e) {
     cell.setValue(!value);
-    if (e && e.cancelled) { cell.setNote('اتلغى ' + nowText_() + ': ماوافقتش، والكامبين زي ما هي في ' + where + '.'); toast(t.name, 'اتلغى، ماتغيرش حاجة'); return ''; }
-    cell.setNote('ماتغيرتش في ' + where + ': ' + errText_(e));
+    if (e && e.cancelled) { cell.setNote('اتلغى ' + nowText_() + ': ماوافقتش، و' + word + ' زي ما هو في ' + where + '.'); mcToast_(t.name, 'اتلغى، ماتغيرش حاجة'); return ''; }
+    cell.setNote('ماتغيرش في ' + where + ': ' + errText_(e));
     setStatus_('MCAMP_TOGGLE', '✗ ' + t.name + ': ' + errText_(e));
-    toast(errText_(e), 'الكامبين ماتغيرتش ✗');
+    mcToast_(errText_(e), word + ' ماتغيرش ✗');
+    return '';
+  }
+}
+/* A new daily budget typed in الميزانية اليومية. */
+function mcBudget_(sh, row, value) {
+  const x = mcRowEntry_(sh, row);
+  if (!x || x.t.level === 'ad') return '';
+  const t = x.t, tt = t.plat === 'TIKTOK', where = tt ? 'TikTok' : 'Meta', cell = sh.getRange(row, MCP.BUDGET_COL);
+  const old = Number(t.budget) || 0, back = note => { cell.setValue(t.shown === undefined ? '' : t.shown); cell.setNote(note); };
+  const v = typeof value === 'number' ? value : Number(String(value).replace(/[,\s]/g, ''));
+  if (!t.own || !(old > 0)) {
+    back(t.sum ? 'الميزانية دي مجموع ميزانيات ' + (tt ? 'الأد جروبس' : 'الأد سيتس') + ' اللي تحتها: غيّر ميزانية كل واحد من صفه (اضغط + جنب الكامبين).'
+      : old < 0 ? 'دي ميزانية lifetime (على طول عمرها): مابتتغيرش من هنا، غيّرها من ' + (tt ? 'TikTok Ads Manager' : 'Ads Manager') + '.'
+        : t.level === 'adset' ? 'الأد سيت ده مالوش ميزانية لوحده: الميزانية على الكامبين (CBO)، غيّرها من صف الكامبين.' : 'مفيش ميزانية يومية هنا تتغير.');
+    return '';
+  }
+  if (!(v > 0) || !isFinite(v)) { back('اكتب رقم أكبر من صفر (الميزانية في اليوم بالجنيه).'); return ''; }
+  const nv = Math.round(v * 100) / 100;
+  if (Math.abs(nv - old) < 0.005) { back(''); return ''; }
+  const word = (MC_LEVEL_WORD[t.plat] || MC_LEVEL_WORD.META)[t.level] || 'الكامبين', pct = Math.round((nv / old - 1) * 100), f = n => Math.round(n).toLocaleString('en-US');
+  const ask = { title: (nv > old ? 'زيادة' : 'تقليل') + ' ميزانية في ' + where,
+    text: 'هتغير الميزانية اليومية بتاعة ' + word + ' في ' + where + ' دلوقتي:\n\n' + t.name + (t.camp && t.level !== 'campaign' ? '\nفي كامبين: ' + t.camp : '') +
+      (t.acc ? '\nالحساب: ' + t.acc : '') + '\n\nمن ' + f(old) + ' لـ ' + f(nv) + ' في اليوم (' + (pct > 0 ? '+' : '') + pct + '%)\n\nمتأكد؟' };
+  try {
+    if (tt) {
+      if (t.level === 'campaign') tiktokPost_('campaign/update/', { advertiser_id: t.adv, campaign_id: String(t.id), budget: nv }, ask);
+      else tiktokPost_('adgroup/budget/update/', { advertiser_id: t.adv, budget: [{ adgroup_id: String(t.id), budget: nv }] }, ask);
+      const st = mcTtState_();
+      st.budgets[String(t.id)] = nv;
+      propSetBig_(MCP.TT_STATE, JSON.stringify(st));
+    } else {
+      metaPost_(t.id, { daily_budget: String(Math.round(nv * 100)) }, ask);
+      let b = {};
+      try { b = JSON.parse(propGetBig_(MC.BUDGETS) || '{}'); } catch (e) { b = {}; }
+      b[String(t.id)] = nv;
+      propSetBig_(MC.BUDGETS, JSON.stringify(b));
+    }
+    t.budget = nv; t.shown = Math.round(nv);
+    propSetBig_(MCP.TOGGLES, JSON.stringify(x.map));
+    cell.setValue(Math.round(nv));
+    const msg = '💰 الميزانية اتغيرت في ' + where + ' من ' + f(old) + ' لـ ' + f(nv) + ' من الشيت ' + nowText_();
+    cell.setNote(msg);
+    setStatus_('MCAMP_TOGGLE', msg + ': ' + t.name);
+    mcToast_(t.name + ': ' + f(old) + ' ← ' + f(nv), 'الميزانية اتغيرت 💰');
+    return nv;
+  } catch (e) {
+    if (e && e.cancelled) { back('اتلغى ' + nowText_() + ': ماوافقتش، والميزانية زي ما هي (' + f(old) + ').'); mcToast_(t.name, 'اتلغى، ماتغيرش حاجة'); return ''; }
+    back('الميزانية ماتغيرتش في ' + where + ': ' + errText_(e));
+    setStatus_('MCAMP_TOGGLE', '✗ ' + t.name + ': ' + errText_(e));
+    mcToast_(errText_(e), 'الميزانية ماتغيرتش ✗');
     return '';
   }
 }
@@ -6950,7 +7018,7 @@ function refreshMetaCamps_(force) {
     } catch (e) { console.error('meta camps life: ' + errText_(e)); }
   }
   const raw = rawRows_(MC.RAW, MC_RAW_HEADERS.length), ids = new Set();
-  raw.forEach(r => { if (r[3]) ids.add(String(r[3])); if (r[5]) ids.add(String(r[5])); });
+  raw.forEach(r => { if (r[3]) ids.add(String(r[3])); if (r[5]) ids.add(String(r[5])); if (r[7]) ids.add(String(r[7])); });
   // Which ads Meta splits by product are real catalog ads, and the category of the others: every campaign with such ads once
   // a day, and a campaign with one not read yet right away.
   if (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000) {
@@ -7603,21 +7671,24 @@ function writeMetaCamps_() {
     g.set(r, 1, depth === 0 ? accName(n.acc) : '', st);
     g.set(r, 2, MCP.DOT[v.code] || '', Object.assign({}, st, { b: 'normal', al: 'center' }));
     g.set(r, 3, n.active ? 'شغالة' : 'واقفة', Object.assign({}, st, { al: 'center', fc: n.active ? '#38761d' : '#6b7280' }));
-    // ON / OFF: a box for a Meta campaign whose status Meta gave (ticked = ACTIVE); clicking it changes the campaign in Meta (mcToggleEdit).
-    // TikTok: ENABLE / DISABLE, and its advertiser to send the change to.
-    const status = depth !== 0 ? '' : plat === 'META' ? statuses[String(n.id)] : ttState.status[String(n.id)];
-    if (['ACTIVE', 'PAUSED', 'ENABLE', 'DISABLE'].indexOf(status) >= 0) {
-      g.set(r, MCP.TOGGLE_COL, status === 'ACTIVE' || status === 'ENABLE', { al: 'center', va: 'middle' });
-      toggles[r] = { id: String(n.id), name: n.name || String(n.id), acc: accName(n.acc), budget: n.budget || budgets[String(n.id)] || 0, plat: plat };
-      if (plat !== 'META') toggles[r].adv = ttState.adv[String(n.id)] || String(n.acc);
-    }
+    // ON / OFF: a box where Meta / TikTok gave the row's own status (ticked = ACTIVE / ENABLE); clicking it changes it there (mcToggleEdit).
+    // Every level (campaign, ad set / ad group, ad); TikTok: ENABLE / DISABLE, and its advertiser to send the change to.
+    // The row's entry also says whether its daily budget can be typed over (own: set on this row, daily) for mcBudget_.
+    const status = plat === 'META' ? statuses[String(n.id)] : ttState.status[String(n.id)], on = ['ACTIVE', 'PAUSED', 'ENABLE', 'DISABLE'].indexOf(status) >= 0;
+    const own = depth < 2 && !n.budgetSum && n.budget > 0;
+    if (on) g.set(r, MCP.TOGGLE_COL, status === 'ACTIVE' || status === 'ENABLE', { al: 'center', va: 'middle' });
     else g.set(r, MCP.TOGGLE_COL, '', st);
+    toggles[r] = { id: String(n.id), name: n.name || String(n.id), acc: accName(n.acc), plat: plat, level: n.level || ['campaign', 'adset', 'ad'][depth],
+      status: on ? status : '', budget: depth < 2 ? n.budget || budgets[String(n.id)] || 0 : 0, own: own, sum: !!n.budgetSum };
+    if (depth) toggles[r].camp = camp || '';
+    if (plat !== 'META') toggles[r].adv = ttState.adv[String(n.id)] || String(n.acc);
     g.set(r, MCP.NAME_COL, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
     g.set(r, 6, n.page ? n.page : n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
     // The daily budget now (not the period's): the campaign's (CBO), else its running ad sets' together (grey); an ad set's own.
     const bud = depth < 2 ? n.budget || budgets[String(n.id)] || 0 : 0;
     g.set(r, MCP.BUDGET_COL, bud ? Math.round(Math.abs(bud)) : '', Object.assign({}, st, { al: 'center', nf: bud < 0 ? '#,##0" lifetime"' : '#,##0' },
-      n.budgetSum ? { fc: '#6b7280' } : {}));
+      n.budgetSum ? { fc: '#6b7280' } : {}, toggles[r].own ? { bg: '#fffbe6' } : {}));
+    toggles[r].shown = bud ? Math.round(Math.abs(bud)) : '';
     prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (8 to 20): paint
     g.set(r, 21, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
     g.set(r, 22, why, Object.assign({}, st, { wr: true }));
@@ -7770,7 +7841,7 @@ function writeMetaCamps_() {
   // The ON / OFF boxes: a checkbox rule only (insertCheckboxes would untick them all).
   if (sh.getMaxRows() >= first) sh.getRange(first, MCP.TOGGLE_COL, sh.getMaxRows() - first + 1, 1).setDataValidation(null);
   const box = SpreadsheetApp.newDataValidation().requireCheckbox().build();
-  Object.keys(toggles).forEach(row => sh.getRange(Number(row), MCP.TOGGLE_COL).setDataValidation(box));
+  Object.keys(toggles).filter(row => toggles[row].status).forEach(row => sh.getRange(Number(row), MCP.TOGGLE_COL).setDataValidation(box));
   sh.getRange(3, 1, 1, W).setWrap(true);
   // Freezing the first 4 columns fails while a title merged across the whole width crosses them: then nothing is frozen.
   try { sh.setFrozenColumns(MCP.NAME_COL); } catch (e) { /* عنوان مدموج على العرض كله */ }

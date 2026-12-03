@@ -87,6 +87,7 @@ function env(options) {
     }
     const campAds = (url.match(/\/v[\d.]+\/([^\/?]+)\/ads\?/) || [])[1]; // Meta Campaigns: إعلانات كامبين والكرياتيف بتاعها
     if (campAds && !id && opt.campAds) return { data: opt.campAds[campAds] || [] };
+    if (/\/ads\?/.test(url) && /fields=id%2Cstatus&/.test(url)) return { data: Object.keys(opt.adStatus || {}).map(x => ({ id: x, status: opt.adStatus[x] })) }; // حالة كل إعلان
     if (/\/ads\?/.test(url)) return { data: (activeAds[id] || []).map(x => ({ id: x, campaign_id: 'C1' })) };
     const adId = (url.match(/\/v[\d.]+\/(\d+)\?/) || [])[1];
     if (adId && creatives[adId]) return { creative: { object_story_spec: { link_data: { link: creatives[adId] } } } };
@@ -2278,7 +2279,8 @@ test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغ�
   // C8 ميزانيتها على الكامبين (CBO)، و C9 ميزانيتها على الأد سيت
   const e = env({ ads: { [A1]: rows }, activeAds: { [A1]: ['1200000000811', '1200000000911'] },
     creatives: { 1200000000811: 'https://chance-cosmetics.com/products/lip-oil', 1200000000911: 'https://chance-cosmetics.com/products/lip-oil' },
-    budgets: { C8: { daily_budget: '30000', status: 'ACTIVE' }, C9: { status: 'ACTIVE' }, SC9: { daily_budget: '15000' } } });
+    budgets: { C8: { daily_budget: '30000', status: 'ACTIVE' }, C9: { status: 'ACTIVE' }, SC9: { daily_budget: '15000', status: 'ACTIVE' } },
+    adStatus: { 1200000000911: 'ACTIVE' } });
   e.c.setupAll();
   const pull = () => { for (let i = 0; i < 20 && e.doc.BACKFILL; i++) e.c.backfillStep(); };
   delete e.doc.BACKFILL;
@@ -2288,19 +2290,20 @@ test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغ�
   e.c.refreshMetaCampsNow();
   const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
   const rowOf = name => v().findIndex(r => String(r[4]).trim() === name) + 1;
-  assert.deepEqual(JSON.parse(e.c.propGetBig_('MCAMP_STATUS')), { C8: 'ACTIVE', C9: 'ACTIVE' });
+  assert.deepEqual(JSON.parse(e.c.propGetBig_('MCAMP_STATUS')), { C8: 'ACTIVE', C9: 'ACTIVE', SC9: 'ACTIVE', 1200000000911: 'ACTIVE' });
   // الميزانية اليومية دلوقتي: C8 على الكامبين 300، و C9 مجموع الأد سيتس 150 (رمادي)، والأد سيت بتاعها 150
   const c8 = rowOf('Camp C8'), c9 = rowOf('Camp C9');
   assert.deepEqual([v()[c8 - 1][3], v()[c8 - 1][6], v()[c9 - 1][3], v()[c9 - 1][6]], [true, 300, true, 150]);
   assert.equal(sh.attr(c9, 7).fc, '#6b7280', 'مجموع ميزانيات الأد سيتس رمادي');
   assert.equal(v()[c9][6], 150, 'الأد سيت بميزانيته');
-  assert.equal(v()[c9][3], '', 'الأد سيت مالوش زرار');
+  assert.deepEqual([v()[c9][3], v()[c9 + 1][3]], [true, true], 'الأد سيت والإعلان ليهم زرار كمان');
+  assert.equal(v()[rowOf('Camp C8')][3], '', 'أد سيت Meta ماقالتش حالته: من غير زرار');
   // دوسة على الزرار: POST لـ Meta بالحالة الجديدة
   const posts = [], old = e.c.UrlFetchApp.fetch;
   let refuse = null;
   e.c.UrlFetchApp.fetch = (url, p) => {
     if (!p || p.method !== 'post') return old(url, p);
-    posts.push([url.split('?')[0].split('/').pop(), p.payload.status]);
+    posts.push([url.split('?')[0].split('/').pop(), p.payload.status || 'budget:' + p.payload.daily_budget]);
     return refuse ? { getResponseCode: () => 400, getContentText: () => JSON.stringify({ error: refuse }) }
       : { getResponseCode: () => 200, getContentText: () => '{"success":true}' };
   };
@@ -2339,13 +2342,55 @@ test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغ�
   assert.equal(sh.getRange(c9, 4).getValue(), true, 'رجع متعلّم');
   assert.match(sh.attr(c9, 4).note, /ads_management/);
   assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_STATUS')).C9, 'ACTIVE');
+  // الأد سيت والإعلان: نفس الزرار ونفس البوب اب
+  refuse = null;
+  click(c9 + 1, false);
+  assert.deepEqual(posts[3], ['SC9', 'PAUSED']);
+  assert.equal(asked[asked.length - 1][0], 'قفل أد سيت في Meta');
+  assert.match(asked[asked.length - 1][1], /^هتقفل الأد سيت ده في Meta دلوقتي:\n\nSet C9\nفي كامبين: Camp C9\n/);
+  assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_STATUS')).SC9, 'PAUSED');
+  click(c9 + 2, false);
+  assert.deepEqual(posts[4], ['1200000000911', 'PAUSED']);
+  assert.equal(asked[asked.length - 1][0], 'قفل إعلان في Meta');
+  // الميزانية: تكتب رقم جديد في الخانة، بوب اب بالقديم والجديد، وبعدين daily_budget بالقرش
+  const budget = (row, value) => {
+    sh.getRange(row, 7).setValue(value);
+    e.c.mcToggleEdit({ range: { getColumn: () => 7, getRow: () => row, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => value } });
+  };
+  say = 'NO';
+  budget(c8, 400);
+  assert.equal(posts.length, 5, 'No: مفيش حاجة اتبعتت');
+  assert.equal(sh.getRange(c8, 7).getValue(), 300, 'الميزانية رجعت');
+  assert.match(asked[asked.length - 1][1], /^هتغير الميزانية اليومية بتاعة الكامبين في Meta دلوقتي:\n\nCamp C8\nالحساب: .+\n\nمن 300 لـ 400 في اليوم \(\+33%\)\n\nمتأكد؟$/);
+  assert.equal(asked[asked.length - 1][0], 'زيادة ميزانية في Meta');
+  say = 'YES';
+  budget(c8, 400);
+  assert.deepEqual(posts[5], ['C8', 'budget:40000']);
+  assert.equal(sh.getRange(c8, 7).getValue(), 400);
+  assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_BUDGETS')).C8, 400);
+  assert.match(sh.attr(c8, 7).note, /^💰 الميزانية اتغيرت في Meta من 300 لـ 400/);
+  budget(c9 + 1, 120);
+  assert.deepEqual(posts[6], ['SC9', 'budget:12000'], 'ميزانية الأد سيت');
+  assert.equal(asked[asked.length - 1][0], 'تقليل ميزانية في Meta');
+  // ميزانية الكامبين اللي هي مجموع الأد سيتس: مابتتغيرش من صف الكامبين
+  budget(c9, 500);
+  assert.equal(posts.length, 7);
+  assert.equal(sh.getRange(c9, 7).getValue(), 150);
+  assert.match(sh.attr(c9, 7).note, /مجموع ميزانيات الأد سيتس/);
+  // رقم مش مفهوم: بيرجع
+  budget(c8, 'كتير');
+  assert.equal(posts.length, 7);
+  assert.equal(sh.getRange(c8, 7).getValue(), 400);
+  // الإعلان مالوش ميزانية: ولا حاجة
+  budget(c9 + 2, 50);
+  assert.equal(posts.length, 7);
   // الصف اتغير (الكامبين مش في الصف ده): مفيش حاجة بتتبعت
   sh.getRange(c9, 25).setValue('OTHER');
   click(c9, false);
-  assert.equal(posts.length, 3);
+  assert.equal(posts.length, 7);
   // عمود تاني غير الزرار: ولا حاجة
   e.c.mcToggleEdit({ range: { getColumn: () => 5, getRow: () => c8, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => false } });
-  assert.equal(posts.length, 3);
+  assert.equal(posts.length, 7);
 });
 
 /* TikTok API وهمي: report/integrated/get (صفحتين) و ad/get، وتبادل الكود بالتوكن. */
@@ -2377,10 +2422,14 @@ function fakeTikTok(e, opt) {
       return ok({ list: JSON.parse(q.advertiser_ids).map(id => ({ advertiser_id: id, name: 'TT', balance: o.balance === undefined ? 450.75 : o.balance,
         currency: 'EGP', status: o.status || 'STATUS_ENABLE' })) });
     }
-    if (/campaign\/status\/update\//.test(url)) { // الكتابة الوحيدة: ON / OFF
+    if (/\/(campaign|adgroup|ad)\/status\/update\/|\/campaign\/update\/|\/adgroup\/budget\/update\//.test(url)) { // الكتابة: ON / OFF والميزانية
       const b = JSON.parse(p.payload);
-      (o.posts = o.posts || []).push(b);
-      return o.refuse ? { getResponseCode: () => 200, getContentText: () => JSON.stringify({ code: 40001, message: o.refuse }) } : ok({ campaign_ids: b.campaign_ids });
+      (o.posts = o.posts || []).push(Object.assign({ path: url.split('open_api/v1.3/')[1] }, b));
+      return o.refuse ? { getResponseCode: () => 200, getContentText: () => JSON.stringify({ code: 40001, message: o.refuse }) } : ok({});
+    }
+    if (/\/ad\/get\//.test(url) && JSON.parse(q.filtering).campaign_ids) { // حالة الإعلانات
+      const ids = JSON.parse(q.filtering).campaign_ids;
+      return ok({ list: (o.ads || []).filter(x => ids.indexOf(x.campaign_id) >= 0), page_info: { page: 1, total_page: 1 } });
     }
     if (/\/(campaign|adgroup)\/get\//.test(url)) { // الحالة والميزانيات
       const camp = /\/campaign\/get\//.test(url), ids = JSON.parse(q.filtering).campaign_ids;
@@ -2522,7 +2571,8 @@ test('Meta Campaigns: نفس زرار ON / OFF لكامبينات TikTok (بوب
   e.user.TIKTOK_TOKEN = 'TTTOKEN';
   const o = { rows: [{ day: today, ad: '9001', spend: 150, buys: 3 }],
     camps: [{ campaign_id: 'TC1', operation_status: 'ENABLE', budget: 0, budget_mode: 'BUDGET_MODE_INFINITE' }],
-    groups: [{ adgroup_id: 'TG1', campaign_id: 'TC1', operation_status: 'ENABLE', budget: 250, budget_mode: 'BUDGET_MODE_DAY' }] };
+    groups: [{ adgroup_id: 'TG1', campaign_id: 'TC1', operation_status: 'ENABLE', budget: 250, budget_mode: 'BUDGET_MODE_DAY' }],
+    ads: [{ ad_id: '9001', campaign_id: 'TC1', operation_status: 'ENABLE' }] };
   fakeTikTok(e, o);
   e.c.setupAll();
   e.c.liveTick(); e.c.liveTick();
@@ -2548,15 +2598,39 @@ test('Meta Campaigns: نفس زرار ON / OFF لكامبينات TikTok (بوب
   assert.match(asked[0][1], /^هتقفل الكامبين دي في TikTok دلوقتي:\n\nTT Camp\n.*\nالميزانية: 250 في اليوم\n\nهتوقف صرف على طول\. متأكد؟$/);
   say = 'YES';
   click(false);
-  assert.deepEqual(o.posts, [{ advertiser_id: adv, campaign_ids: ['TC1'], operation_status: 'DISABLE' }]);
+  assert.deepEqual(o.posts, [{ path: 'campaign/status/update/', advertiser_id: adv, campaign_ids: ['TC1'], operation_status: 'DISABLE' }]);
   assert.match(sh.attr(tt, 4).note, /^⏸ اتقفلت في TikTok من الشيت/);
   assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_TT_STATE')).status.TC1, 'DISABLE');
   // TikTok رفض (الأبليكيشن مالوش صلاحية): المربع بيرجع والسبب في النوت
   o.refuse = 'No permission to operate campaign';
   click(true);
-  assert.deepEqual(o.posts[1], { advertiser_id: adv, campaign_ids: ['TC1'], operation_status: 'ENABLE' });
+  assert.deepEqual(o.posts[1], { path: 'campaign/status/update/', advertiser_id: adv, campaign_ids: ['TC1'], operation_status: 'ENABLE' });
   assert.equal(sh.getRange(tt, 4).getValue(), false);
   assert.match(sh.attr(tt, 4).note, /Campaign Management/);
+  // الأد جروب والإعلان: نفس الزرار، و adgroup/status/update و ad/status/update
+  delete o.refuse;
+  assert.deepEqual([v()[tt][3], v()[tt + 1][3]], [true, true]);
+  const tick = (row, value) => {
+    sh.getRange(row, 4).setValue(value);
+    e.c.mcToggleEdit({ range: { getColumn: () => 4, getRow: () => row, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => value } });
+  };
+  tick(tt + 1, false);
+  assert.deepEqual(o.posts[2], { path: 'adgroup/status/update/', advertiser_id: adv, adgroup_ids: ['TG1'], operation_status: 'DISABLE' });
+  assert.equal(asked[asked.length - 1][0], 'قفل أد جروب في TikTok');
+  tick(tt + 2, false);
+  assert.deepEqual(o.posts[3], { path: 'ad/status/update/', advertiser_id: adv, ad_ids: ['9001'], operation_status: 'DISABLE' });
+  // الميزانية على الأد جروب: adgroup/budget/update، ومن صف الكامبين (مجموعهم) مابتتغيرش
+  const budget = (row, value) => {
+    sh.getRange(row, 7).setValue(value);
+    e.c.mcToggleEdit({ range: { getColumn: () => 7, getRow: () => row, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => value } });
+  };
+  budget(tt + 1, 300);
+  assert.deepEqual(o.posts[4], { path: 'adgroup/budget/update/', advertiser_id: adv, budget: [{ adgroup_id: 'TG1', budget: 300 }] });
+  assert.match(asked[asked.length - 1][1], /^هتغير الميزانية اليومية بتاعة الأد جروب في TikTok دلوقتي:\n\nTT Group\nفي كامبين: TT Camp\n.*\n\nمن 250 لـ 300 في اليوم \(\+20%\)/);
+  assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_TT_STATE')).budgets.TG1, 300);
+  budget(tt, 900);
+  assert.equal(o.posts.length, 5);
+  assert.match(sh.attr(tt, 7).note, /مجموع ميزانيات الأد جروبس/);
 });
 
 test('Actions و Analysis: المهم بس في Actions بالأولوية، والتاسكات بقبل وبعد، والجداول الصغيرة فوق في Analysis والتفاصيل تحت + (والستوك + على كل منتج)', () => {
