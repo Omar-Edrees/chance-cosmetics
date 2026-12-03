@@ -23,12 +23,12 @@
 const ANA = {
   TAB: 'Actions', TAB2: 'Analysis', OLD_TAB: 'Analysis & Actions', SNAP: 'Intraday Ads', GROUPS: 'ANA_GROUPS',
   /* Analysis: 15 columns, F and L narrow gaps between the small tables at the top; the tables under them skip the gaps. */
-  W2: [190, 85, 85, 85, 85, 14, 240, 85, 85, 85, 85, 14, 90, 420, 95], LC: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14], BACK: 60, WIDTH: 20, TOP: 4, MIN_ROWS: 12, SPARE: 4,
-  R: 7, TCOLS: 14, // the tasks table starts at column G (14 columns, G–T); the actions are A–E
-  /* The tasks table: [header, key] in order (G–T). The numbers (P–T) are drawn; the rest is typed or chosen. */
+  W2: [190, 85, 85, 85, 85, 14, 240, 85, 85, 85, 85, 14, 90, 420, 95], LC: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14], BACK: 60, WIDTH: 21, TOP: 4, MIN_ROWS: 12, SPARE: 4,
+  R: 7, TCOLS: 15, // the tasks table starts at column G (15 columns, G–U); the actions are A–E
+  /* The tasks table: [header, key] in order (G–U). The numbers (P–U) are drawn; the rest is typed or chosen. */
   TASK_COLS: [['التاسك', 'text'], ['الأولوية', 'pri'], ['الحالة', 'status'], ['اتضافت يوم', 'added'], ['ملاحظات', 'note'], ['الكامبين', 'camp'],
-    ['المتريكس اللي تظهر', 'metrics'], ['الأوبتيمايز على', 'opt'], ['اتعملت يوم', 'doneAt'], ['قبل: آخر 3 أيام', 'b3'], ['قبل: آخر 7 أيام', 'b7'],
-    ['بعد: 3 أيام', 'a3'], ['بعد: 7 أيام', 'a7'], ['النتيجة', 'res']],
+    ['المتريكس اللي تظهر (اختار كذا واحد)', 'metrics'], ['الأوبتيمايز على', 'opt'], ['اتعملت يوم', 'doneAt'], ['قبل: آخر 3 أيام', 'b3'], ['قبل: آخر 7 أيام', 'b7'],
+    ['خلال اليوم', 'd0'], ['بعد: 3 أيام', 'a3'], ['بعد: 7 أيام', 'a7'], ['النتيجة', 'res']],
   // Tasks set to خلصت move to their own tab; an open task added more than LATE_DAYS days ago is all red (LATE_BG, white text).
   DONE_TAB: 'Completed Tasks', DONE_ROWS_KEY: 'ANA_DONE_ROWS', LATE_DAYS: 1, LATE_BG: '#dc2626',
   LAYOUT_KEY: 'ANA_LAYOUT', TASK_FROZEN_KEY: 'ANA_TASK_FROZEN', TASK_META_KEY: 'ANA_TASK_META',
@@ -53,7 +53,7 @@ const ANA = {
   DEFAULT_METRICS: ['الصرف في اليوم', 'الأوردرات في اليوم', 'CPP', 'Shopify ROAS'],
   METRIC_SETS: ['الصرف، الأوردرات، CPP، Shopify ROAS', 'CPM، CTR، CPC، Hook rate', 'CTR، Hook rate، الفريكونسي', 'Shopify ROAS، AOV، التحويل'],
   BIZ: 'البيزنس كله',
-  WIDTHS: [95, 300, 330, 420, 70, 16, 240, 90, 90, 95, 150, 220, 170, 120, 95, 160, 160, 160, 160, 190],
+  WIDTHS: [95, 300, 330, 420, 70, 16, 240, 90, 90, 95, 150, 220, 170, 120, 95, 160, 160, 160, 160, 160, 190],
   DARK: '#1f2937', LABEL: '#f3f4f6', INPUT: '#fffbe6', GREEN: '#d9ead3', RED: '#f4cccc', AMBER: '#fff2cc', GREY: '#6b7280', BLUE: '#e8eefc',
   MONEY: '#,##0', RATIO: '0.00', PCT: '0.0%', COUNT: '0',
   /* What to do when a metric is worse, by its name in Today's benchmark or the Daily Account Funnel. */
@@ -782,6 +782,28 @@ function anaTMetric_(name) {
   if (!n) return null;
   return ANA.TMETRICS.find(m => norm_(m[0]) === n || m[3].some(x => norm_(x) === n)) || null;
 }
+/*
+ * The metrics cell of a task takes more than one: a metric chosen from its list goes under the ones already there (a
+ * metric a line), and chosen again it's taken off; a set from the list adds its metrics; "كل المتريكس" is all of them
+ * (and then a metric chosen takes it off the all). Several typed at once (separated by ، , + or new lines) replace what
+ * was there. value: what was just put in the cell, old: what it had. Returns the cell's text.
+ */
+function anaPickMetrics_(value, old) {
+  const v = String(value === undefined || value === null ? '' : value).trim(), isAll = x => norm_(x) === norm_(ANA.ALL_METRICS);
+  const parse = x => {
+    const out = [];
+    String(x || '').split(/[،,+\n|]+/).forEach(y => { const m = anaTMetric_(y); if (m && out.indexOf(m[0]) < 0) out.push(m[0]); });
+    return out;
+  };
+  if (!v || isAll(v)) return v;
+  const picked = parse(v), one = ANA.TMETRICS.find(m => norm_(m[0]) === norm_(v)), set = ANA.METRIC_SETS.some(x => norm_(x) === norm_(v));
+  if (!picked.length) return v; // not a metric: stays as typed (the usual ones show)
+  if (!one && !set) return picked.join('\n');
+  const list = isAll(old) ? ANA.TMETRICS.map(m => m[0]) : parse(old);
+  if (one) { const i = list.indexOf(one[0]); if (i >= 0) list.splice(i, 1); else list.push(one[0]); }
+  else picked.forEach(m => { if (list.indexOf(m) < 0) list.push(m); });
+  return list.join('\n');
+}
 /* The metrics a task shows: what's typed or chosen (separated by ، , + or new lines; "كل المتريكس" = all), else the usual ones; the optimized one always. */
 function anaTaskMetrics_(text, opt) {
   const s = String(text || '').trim(), out = [];
@@ -800,9 +822,9 @@ function anaScopeCamp_(F, scope) {
   return keys.sort((a, b) => anaSum_(F.camp[b], F.from, F.today).spend - anaSum_(F.camp[a], F.from, F.today).spend)[0] || '';
 }
 /*
- * A task's 4 windows. Not done yet: before = the last 3 and 7 full days (until yesterday), no after. Done on day d: before =
- * the 3 and 7 days before d, after = from d for 3 and 7 days, until today at most (today live). n = days in the window so
- * far (today counts by the hours gone), full = the window is over.
+ * A task's 5 windows. Not done yet: before = the last 3 and 7 full days (until yesterday), no after. Done on day d: before =
+ * the 3 and 7 days before d, the day itself (d0, live while it's today), after = from d for 3 and 7 days, until today at
+ * most (today live). n = days in the window so far (today counts by the hours gone), full = the window is over.
  */
 function anaTaskWindows_(t, today, dayPart) {
   const done = !!t.doneAt && t.doneAt <= today, d = done ? t.doneAt : today, w = (from, to) => ({ from: from, to: to });
@@ -812,7 +834,7 @@ function anaTaskWindows_(t, today, dayPart) {
     return { from: d, to: to, n: Math.max(n, 0.05), full: full, len: len, day: Math.round((Date.parse(to) - Date.parse(d)) / 86400000) + 1 };
   };
   return { done: done, d: d, b3: Object.assign(w(shiftKey_(d, -3), shiftKey_(d, -1)), { n: 3, full: true }),
-    b7: Object.assign(w(shiftKey_(d, -7), shiftKey_(d, -1)), { n: 7, full: true }), a3: done ? after(3) : null, a7: done ? after(7) : null };
+    b7: Object.assign(w(shiftKey_(d, -7), shiftKey_(d, -1)), { n: 7, full: true }), d0: done ? after(1) : null, a3: done ? after(3) : null, a7: done ? after(7) : null };
 }
 /* A metric of a window's sum t (n days; meta: Meta's impressions, reach and 3-second plays of the campaign), or null. */
 function anaTaskValue_(name, t, n, meta) {
@@ -846,12 +868,12 @@ function anaTaskFmt_(name, v) {
 /* "21/11" */
 function anaShortDay_(k) { return Number(k.slice(8, 10)) + '/' + Number(k.slice(5, 7)); }
 /*
- * A task's numbers: {b3, b7, a3, a7, res, good, full}. Each window cell: its days on the first line, then a line per
+ * A task's numbers: {b3, b7, d0, a3, a7, res, good, full}. Each window cell: its days on the first line, then a line per
  * metric. res: the optimized metric after against before (3 days and 7 days), and whether it got better (good: true /
  * false / null). full: the 7 days after are over (the numbers don't change anymore). metaOf(campKey, window) → Meta's numbers.
  */
 function anaTaskNums_(F, t, metaOf, dayPart) {
-  const empty = { b3: '', b7: '', a3: '', a7: '', res: '', good: null, full: false };
+  const empty = { b3: '', b7: '', d0: '', a3: '', a7: '', res: '', good: null, full: false };
   if (!String(t.camp || '').trim()) return Object.assign(empty, { b3: 'اختار الكامبين' });
   const days = anaScopeDays_(F, t.camp);
   if (!days) return Object.assign(empty, { b3: 'مش لاقي "' + t.camp + '" في آخر ' + ANA.BACK + ' يوم' });
@@ -864,10 +886,11 @@ function anaTaskNums_(F, t, metaOf, dayPart) {
   const cell = (w, head) => { const v = vals(w); return { v: v, text: head + '\n' + list.map(m => m + ': ' + anaTaskFmt_(m, v[m])).join('\n') }; };
   const b3 = cell(W.b3, anaShortDay_(W.b3.from) + ' → ' + anaShortDay_(W.b3.to)), b7 = cell(W.b7, anaShortDay_(W.b7.from) + ' → ' + anaShortDay_(W.b7.to));
   const out = Object.assign({}, empty, { b3: b3.text, b7: b7.text });
-  if (!W.done) return Object.assign(out, { a3: 'لما الحالة تبقى خلصت', a7: 'لما الحالة تبقى خلصت' });
+  const wait = 'لما الحالة تبقى خلصت';
+  if (!W.done) return Object.assign(out, { d0: wait, a3: wait, a7: wait });
   const live = w => anaShortDay_(w.from) + ' → ' + (w.full ? anaShortDay_(w.to) : 'النهارده (يوم ' + w.day + ' من ' + w.len + ')');
-  const a3 = cell(W.a3, live(W.a3)), a7 = cell(W.a7, live(W.a7));
-  Object.assign(out, { a3: a3.text, a7: a7.text, full: W.a7.full });
+  const a3 = cell(W.a3, live(W.a3)), a7 = cell(W.a7, live(W.a7)), d0 = cell(W.d0, anaShortDay_(W.d0.from) + (W.d0.full ? ' (يوم ما اتعملت)' : ' (النهارده لحد دلوقتي)'));
+  Object.assign(out, { d0: d0.text, a3: a3.text, a7: a7.text, full: W.a7.full });
   const opt = (anaTMetric_(t.opt) || [])[0];
   if (!opt) return Object.assign(out, { res: 'اختار الأوبتيمايز على' });
   const better = anaTMetric_(opt)[2];

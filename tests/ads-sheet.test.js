@@ -2393,6 +2393,52 @@ test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغ�
   assert.equal(posts.length, 7);
 });
 
+test('Meta Campaigns: الكامبين اللي بدأت النهارده ليها مربع ON / OFF وميزانية يومية بتتغير من أول تحديث (مش من بكره)', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
+  const ad = (day, camp, adId, spend) => Object.assign(adRow(day, adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId, impressions: '1000', inline_link_clicks: '20' });
+  // C8 قديمة، و C5 (CBO) و C6 (الميزانية على الأد سيت) بدأوا النهارده
+  const rows = [1, 2, 3].map(n => ad(d(n), 'C8', '1200000000811', 100)).concat([ad(today, 'C5', '1200000000511', 50), ad(today, 'C6', '1200000000611', 40)]);
+  const e = env({ ads: { [A1]: rows }, activeAds: { [A1]: ['1200000000811', '1200000000511', '1200000000611'] },
+    creatives: { 1200000000811: 'https://chance-cosmetics.com/products/lip-oil', 1200000000511: 'https://chance-cosmetics.com/products/lip-oil',
+      1200000000611: 'https://chance-cosmetics.com/products/lip-oil' },
+    budgets: { C8: { daily_budget: '30000', status: 'ACTIVE' }, C5: { daily_budget: '50000', status: 'ACTIVE' }, C6: { status: 'ACTIVE' },
+      SC6: { daily_budget: '20000', status: 'ACTIVE' } },
+    adStatus: { 1200000000511: 'ACTIVE', 1200000000611: 'ACTIVE' } });
+  e.c.setupAll();
+  delete e.doc.BACKFILL;
+  e.c.startBackfill_(d(3), d(1));
+  for (let i = 0; i < 20 && e.doc.BACKFILL; i++) e.c.backfillStep();
+  e.c.liveTick(); e.c.liveTick();
+  e.c.refreshMetaCampsNow();
+  const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
+  const rowOf = name => v().findIndex(r => String(r[4]).trim() === name) + 1;
+  const c5 = rowOf('Camp C5'), c6 = rowOf('Camp C6');
+  assert.ok(c5 > 0 && c6 > 0, 'الجداد ظاهرين');
+  assert.equal(v()[c5 - 1][1], '⚪', 'لسه بدري');
+  assert.deepEqual([v()[c5 - 1][3], v()[c5 - 1][6]], [true, 500], 'C5: المربع والميزانية بتاعتها');
+  assert.deepEqual([v()[c6 - 1][3], v()[c6 - 1][6]], [true, 200], 'C6: المربع ومجموع الأد سيتس');
+  assert.equal(sh.attr(c6, 7).fc, '#6b7280', 'المجموع رمادي');
+  assert.deepEqual([v()[c6][3], v()[c6][6]], [true, 200], 'الأد سيت الجديد بمربعه وميزانيته');
+  assert.equal(sh.attr(c5, 7).bg, '#fffbe6', 'ميزانية C5 بتتغير من الخانة');
+  // الدوسة على المربع والميزانية بتوصل لـ Meta بعد Yes
+  const posts = [], old = e.c.UrlFetchApp.fetch;
+  e.c.UrlFetchApp.fetch = (url, p) => {
+    if (!p || p.method !== 'post') return old(url, p);
+    posts.push([url.split('?')[0].split('/').pop(), p.payload.status || 'budget:' + p.payload.daily_budget]);
+    return { getResponseCode: () => 200, getContentText: () => '{"success":true}' };
+  };
+  e.c.SpreadsheetApp.getUi = () => ({ alert: () => 'YES', ButtonSet: { YES_NO: 'YES_NO' }, Button: { YES: 'YES', NO: 'NO' } });
+  const edit = (row, col, value) => {
+    sh.getRange(row, col).setValue(value);
+    e.c.mcToggleEdit({ range: { getColumn: () => col, getRow: () => row, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => value } });
+  };
+  edit(c5, 4, false);
+  edit(c5, 7, 650);
+  edit(c6 + 1, 7, 250);
+  assert.deepEqual(posts, [['C5', 'PAUSED'], ['C5', 'budget:65000'], ['SC6', 'budget:25000']]);
+});
+
 /* TikTok API وهمي: report/integrated/get (صفحتين) و ad/get، وتبادل الكود بالتوكن. */
 function fakeTikTok(e, opt) {
   const o = opt || {}, calls = [], old = e.c.UrlFetchApp.fetch;
@@ -2660,8 +2706,8 @@ test('Actions و Analysis: المهم بس في Actions بالأولوية، و�
   const v = () => sh.getDataRange().getValues(), find = (col, re) => v().findIndex(r => re.test(String(r[col])));
   // Actions: الأكشنز (A) والتاسكات (G) جنب بعض، والمهم بس
   assert.deepEqual([v()[3][0], v()[3][6]].map(x => x.split(' — ')[0].split(' (')[0]), ['الأكشنز', 'التاسكات']);
-  assert.deepEqual(v()[4].slice(0, 20), ['الأولوية', 'المشكلة وتعمل إيه', 'الكامبين / المنتج', 'ليه (بالأرقام)', '➕ تاسك', '', 'التاسك', 'الأولوية', 'الحالة', 'اتضافت يوم', 'ملاحظات',
-    'الكامبين', 'المتريكس اللي تظهر', 'الأوبتيمايز على', 'اتعملت يوم', 'قبل: آخر 3 أيام', 'قبل: آخر 7 أيام', 'بعد: 3 أيام', 'بعد: 7 أيام', 'النتيجة']);
+  assert.deepEqual(v()[4].slice(0, 21), ['الأولوية', 'المشكلة وتعمل إيه', 'الكامبين / المنتج', 'ليه (بالأرقام)', '➕ تاسك', '', 'التاسك', 'الأولوية', 'الحالة', 'اتضافت يوم', 'ملاحظات',
+    'الكامبين', 'المتريكس اللي تظهر (اختار كذا واحد)', 'الأوبتيمايز على', 'اتعملت يوم', 'قبل: آخر 3 أيام', 'قبل: آخر 7 أيام', 'خلال اليوم', 'بعد: 3 أيام', 'بعد: 7 أيام', 'النتيجة']);
   // أقسام بنفس ترتيب كروت Today، وكل قسم عنوانه بعدد مشاكله
   const bands = v().map((r, i) => [i, String(r[0])]).filter(x => /\(\d+ (مشكلة|فرصة)|^📝/.test(x[1]));
   assert.deepEqual(bands.map(x => x[1].split('   ')[0]), ['الستوك والمنتجات', 'الكامبينات والدوبليكيشن', 'الحسابات والـ 3 ساعات', 'الفانل والموقع',
@@ -2716,20 +2762,34 @@ test('Actions و Analysis: المهم بس في Actions بالأولوية، و�
   // قبل (الحالة لسه): آخر 3 أيام كاملة (900 في اليوم، 1000 ظهور و 20 كليك في اليوم) وآخر 7، والمتريكس اللي اخترتها + اللي بنعمل عليه أوبتيمايز
   assert.equal(v()[5][15], day(d(3)) + ' → ' + day(d(1)) + '\nالصرف في اليوم: 900\nCPM: 900\nCTR: 2.00%');
   assert.equal(v()[5][16], day(d(7)) + ' → ' + day(d(1)) + '\nالصرف في اليوم: 429\nCPM: 750\nCTR: 2.00%');
-  assert.deepEqual(v()[5].slice(17, 20), ['لما الحالة تبقى خلصت', 'لما الحالة تبقى خلصت', '']);
+  assert.deepEqual(v()[5].slice(17, 21), ['لما الحالة تبقى خلصت', 'لما الحالة تبقى خلصت', 'لما الحالة تبقى خلصت', '']);
+  // المتريكس: كل واحد تختاره من القايمة بينزل تحت اللي قبله، وتختاره تاني يتشال
+  const pick = (value, old) => { sh.getRange('M6').setValue(value); e.c.onEdit({ value: value, oldValue: old, range: { getSheet: () => sh, getA1Notation: () => 'M6' } }); return sh.getRange('M6').getValue(); };
+  assert.equal(pick('Shopify ROAS', 'الصرف، CPM'), 'الصرف في اليوم\nCPM\nShopify ROAS');
+  assert.equal(pick('CPP', 'الصرف في اليوم\nCPM\nShopify ROAS'), 'الصرف في اليوم\nCPM\nShopify ROAS\nCPP');
+  assert.equal(pick('CPM', 'الصرف في اليوم\nCPM\nShopify ROAS\nCPP'), 'الصرف في اليوم\nShopify ROAS\nCPP', 'اختارته تاني: اتشال');
+  assert.equal(pick('CTR', ''), 'CTR', 'الخانة كانت فاضية');
+  assert.equal(pick('CTR، CPC', 'CTR'), 'CTR\nCPC', 'كتبت كذا واحد: بيتكتبوا تحت بعض');
+  assert.equal(pick('CPM، CTR، CPC، Hook rate', 'CTR\nCPC'), 'CTR\nCPC\nCPM\nHook rate', 'مجموعة من القايمة: بتتضاف');
+  assert.equal(pick('كل المتريكس', 'CTR'), 'كل المتريكس');
+  assert.equal(pick('الفريكونسي', 'كل المتريكس').split('\n').length, 12, 'من كل المتريكس: اتشال واحد');
+  assert.equal(pick('الصرف، CPM', 'x'), 'الصرف في اليوم\nCPM');
+  e.c.withLock_(() => e.c.writeAnalysisTab_());
+  assert.equal(v()[5][15], day(d(3)) + ' → ' + day(d(1)) + '\nالصرف في اليوم: 900\nCPM: 900\nCTR: 2.00%', 'المتريكس تحت بعض بنفس الترتيب');
   assert.notEqual(sh.attr(6, 7).bg, '#dc2626', 'لسه متضاف النهارده: مش أحمر');
   // الحالة خلصت: "اتعملت يوم" النهارده، والتاسك بيروح تاب Completed Tasks، والبعد بيبدأ لايف من النهارده
   sh.getRange('I6').setValue('خلصت');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'I6' } });
   assert.equal(sh.getRange('O6').getValue(), today);
   e.c.withLock_(() => e.c.writeAnalysisTab_());
+  assert.match(String(e.ss.getSheetByName('Completed Tasks').getRange('L3').getValue()), new RegExp('^' + day(today) + ' \\(النهارده لحد دلوقتي\\)\\nالصرف في اليوم: [\\d,]+\\nCPM: 600\\n'), 'خلال اليوم: يوم ما اتعملت لحد دلوقتي');
   assert.equal(find(1, /^اعمل كرييتيف جديد/), -1, 'خلصت: خرجت من الأكشنز');
   assert.equal(find(6, /^اعمل كرييتيف جديد/), -1, 'وخرجت من جدول التاسكات');
   const doneTab = e.ss.getSheetByName('Completed Tasks'), dv = () => doneTab.getDataRange().getValues();
   assert.match(String(dv()[0][0]), /^COMPLETED TASKS — التاسكات اللي خلصت \(1\)/);
   assert.deepEqual(dv()[2].slice(0, 4), ['اعمل كرييتيف جديد لـ Lip Oil', '🔴 عاجل', 'خلصت', today]);
-  assert.match(String(dv()[2][11]), new RegExp('^' + day(today) + ' → النهارده \\(يوم 1 من 3\\)\\nالصرف في اليوم: '));
-  assert.equal(dv()[2][13], 'CTR\n3 أيام: 0% زي ما هو (لسه)\n7 أيام: 0% زي ما هو (لسه)');
+  assert.match(String(dv()[2][12]), new RegExp('^' + day(today) + ' → النهارده \\(يوم 1 من 3\\)\\nالصرف في اليوم: '));
+  assert.equal(dv()[2][14], 'CTR\n3 أيام: 0% زي ما هو (لسه)\n7 أيام: 0% زي ما هو (لسه)');
   // ترجع لسه من تاب Completed Tasks: ترجع جدول التاسكات
   doneTab.getRange('C3').setValue('لسه');
   e.c.withLock_(() => e.c.writeAnalysisTab_());
@@ -2756,14 +2816,15 @@ test('Actions و Analysis: المهم بس في Actions بالأولوية، و�
   assert.ok(e.ss.getSheetByName('Actions').getRange('G6:G7').getValues().some(r => r[0] === 'اطلب ستوك\nLip Oil'));
   // التاب بتاع 1.79: المهام في G:K وقبل وبعد في L:O. المهام بتفضل، وكل صف في قبل وبعد بيبقى تاسك خلصت يومها (في Completed Tasks)
   delete e.doc.ANA_LAYOUT;
-  sh.getRange(6, 7, Number(e.doc.ANA_ROWS), 14).clearContent();
+  sh.getRange(6, 7, Number(e.doc.ANA_ROWS), 15).clearContent();
   sh.getRange('G6:K6').setValues([['تاسك قديم', '🟠 مهم', 'لسه', d(2), '']]);
   sh.getRange('L6:O6').setValues([['وقفت الكامبين الخسرانة', d(3), 'الصرف في اليوم', 'Camp']]);
   e.c.withLock_(() => e.c.writeAnalysisTab_());
   const old = dv().find(r => r[0] === 'وقفت الكامبين الخسرانة');
   assert.deepEqual(old.slice(0, 9), ['وقفت الكامبين الخسرانة', '🟡 راقب', 'خلصت', d(3), 'من جدول قبل وبعد القديم', 'Camp', '', 'الصرف في اليوم', d(3)]);
   // قبل: 300 في 3 أيام (100 في اليوم)، بعد: 900 في اليوم، و 3 أيام خلصوا
-  assert.match(String(old[13]), /^الصرف في اليوم\n3 أيام: \+800% زاد\n7 أيام: .* \(لسه\)$/);
+  assert.match(String(old[11]), new RegExp('^' + day(d(3)) + ' \\(يوم ما اتعملت\\)\\nالصرف في اليوم: 900'), 'خلال اليوم: اليوم نفسه كامل');
+  assert.match(String(old[14]), /^الصرف في اليوم\n3 أيام: \+800% زاد\n7 أيام: .* \(لسه\)$/);
   assert.ok(v().some(r => r[6] === 'تاسك قديم' && r[7] === '🟠 مهم'));
 });
 

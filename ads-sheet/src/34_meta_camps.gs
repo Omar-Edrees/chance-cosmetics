@@ -76,18 +76,23 @@ function fetchMetaCamps_() {
 }
 
 /*
- * Daily budgets of these campaigns / ad sets (account currency; a lifetime budget is kept negative), and each campaign's
- * own status (ACTIVE / PAUSED, for the ON / OFF box): {budgets, status}. Read from each account's campaigns and ad sets
+ * Daily budgets of the campaigns / ad sets (account currency; a lifetime budget is kept negative), and each one's own
+ * status (ACTIVE / PAUSED, for the ON / OFF box): {budgets, status}. Read from each account's campaigns, ad sets and ads
  * (one list each, archived and deleted ones left out): Meta refuses "?ids=" since v26.0, which left every budget empty.
+ * Every campaign and ad set of the list is kept, so a new one has its box and budget from the first update (not only
+ * the ones in the raw tab, which has a campaign from the day after it started); the ads only these ids (there are many).
  */
 function fetchMetaBudgets_(ids) {
-  const want = new Set(ids.map(String)), out = {}, status = {}, reqs = [];
+  const want = new Set(ids.map(String)), out = {}, status = {}, reqs = [], edges = [];
   const live = JSON.stringify(['ACTIVE', 'PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES', 'PENDING_REVIEW', 'DISAPPROVED', 'PREAPPROVED',
     'PENDING_BILLING_INFO']);
-  accounts_('META').forEach(a => ['campaigns', 'adsets', 'ads'].forEach(edge => reqs.push({ path: 'act_' + a.id + '/' + edge,
-    params: { fields: edge === 'ads' ? 'id,status' : 'id,daily_budget,lifetime_budget,status', effective_status: live, limit: 500 } })));
-  mcInsights_(reqs).forEach(list => (list || []).forEach(x => {
-    if (!x || !want.has(String(x.id))) return;
+  accounts_('META').forEach(a => ['campaigns', 'adsets', 'ads'].forEach(edge => {
+    reqs.push({ path: 'act_' + a.id + '/' + edge,
+      params: { fields: edge === 'ads' ? 'id,status' : 'id,daily_budget,lifetime_budget,status', effective_status: live, limit: 500 } });
+    edges.push(edge);
+  }));
+  mcInsights_(reqs).forEach((list, i) => (list || []).forEach(x => {
+    if (!x || !x.id || (edges[i] === 'ads' && !want.has(String(x.id)))) return;
     const d = num_(x.daily_budget) / 100, l = num_(x.lifetime_budget) / 100;
     if (d > 0) out[String(x.id)] = d; else if (l > 0) out[String(x.id)] = -l;
     if (x.status) status[String(x.id)] = String(x.status);
@@ -371,6 +376,13 @@ function refreshMetaCamps_(force) {
   }
   // The stopped ones that were good their whole life get their status too (their ON / OFF box).
   try { Object.keys(JSON.parse(propGetBig_(MCP.LIFE) || '{}')).forEach(id => ids.add(String(id))); } catch (e) { /* مفيش */ }
+  // Today's new campaigns, ad sets and ads (the raw tab has them from tomorrow) and every ad running now: their box and budget too.
+  try {
+    if (ss_().getSheetByName(APP.T.ADS)) recentRows_(APP.T.ADS, ADS_HEADERS.length, 1, asKey_, shiftKey_(todayKey_(), -1)).forEach(a => {
+      if (a[1] === 'META') [a[4], a[6], a[8]].forEach(x => { if (x) ids.add(String(x)); });
+    });
+  } catch (e) { console.error('meta camps new ids: ' + errText_(e)); }
+  propGetBig_(MC.ACTIVE_ADS).split(',').filter(Boolean).forEach(x => ids.add(String(x)));
   if (ids.size) {
     try {
       const b = fetchMetaBudgets_(Array.from(ids));
@@ -828,6 +840,19 @@ function mcMergeNew_(list, dupList, acc, top) {
   });
 }
 
+/*
+ * The budgets of the rows mcMergeNew_ added (a campaign or ad set newer than the 3 full days): its own, and a campaign
+ * without one shows its running ad sets' together (grey), the new ones counted too.
+ */
+function mcNewBudgets_(c, budgets) {
+  const own = id => budgets[String(id)] || 0;
+  let added = !!c.fresh;
+  c.kids.forEach(s => { if (s.fresh) { s.budget = own(s.id); added = true; } });
+  if (!added || own(c.id)) { if (c.fresh) c.budget = own(c.id); return; }
+  const sum = c.kids.filter(s => s.active && s.budget > 0).reduce((x, s) => x + s.budget, 0);
+  c.budget = sum; c.budgetSum = sum > 0;
+}
+
 /* The verdict of every row of a tree (campaigns → ad sets → ads), against its account's 14 days. */
 function mcJudgeAll_(camps, prods, stock, budgets, msg) {
   const accSum = list => {
@@ -914,6 +939,7 @@ function writeMetaCamps_() {
     const c = tree.camps.find(x => String(x.id) === String(d.id));
     if (!c) mcMergeNew_(tree.camps, [d], d.acc, true); else mcMergeNew_(c.kids, d.kids, c.acc, false);
   }));
+  tree.camps.forEach(c => mcNewBudgets_(c, budgets));
   const looks = dups.map(dup => {
     const look = new Map();
     ['META', 'TIKTOK'].forEach(p => { const walk = n => { look.set(p + '|' + n.level + '|' + n.id, n.sum); n.kids.forEach(walk); }; dup[p].camps.forEach(walk); });
@@ -1008,17 +1034,16 @@ function writeMetaCamps_() {
     // Every level (campaign, ad set / ad group, ad); TikTok: ENABLE / DISABLE, and its advertiser to send the change to.
     // The row's entry also says whether its daily budget can be typed over (own: set on this row, daily) for mcBudget_.
     const status = plat === 'META' ? statuses[String(n.id)] : ttState.status[String(n.id)], on = ['ACTIVE', 'PAUSED', 'ENABLE', 'DISABLE'].indexOf(status) >= 0;
-    const own = depth < 2 && !n.budgetSum && n.budget > 0;
+    const bud = depth < 2 ? n.budget || budgets[String(n.id)] || 0 : 0, own = depth < 2 && !n.budgetSum && bud > 0;
     if (on) g.set(r, MCP.TOGGLE_COL, status === 'ACTIVE' || status === 'ENABLE', { al: 'center', va: 'middle' });
     else g.set(r, MCP.TOGGLE_COL, '', st);
     toggles[r] = { id: String(n.id), name: n.name || String(n.id), acc: accName(n.acc), plat: plat, level: n.level || ['campaign', 'adset', 'ad'][depth],
-      status: on ? status : '', budget: depth < 2 ? n.budget || budgets[String(n.id)] || 0 : 0, own: own, sum: !!n.budgetSum };
+      status: on ? status : '', budget: bud, own: own, sum: !!n.budgetSum };
     if (depth) toggles[r].camp = camp || '';
     if (plat !== 'META') toggles[r].adv = ttState.adv[String(n.id)] || String(n.acc);
     g.set(r, MCP.NAME_COL, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
     g.set(r, 6, n.page ? n.page : n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
     // The daily budget now (not the period's): the campaign's (CBO), else its running ad sets' together (grey); an ad set's own.
-    const bud = depth < 2 ? n.budget || budgets[String(n.id)] || 0 : 0;
     g.set(r, MCP.BUDGET_COL, bud ? Math.round(Math.abs(bud)) : '', Object.assign({}, st, { al: 'center', nf: bud < 0 ? '#,##0" lifetime"' : '#,##0' },
       n.budgetSum ? { fc: '#6b7280' } : {}, toggles[r].own ? { bg: '#fffbe6' } : {}));
     toggles[r].shown = bud ? Math.round(Math.abs(bud)) : '';

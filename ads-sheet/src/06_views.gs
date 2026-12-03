@@ -332,6 +332,6 @@ function onEdit(e) {
   try {
     const sh = e.range.getSheet(), n = sh.getName(), a1 = e.range.getA1Notation();
     if (n === APP.T.PERF && (a1 === 'B2' || a1 === 'B3')) writePerf_();
-    EXT.edit.forEach(f => f(n, a1));
+    EXT.edit.forEach(f => f(n, a1, e));
   } catch (err) { console.log('onEdit: ' + err); }
 }

@@ -43,7 +43,7 @@ function takeIntraAds_() {
 /* ---------- What's typed in the tab ---------- */
 
 /*
- * A task row of the tab (G–T, ANA.TASK_COLS) as {text, pri, status, added, note, camp, metrics, opt, doneAt}. doneAt: the
+ * A task row of the tab (G–U, ANA.TASK_COLS) as {text, pri, status, added, note, camp, metrics, opt, doneAt}. doneAt: the
  * day it was done (typed, or today when the status became خلصت), '' while it isn't done.
  */
 function anaTaskOf_(r, today) {
@@ -84,7 +84,7 @@ function anaReadManual_(sh, today) {
   props.deleteProperty(ANA.PENDING_KEY);
   return out;
 }
-/* The rows of the tab "Completed Tasks" (as typed / drawn: the 14 columns of the tasks table). */
+/* The rows of the tab "Completed Tasks" (as typed / drawn: the 15 columns of the tasks table). */
 function anaDoneRows_() {
   const sh = ss_().getSheetByName(ANA.DONE_TAB), n = Number(PropertiesService.getDocumentProperties().getProperty(ANA.DONE_ROWS_KEY) || 0);
   return sh && n > 0 && sh.getLastRow() >= 3 ? sh.getRange(3, 1, n, ANA.TCOLS).getValues() : [];
@@ -98,13 +98,20 @@ function anaDone_() {
  * ➕ next to an action (column E): it becomes a task in the first free row of the tasks table (its name = what to do + the
  * campaign or product, the campaign and the metric to optimize filled in) and is hidden from the actions for ANA.DONE_DAYS days.
  * The status of a task (column I) set to خلصت: "اتعملت يوم" becomes today, so its after starts counting; set back: emptied.
+ * A metric chosen in "المتريكس اللي تظهر" (column M) goes under the ones already there, or off when it's there (anaPickMetrics_).
  */
-function anaEdit_(name, a1) {
+function anaEdit_(name, a1, e) {
   if (name !== ANA.TAB) return;
   const m = String(a1).match(/^([A-Z]+)(\d+)$/);
   if (!m) return;
   const sh = tab_(ANA.TAB), row = Number(m[2]), today = todayKey_(), props = PropertiesService.getDocumentProperties(), first = ANA.TOP + 2;
   const n = Number(props.getProperty(ANA.ROWS_KEY) || 0);
+  if (m[1] === 'M' && row >= first && row < first + n) {
+    const cell = sh.getRange(row, ANA.R + 6), now = e && 'value' in e ? e.value : cell.getValue(), text = anaPickMetrics_(now, e ? e.oldValue : '');
+    if (String(text) !== String(cell.getValue())) cell.setValue(text);
+    if (String(text).indexOf('\n') >= 0) cell.setWrap(true);
+    return;
+  }
   if (m[1] === 'I' && row >= first && row < first + n) {
     const st = String(sh.getRange(row, ANA.R + 2).getValue()).trim(), cell = sh.getRange(row, ANA.R + 8);
     if (st === ANA.STATUS[2] && !String(cell.getValue()).trim()) cell.setNumberFormat('@').setValue(today);
@@ -164,7 +171,7 @@ function refreshTaskMeta_() {
     const by = ids[norm_(t.camp)];
     if (!by) return;
     const cid = Object.keys(by).sort((a, b) => by[b] - by[a])[0], W = anaTaskWindows_(t, today, 1);
-    [W.b3, W.b7, W.a3, W.a7].filter(Boolean).forEach(w => {
+    [W.b3, W.b7, W.d0, W.a3, W.a7].filter(Boolean).forEach(w => {
       const k = cid + '|' + w.from + '|' + w.to;
       if (k in keep) return;
       keep[k] = cache[k] || null;
@@ -191,7 +198,8 @@ function writeAnalysisTab_() {
   const sh = ensureTab_(ANA.TAB), today = todayKey_();
   const manual = anaReadManual_(sh, today), frozen = anaJson_(ANA.TASK_FROZEN_KEY, true);
   // The Ads Raw days the tasks' before / after need (the 7 days before each one, until its numbers are kept for good).
-  const since = manual.tasks.filter(t => t.camp && !frozen[anaTaskKey_(t)]).map(t => shiftKey_(t.doneAt || today, -7)).sort()[0] || '';
+  // A task kept before خلال اليوم was a column gets its day added once (its other numbers stay as kept).
+  const since = manual.tasks.filter(t => t.camp && !(frozen[anaTaskKey_(t)] && 'd0' in frozen[anaTaskKey_(t)])).map(t => shiftKey_(t.doneAt || today, -7)).sort()[0] || '';
   const F = anaFacts_(today, since), ctx = { mc: MC_LAST_ ? MC_LAST_.camps : null };
   ctx.be = anaBe_(F);
   const P = {}, errors = [];
@@ -253,7 +261,7 @@ function anaFindRow_(row, f, verb) {
  * Tab Actions, A–E: the urgent and important actions and the opportunities, in a section for each card at the top of Today
  * (TPROB.CARDS: الستوك والمنتجات، الكامبينات والدوبليكيشن ...; the card is a link to its section), then your open tasks.
  * An action of many campaigns or products: its title once, merged down its rows, and each campaign / product on a row of
- * its own with its numbers and its own ➕ (it becomes a task). G–T: the open tasks, each able to follow a campaign's
+ * its own with its numbers and its own ➕ (it becomes a task). G–U: the open tasks, each able to follow a campaign's
  * metrics before and after it was done; one added more than a day ago and still open is all red. A task set to خلصت moves
  * to the tab "Completed Tasks" (ANA.DONE_TAB), with its numbers before and after. Returns {card key: its section's row}.
  */
@@ -331,7 +339,7 @@ function anaDrawActions_(sh, today, manual, F, M, errors, frozen) {
   for (let i = 0; i < N; i++) {
     const t = tasks[i], row = first + i, inp = { bg: ANA.INPUT, va: 'middle' };
     if (t) anaTaskRow_(g, row, R, t, nums(t), t.added < late ? { bg: ANA.LATE_BG, fc: '#ffffff', va: 'middle' } : null);
-    else { g.fill(row, R, 9, inp); g.fill(row, R + 9, 5, { va: 'middle' }); }
+    else { g.fill(row, R, 9, inp); g.fill(row, R + 9, 6, { va: 'middle' }); }
     g.cell(row, R + 3).nf = '@'; // dates stay as typed text (2026-11-21)
     g.cell(row, R + 8).nf = '@';
   }
@@ -377,7 +385,8 @@ function anaTaskLists_(sh, first, c, N, F, today) {
   sh.getRange(first, c + 1, N, 1).setDataValidation(list([1, 2, 3, 4].map(k => ANA.PRI[k])));
   sh.getRange(first, c + 2, N, 1).setDataValidation(list(ANA.STATUS));
   sh.getRange(first, c + 5, N, 1).setDataValidation(list(Array.from(new Set(scopes)), true));
-  sh.getRange(first, c + 6, N, 1).setDataValidation(list(ANA.METRIC_SETS.concat([ANA.ALL_METRICS], ANA.TMETRICS.map(x => x[0])), true));
+  // The metrics: one at a time from the list, each goes under the ones there (anaEdit_), so the cell has many: not in the list.
+  sh.getRange(first, c + 6, N, 1).setDataValidation(list(ANA.TMETRICS.map(x => x[0]).concat([ANA.ALL_METRICS], ANA.METRIC_SETS), true));
   sh.getRange(first, c + 7, N, 1).setDataValidation(list(ANA.TMETRICS.map(x => x[0])));
 }
 
@@ -392,13 +401,14 @@ function anaTaskNumbers_(F, frozen, today) {
   const nums = t => {
     const key = anaTaskKey_(t);
     let v = frozen[key];
+    if (v && !('d0' in v)) v = Object.assign({}, v, { d0: anaTaskNums_(F, t, metaOf, dayPart).d0 }); // kept before خلال اليوم was a column
     if (!v) { v = anaTaskNums_(F, t, metaOf, dayPart); if (v.full) keep[key] = v; } else keep[key] = v;
     return v;
   };
   nums.keep = keep;
   return nums;
 }
-/* One task on row `row` from column c (the 14 columns of ANA.TASK_COLS). paint: the whole row's colors (a late task), or null. */
+/* One task on row `row` from column c (the 15 columns of ANA.TASK_COLS). paint: the whole row's colors (a late task), or null. */
 function anaTaskRow_(g, row, c, t, v, paint) {
   const closed = t.status === ANA.STATUS[2], inp = { bg: ANA.INPUT, va: 'middle' }, mid = { va: 'middle' };
   const st = paint || (closed ? { bg: '#e5e7eb', fc: ANA.GREY, va: 'middle' } : inp), box = paint || inp;
@@ -411,9 +421,9 @@ function anaTaskRow_(g, row, c, t, v, paint) {
   g.set(row, c + 6, t.metrics, Object.assign({ wr: true }, box));
   g.set(row, c + 7, t.opt, Object.assign({ al: 'center' }, box));
   g.set(row, c + 8, t.doneAt, Object.assign({ al: 'center' }, box));
-  ['b3', 'b7', 'a3', 'a7'].forEach((k, j) => g.set(row, c + 9 + j, v[k],
+  ['b3', 'b7', 'd0', 'a3', 'a7'].forEach((k, j) => g.set(row, c + 9 + j, v[k] || '',
     Object.assign({ wr: true, fc: paint ? '#ffffff' : /^(اختار|مش لاقي|لما)/.test(v[k]) ? ANA.GREY : '#000000' }, paint || mid)));
-  g.set(row, c + 13, v.res, Object.assign({ wr: true, b: 'bold', va: 'middle', bg: v.good === true ? ANA.GREEN : v.good === false ? ANA.RED : null },
+  g.set(row, c + 14, v.res, Object.assign({ wr: true, b: 'bold', va: 'middle', bg: v.good === true ? ANA.GREEN : v.good === false ? ANA.RED : null },
     paint && v.good !== true && v.good !== false ? paint : {}));
 }
 
