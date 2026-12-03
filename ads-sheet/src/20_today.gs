@@ -297,7 +297,7 @@ function todayOfferRows_() {
 function todayOfferLink_(text, key, at) {
   if (!at || at.gid === null || at.gid === undefined) return text;
   const row = key && at.rows ? at.rows[key] : null;
-  return '=HYPERLINK("#gid=' + at.gid + (row ? '&range=D' + row : '') + '","' + String(text).replace(/"/g, '""') + '")';
+  return '=HYPERLINK("#gid=' + at.gid + (row ? '&range=' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.charAt(MCP.NAME_COL - 1) + row : '') + '","' + String(text).replace(/"/g, '""') + '")';
 }
 function todayOffers_(g, r, title, from, to) {
   const S = TODAY, msg = msgAccounts_(), camps = [], at = todayOfferRows_(), cells = [];

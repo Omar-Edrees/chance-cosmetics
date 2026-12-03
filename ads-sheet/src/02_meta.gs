@@ -63,7 +63,7 @@ function metaPick_(list) {
 
 function metaConnect() {
   const ui = SpreadsheetApp.getUi();
-  const a = ui.prompt('ربط Meta', 'الصق System User token (صلاحية ads_read بس). ماتبعتوش في أي شات.', ui.ButtonSet.OK_CANCEL);
+  const a = ui.prompt('ربط Meta', 'الصق System User token (صلاحية ads_read، و ads_management لو عايز تشغّل وتقفل الكامبينات من Meta Campaigns). ماتبعتوش في أي شات.', ui.ButtonSet.OK_CANCEL);
   if (a.getSelectedButton() !== ui.Button.OK) return;
   const t = a.getResponseText().trim().replace(/^Bearer\s+/i, '');
   if (!t || /\s/.test(t)) { ui.alert('التوكن مش صحيح.'); return; }

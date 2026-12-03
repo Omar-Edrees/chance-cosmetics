@@ -667,7 +667,7 @@ test('أيام ناقصة في الصرف بتتسحب لوحدها، والتح
   delete e.doc.SYNCED_THROUGH;
   e.c.liveTick();
   const names = e.triggers.map(t => t.getHandlerFunction()).sort();
-  assert.deepEqual(names, ['analysisTick', 'backfillStep', 'dailySync', 'liveTick']);
+  assert.deepEqual(names, ['analysisTick', 'backfillStep', 'dailySync', 'liveTick', 'mcToggleEdit'], 'Meta متوصلة: الـ ON / OFF في Meta Campaigns ليه تريجر');
   const job = JSON.parse(e.doc.BACKFILL);
   // أول مرة: الشهر كله تاني عشان صرف الكتالوج يتقسم، أو من أول يوم ناقص لو قبل كده
   const monthStart = today.slice(0, 8) + '01';
@@ -2112,86 +2112,86 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   assert.equal(e.ss.getSheetByName('Meta Campaigns Raw').hidden, true, 'تاب الأرقام الخام مخفي');
   // الميزانيات من قايمة كامبينات وأد سيتس كل حساب (Meta بقت بترفض ?ids= من v26.0)
   assert.deepEqual(JSON.parse(e.c.propGetBig_('MCAMP_BUDGETS')), { C1: 500, S4: 200 });
-  const v = () => sh.getDataRange().getValues(), head = () => v().findIndex(r => r[0] === 'الحساب' && r[3] === 'الكامبين / الأد سيت / الإعلان');
-  const rowOf = name => v().findIndex((r, i) => i > head() && String(r[3]).trim().replace(/^[↳•]\s*/, '') === name) + 1;
+  const v = () => sh.getDataRange().getValues(), head = () => v().findIndex(r => r[0] === 'الحساب' && r[4] === 'الكامبين / الأد سيت / الإعلان');
+  const rowOf = name => v().findIndex((r, i) => i > head() && String(r[4]).trim().replace(/^[↳•]\s*/, '') === name) + 1;
   const sig = name => v()[rowOf(name) - 1][1];
-  // الترتيب: الحساب، المؤشر (دايرة صغيرة بلون القرار بس)، الحالة، الكامبين، المنتج، الصرف، أوردرات المنصة وشوبيفاي والتقديري والدوبليكيشن، الرؤاس ...، والآخر المترك والسبب والقرار و ➕
-  assert.deepEqual(v()[head()].slice(0, 22), ['الحساب', 'المؤشر', 'الحالة', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الصرف', 'أوردرات المنصة',
+  // الترتيب: الحساب، المؤشر (دايرة صغيرة بلون القرار بس)، الحالة، ON / OFF، الكامبين، المنتج، الميزانية اليومية، الصرف، أوردرات المنصة وشوبيفاي والتقديري والدوبليكيشن، الرؤاس ...، والآخر المترك والسبب والقرار و ➕
+  assert.deepEqual(v()[head()].slice(0, 24), ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة',
     'أوردرات شوبيفاي (UTM)', '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR',
     'Hook rate', 'الفريكونسي', 'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك']);
   assert.equal(v()[head() - 1][0], 'META — الكامبينات الشغالة دلوقتي (4)');
   // الشغالة بس، اللي محتاجة قرار الأول، والمؤشر دايرة بلون القرار من غير كلام ومن غير ما الخانة تتلون
-  const camps = () => v().filter((r, i) => i > head() && /^Camp /.test(String(r[3])));
-  assert.deepEqual(camps().slice(0, 4).map(r => [r[1], r[2], r[3]]), [['🔴', 'شغالة', 'Camp C4'], ['🟠', 'شغالة', 'Camp C2'], ['🟢', 'شغالة', 'Camp C1'], ['⚪', 'شغالة', 'Camp C5']]);
+  const camps = () => v().filter((r, i) => i > head() && /^Camp /.test(String(r[4])));
+  assert.deepEqual(camps().slice(0, 4).map(r => [r[1], r[2], r[4]]), [['🔴', 'شغالة', 'Camp C4'], ['🟠', 'شغالة', 'Camp C2'], ['🟢', 'شغالة', 'Camp C1'], ['⚪', 'شغالة', 'Camp C5']]);
   assert.equal(sh.attr(rowOf('Camp C4'), 2).bg, '#f9fafb', 'لون الصف نفسه، مش أحمر');
   const C2 = v()[rowOf('Camp C2') - 1];
-  assert.deepEqual([C2[0], C2[18]], ['Chance 26', 'CTR ↓60%']);
-  assert.match(C2[19], /^كانت 4 ونزلت 1\.21 .*الكرياتيف تعب: الـ CTR نزل 60%، والـ Hook نزل 67%$/);
-  assert.equal(C2[20], 'جرّب كرياتيف جديد وابني على أحسن إعلان فيها');
-  assert.equal(v()[rowOf('Camp C4') - 1][20], 'وقّفها');
+  assert.deepEqual([C2[0], C2[20]], ['Chance 26', 'CTR ↓60%']);
+  assert.match(C2[21], /^كانت 4 ونزلت 1\.21 .*الكرياتيف تعب: الـ CTR نزل 60%، والـ Hook نزل 67%$/);
+  assert.equal(C2[22], 'جرّب كرياتيف جديد وابني على أحسن إعلان فيها');
+  assert.equal(v()[rowOf('Camp C4') - 1][22], 'وقّفها');
   // الواقفة اللي رؤاسها كان كويس تحت لوحدها: C3 (آخر 14 يوم) و C7 (طول عمرها)
   const stopBand = v().findIndex(r => /^🔁 META — واقفة ورؤاسها كان كويس/.test(String(r[0])));
   assert.ok(stopBand > rowOf('Camp C5'));
   assert.ok(rowOf('Camp C3') > stopBand && rowOf('Camp C7') > stopBand);
   assert.deepEqual([sig('Camp C3'), sig('Camp C7')], ['🔵', '🔵']);
-  assert.match(v()[rowOf('Camp C3') - 1][19], /^كانت كويسة \(رؤاس 4 والتعادل 2\)$/);
-  assert.match(v()[rowOf('Camp C7') - 1][19], /^كانت كويسة على طول عمرها \(رؤاس 12 والتعادل 2، صرف 100 و 3 أوردر\)$/);
-  assert.equal(v()[rowOf('Camp C7') - 1][20], 'رجّعها بميزانية صغيرة وراقب يومين');
+  assert.match(v()[rowOf('Camp C3') - 1][21], /^كانت كويسة \(رؤاس 4 والتعادل 2\)$/);
+  assert.match(v()[rowOf('Camp C7') - 1][21], /^كانت كويسة على طول عمرها \(رؤاس 12 والتعادل 2، صرف 100 و 3 أوردر\)$/);
+  assert.equal(v()[rowOf('Camp C7') - 1][22], 'رجّعها بميزانية صغيرة وراقب يومين');
   // الواقفة أرقامها مجموع آخر 14 يوم مهما كانت الفترة في B2 (النهارده دلوقتي): C3 صرفت 100 في أيام 3 و 11 و 12 و 13 وجابت 3 أوردرات
   assert.match(v()[stopBand][0], /أرقامها \(الصرف والأوردرات وكله\) مجموع آخر 14 يوم، مش الفترة اللي في B2$/);
-  assert.deepEqual([v()[rowOf('Camp C3') - 1][5], v()[rowOf('Camp C3') - 1][7]], [400, 3]);
-  assert.deepEqual([v()[rowOf('Camp C1') - 1][5], v()[rowOf('Camp C1') - 1][7]], [0, 0], 'الشغالة بأرقام الفترة (النهارده)');
+  assert.deepEqual([v()[rowOf('Camp C3') - 1][7], v()[rowOf('Camp C3') - 1][9]], [400, 3]);
+  assert.deepEqual([v()[rowOf('Camp C1') - 1][7], v()[rowOf('Camp C1') - 1][9]], [0, 0], 'الشغالة بأرقام الفترة (النهارده)');
   // أرقام الفترة: النهارده مفيش صرف، فـ آخر 14 يوم من B2
   assert.equal(v()[1][1], 'النهارده');
   sh.getRange('B2').setValue('آخر 14 يوم');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   let C1 = v()[rowOf('Camp C1') - 1];
   // 13 يوم × 100، و 13 أوردر بـ 400، والبيكسل 2 في اليوم: الدوبليكيشن = (26 − 13) ÷ 26 = 50%
-  assert.deepEqual(C1.slice(5, 13), [1300, 26, 13, 0, 0.5, 4, 400, 0.05]);
-  assert.deepEqual([C1[14], C1[15]], [100, 0.02], 'CPM و CTR من الشيت');
+  assert.deepEqual(C1.slice(7, 15), [1300, 26, 13, 0, 0.5, 4, 400, 0.05]);
+  assert.deepEqual([C1[16], C1[17]], [100, 0.02], 'CPM و CTR من الشيت');
   // على طول من غير ما يستنى تحديث: كل الفترات اتقرت من Meta قبل كده، والأرقام جاهزة في تاب مخفي
-  assert.deepEqual([C1[16], C1[17]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة على طول');
+  assert.deepEqual([C1[18], C1[19]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة على طول');
   assert.equal(e.ss.getSheetByName('Meta Campaigns Cache').hidden, true);
   assert.equal(e.ss.getSheetByName('Meta Campaigns Period').hidden, true);
   assert.equal(v()[1][4], 'من ' + d(13) + ' لـ ' + today + ' (لحد دلوقتي)');
   // نفس اللي هيترسم من الأول بالظبط
-  const fast = v().map(r => r.slice(0, 22));
+  const fast = v().map(r => r.slice(0, 24));
   e.c.resetCaches_(); e.c.withLock_(() => e.c.writeMetaCamps_());
-  assert.deepEqual(v().map(r => r.slice(0, 22)), fast, 'التبديل السريع = الرسم الكامل');
+  assert.deepEqual(v().map(r => r.slice(0, 24)), fast, 'التبديل السريع = الرسم الكامل');
   // لو الكاش مش للصفوف دي (أو يوم جديد) بيترسم من الأول
   e.doc.MCAMP_CACHE = JSON.stringify({ day: '2000-01-01', sig: 'x' });
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   assert.equal(v()[1][4], d(1));
   assert.equal(JSON.parse(e.doc.MCAMP_CACHE).day, today, 'اترسم من الأول والكاش اتعمل تاني');
-  assert.deepEqual([v()[rowOf('Camp C3') - 1][5], v()[rowOf('Camp C3') - 1][7], v()[rowOf('Camp C1') - 1][5]], [400, 3, 100], 'إمبارح: الواقفة لسه 14 يوم، والشغالة إمبارح');
+  assert.deepEqual([v()[rowOf('Camp C3') - 1][7], v()[rowOf('Camp C3') - 1][9], v()[rowOf('Camp C1') - 1][7]], [400, 3, 100], 'إمبارح: الواقفة لسه 14 يوم، والشغالة إمبارح');
   sh.getRange('B2').setValue('آخر 14 يوم');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   e.c.liveTick();
   C1 = v()[rowOf('Camp C1') - 1];
-  assert.deepEqual([C1[16], C1[17]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة');
+  assert.deepEqual([C1[18], C1[19]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة');
   // تحت كل كامبين أد سيتسها وتحت كل أد سيت إعلاناته، مقفولين
   const c2 = rowOf('Camp C2');
-  assert.deepEqual(v().slice(c2 - 1, c2 + 3).map(r => r[3].trim()), ['Camp C2', '↳ Set S2', '• Ad 1200000000211', '• Ad 1200000000212']);
+  assert.deepEqual(v().slice(c2 - 1, c2 + 3).map(r => r[4].trim()), ['Camp C2', '↳ Set S2', '• Ad 1200000000211', '• Ad 1200000000212']);
   assert.equal(sh.depth[c2] || 0, 0); assert.equal(sh.depth[c2 + 1], 1); assert.equal(sh.depth[c2 + 2], 2);
   assert.equal(sh.getRowGroup(c2 + 1, 1).isCollapsed(), true, 'مقفولة');
   // الكارت: مين موقّع الرؤس ومين تزوّد عليه
   const card = name => v().find(r => r[0] === name);
   assert.ok(card('كل حسابات Meta') && card('Chance 26'));
-  assert.match(String(card('Chance 26')[13]), /^Camp C4 \(/);
-  assert.match(String(card('Chance 26')[20]), /Camp C1 \(4\)\n🔁 Camp C3/);
+  assert.match(String(card('Chance 26')[14]), /^Camp C4 \(/);
+  assert.match(String(card('Chance 26')[21]), /Camp C1 \(4\)\n🔁 Camp C3/);
   // وفي أوله الدوبليكيشن للفترة اللي في B2: أوردرات Meta، وشوبيفاي، والنسبة
   const ch = v().find(r => r[0] === 'حسابات Meta');
-  assert.deepEqual(ch.slice(3, 7), ['أوردرات Meta (الفترة)', 'أوردرات شوبيفاي (الفترة، UTM + تقديري)', 'الدوبليكيشن', 'الرؤاس']);
+  assert.deepEqual(ch.slice(4, 8), ['أوردرات Meta (الفترة)', 'أوردرات شوبيفاي (الفترة، UTM + تقديري)', 'الدوبليكيشن', 'الرؤاس']);
   const hi = v().findIndex(r => r[0] === 'حسابات Meta'), accRows = v().slice(hi + 2, hi + 4);
   assert.equal(v()[hi + 1][0], 'كل حسابات Meta');
-  assert.equal(v()[hi + 1][3], accRows[0][3] + accRows[1][3], 'كل الحسابات = مجموعهم');
-  assert.ok(card('Chance 26')[3] > 0 && typeof card('Chance 26')[5] === 'number');
+  assert.equal(v()[hi + 1][4], accRows[0][4] + accRows[1][4], 'كل الحسابات = مجموعهم');
+  assert.ok(card('Chance 26')[4] > 0 && typeof card('Chance 26')[6] === 'number');
   // ➕ جنب كامبين: بتبقى تاسك في Actions (تعمل إيه واسم الكامبين، والكامبين والأوبتيمايز على متكتبين)
   e.c.withLock_(() => e.c.writeAnalysisTab_());
   const c4 = rowOf('Camp C4');
-  sh.getRange(c4, 22).setValue(true);
-  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'V' + c4 } });
+  sh.getRange(c4, 24).setValue(true);
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'X' + c4 } });
   const tasks = e.ss.getSheetByName('Actions').getDataRange().getValues().map(r => r.slice(6, 14)).filter(r => /^وقّفها\nCamp C4$/.test(r[0]));
   assert.equal(tasks.length, 1);
   assert.deepEqual([tasks[0][1], tasks[0][2], tasks[0][5], tasks[0][7]], ['🔴 عاجل', 'لسه', 'Camp C4', 'الأوردرات في اليوم']);
@@ -2225,7 +2225,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   assert.equal(sh.getRowGroupDepth(head() + 1), 0, 'الهيدر برا الجروبات');
   assert.equal(sh.getRowGroupDepth(c2c), 0); assert.equal(sh.getRowGroupDepth(c2c + 1), 1); assert.equal(sh.getRowGroupDepth(c2c + 2), 2);
   assert.equal(Math.max(...Array.from(sh.depth, x => x || 0)), 2, 'أقصى عمق 2');
-  assert.ok(camps().every(r => sh.getRowGroupDepth(rowOf(r[3])) === 0), 'كل الكامبينات باينة من بره');
+  assert.ok(camps().every(r => sh.getRowGroupDepth(rowOf(r[4])) === 0), 'كل الكامبينات باينة من بره');
   assert.equal(sh.getRowGroup(c2c + 1, 1).isCollapsed(), true, 'بعد التصليح كله مقفول');
   // وتحديث تاني من غير تغيير مابيلمسش الجروبات
   const before = sh.depth.slice();
@@ -2258,11 +2258,72 @@ test('Meta Campaigns: إعلان Meta بتقسم صرفه على المنتجا�
   pull();
   e.c.liveTick(); e.c.liveTick();
   e.c.refreshMetaCampsNow();
-  const v = e.ss.getSheetByName('Meta Campaigns').getDataRange().getValues(), prod = name => (v.find(r => String(r[3]).trim() === name) || [])[4];
+  const v = e.ss.getSheetByName('Meta Campaigns').getDataRange().getValues(), prod = name => (v.find(r => String(r[4]).trim() === name) || [])[5];
   assert.equal(prod('Camp C8'), 'كاتيجوري: Brushes', 'رايحة على كاتيجوري الفرش');
   assert.equal(prod('Camp C9'), 'كاتيجوري: Wedding Offers', 'رايحة على الرئيسية وعليها مجموعة Wedding Offers');
   assert.equal(prod('Camp CA'), 'CATALOG (كل إعلانات الكتالوج)', 'الكتالوج الحقيقي بيفضل كتالوج');
   assert.deepEqual(Object.keys(JSON.parse(e.c.propGetBig_('MCAMP_CAT_KIND'))).sort(), ['1200000000811', '1200000000911', '1200000000999']);
+});
+
+test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغّل ويقفل الكامبين في Meta على طول، والميزانية اليومية قبل الصرف', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId, impressions: '1000', inline_link_clicks: '20' });
+  const rows = [];
+  [1, 2, 3].forEach(n => { rows.push(ad(n, 'C8', '1200000000811', 100), ad(n, 'C9', '1200000000911', 100)); });
+  // C8 ميزانيتها على الكامبين (CBO)، و C9 ميزانيتها على الأد سيت
+  const e = env({ ads: { [A1]: rows }, activeAds: { [A1]: ['1200000000811', '1200000000911'] },
+    creatives: { 1200000000811: 'https://chance-cosmetics.com/products/lip-oil', 1200000000911: 'https://chance-cosmetics.com/products/lip-oil' },
+    budgets: { C8: { daily_budget: '30000', status: 'ACTIVE' }, C9: { status: 'ACTIVE' }, SC9: { daily_budget: '15000' } } });
+  e.c.setupAll();
+  const pull = () => { for (let i = 0; i < 20 && e.doc.BACKFILL; i++) e.c.backfillStep(); };
+  delete e.doc.BACKFILL;
+  e.c.startBackfill_(d(3), d(1));
+  pull();
+  e.c.liveTick(); e.c.liveTick();
+  e.c.refreshMetaCampsNow();
+  const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
+  const rowOf = name => v().findIndex(r => String(r[4]).trim() === name) + 1;
+  assert.deepEqual(JSON.parse(e.c.propGetBig_('MCAMP_STATUS')), { C8: 'ACTIVE', C9: 'ACTIVE' });
+  // الميزانية اليومية دلوقتي: C8 على الكامبين 300، و C9 مجموع الأد سيتس 150 (رمادي)، والأد سيت بتاعها 150
+  const c8 = rowOf('Camp C8'), c9 = rowOf('Camp C9');
+  assert.deepEqual([v()[c8 - 1][3], v()[c8 - 1][6], v()[c9 - 1][3], v()[c9 - 1][6]], [true, 300, true, 150]);
+  assert.equal(sh.attr(c9, 7).fc, '#6b7280', 'مجموع ميزانيات الأد سيتس رمادي');
+  assert.equal(v()[c9][6], 150, 'الأد سيت بميزانيته');
+  assert.equal(v()[c9][3], '', 'الأد سيت مالوش زرار');
+  // دوسة على الزرار: POST لـ Meta بالحالة الجديدة
+  const posts = [], old = e.c.UrlFetchApp.fetch;
+  let refuse = null;
+  e.c.UrlFetchApp.fetch = (url, p) => {
+    if (!p || p.method !== 'post') return old(url, p);
+    posts.push([url.split('?')[0].split('/').pop(), p.payload.status]);
+    return refuse ? { getResponseCode: () => 400, getContentText: () => JSON.stringify({ error: refuse }) }
+      : { getResponseCode: () => 200, getContentText: () => '{"success":true}' };
+  };
+  const click = (row, value) => {
+    sh.getRange(row, 4).setValue(value);
+    e.c.mcToggleEdit({ range: { getColumn: () => 4, getRow: () => row, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => value } });
+  };
+  click(c8, false);
+  assert.deepEqual(posts, [['C8', 'PAUSED']]);
+  assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_STATUS')).C8, 'PAUSED');
+  assert.match(sh.attr(c8, 4).note, /^⏸ اتقفلت في Meta من الشيت/);
+  click(c8, true);
+  assert.deepEqual(posts[1], ['C8', 'ACTIVE']);
+  // Meta رفضت (التوكن ads_read بس): الزرار بيرجع زي ما كان، والسبب في النوت
+  refuse = { code: 200, message: 'Requires ads_management permission' };
+  click(c9, false);
+  assert.deepEqual(posts[2], ['C9', 'PAUSED']);
+  assert.equal(sh.getRange(c9, 4).getValue(), true, 'رجع متعلّم');
+  assert.match(sh.attr(c9, 4).note, /ads_management/);
+  assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_STATUS')).C9, 'ACTIVE');
+  // الصف اتغير (الكامبين مش في الصف ده): مفيش حاجة بتتبعت
+  sh.getRange(c9, 25).setValue('OTHER');
+  click(c9, false);
+  assert.equal(posts.length, 3);
+  // عمود تاني غير الزرار: ولا حاجة
+  e.c.mcToggleEdit({ range: { getColumn: () => 5, getRow: () => c8, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => false } });
+  assert.equal(posts.length, 3);
 });
 
 /* TikTok API وهمي: report/integrated/get (صفحتين) و ad/get، وتبادل الكود بالتوكن. */
@@ -2397,30 +2458,30 @@ test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة 
   assert.deepEqual([v()[1][0], v()[1][1], v()[1][4]], ['الفترة', 'النهارده', today + ' (لحد دلوقتي)']);
   const mi = v().findIndex(r => /^META — الكامبينات الشغالة/.test(String(r[0]))), ti = v().findIndex(r => /^TIKTOK — الكامبينات الشغالة/.test(String(r[0])));
   assert.ok(mi > 0 && ti > mi, 'TikTok تحت Meta');
-  const at = (from, name) => v().findIndex((r, i) => i > from && String(r[3]).trim() === name);
+  const at = (from, name) => v().findIndex((r, i) => i > from && String(r[4]).trim() === name);
   assert.equal(e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[0] === 'META TOTAL')[3], 5, 'META TOTAL: 3 بالـ UTM + 2 DIRECT');
   // الكامبين الشغالة: DIRECT بتاع Lip Oil على 111 و 222 بالصرف (0.6 و 0.4)، و Mask مفيش إعلان عليه فعلى كل اللي صرفوا النهارده (1000 من 1100)
   // الصرف، أوردرات المنصة، شوبيفاي بالـ UTM، التقديري، الدوبليكيشن = (4 − 3.9) ÷ 4 (من أوردرات المنصة)
   const c1 = at(mi, 'Camp');
-  assert.deepEqual(v()[c1].slice(5, 10), [1000, 4, 2, 1.9, 0.023]);
+  assert.deepEqual(v()[c1].slice(7, 12), [1000, 4, 2, 1.9, 0.023]);
   assert.deepEqual([v()[c1][0], v()[c1][2]], ['Chance 26', 'شغالة']);
-  assert.deepEqual([v()[at(mi, '• Ad 111')].slice(5, 9), v()[at(mi, '• Ad 222')].slice(5, 9)], [[600, 2, 1, 1.1], [400, 2, 1, 0.8]]);
+  assert.deepEqual([v()[at(mi, '• Ad 111')].slice(7, 11), v()[at(mi, '• Ad 222')].slice(7, 11)], [[600, 2, 1, 1.1], [400, 2, 1, 0.8]]);
   assert.equal(at(mi, 'Camp 2'), -1, 'Camp 2 واقفة ومالهاش رؤاس كويس: مش هنا');
   // TikTok: 3 من المنصة، وأوردر واحد من شوبيفاي اتربط بالكامبين من اسمها في الـ UTM، ومن غير تقديري
   const tt = at(ti, 'TT Camp');
-  assert.deepEqual(v()[tt].slice(5, 10), [150, 3, 1, '', 0.667], 'الدوبليكيشن = (3 − 1) ÷ 3');
-  assert.equal(sh.attr(tt + 1, 10).bg, '#f4cccc', 'المنصة بتعد أكتر بـ 20%');
+  assert.deepEqual(v()[tt].slice(7, 12), [150, 3, 1, '', 0.667], 'الدوبليكيشن = (3 − 1) ÷ 3');
+  assert.equal(sh.attr(tt + 1, 12).bg, '#f4cccc', 'المنصة بتعد أكتر بـ 20%');
   // الكارت اللي فوق: Meta وتحته TikTok، والدوبليكيشن في أوله: Meta 6 من المنصة (الكامبينتين) قدام 3 بالـ UTM و 2 DIRECT (زي META TOTAL)
   const hm = v().findIndex(r => r[0] === 'حسابات Meta'), ht = v().findIndex(r => r[0] === 'حسابات TikTok');
   assert.ok(hm > 0 && ht > hm && ht < mi, 'كارت TikTok تحت كارت Meta وفوق الجداول');
-  assert.deepEqual(v()[hm + 1].slice(0, 6), ['Chance 26', '', '', 6, 5, 0.167], 'الدوبليكيشن = (6 − 5) ÷ 6');
-  assert.equal(sh.attr(hm + 2, 6).bg, '#d9ead3', 'أقل من 20%: أخضر');
-  assert.deepEqual(v()[ht].slice(3, 6), ['أوردرات TikTok (الفترة)', 'أوردرات شوبيفاي (الفترة، UTM)', 'الدوبليكيشن']);
-  assert.deepEqual(v()[ht + 1].slice(3, 6), [3, 1, 0.667]);
+  assert.deepEqual(v()[hm + 1].slice(0, 7), ['Chance 26', '', '', '', 6, 5, 0.167], 'الدوبليكيشن = (6 − 5) ÷ 6');
+  assert.equal(sh.attr(hm + 2, 7).bg, '#d9ead3', 'أقل من 20%: أخضر');
+  assert.deepEqual(v()[ht].slice(4, 7), ['أوردرات TikTok (الفترة)', 'أوردرات شوبيفاي (الفترة، UTM)', 'الدوبليكيشن']);
+  assert.deepEqual(v()[ht + 1].slice(4, 7), [3, 1, 0.667]);
   // الفترة من القايمة في B2
   sh.getRange('B2').setValue('آخر 7 أيام');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
-  assert.deepEqual(v()[at(mi, 'Camp')].slice(5, 8), [1300, 6, 3], 'إمبارح داخل: إعلان 111 (2) وأوردر 8');
+  assert.deepEqual(v()[at(mi, 'Camp')].slice(7, 10), [1300, 6, 3], 'إمبارح داخل: إعلان 111 (2) وأوردر 8');
 });
 
 test('Actions و Analysis: المهم بس في Actions بالأولوية، والتاسكات بقبل وبعد، والجداول الصغيرة فوق في Analysis والتفاصيل تحت + (والستوك + على كل منتج)', () => {
@@ -2665,14 +2726,14 @@ test('حساب المسجات (Chance 26، accounts.messages_only): مش بيط�
 
   // Meta Campaigns: 💬 مسجات بدل وقّفها، وكارت كل الحسابات من غيره
   const mcTab = e.ss.getSheetByName('Meta Campaigns'), mc = mcTab.getDataRange().getValues();
-  const camp = name => mc.findIndex(r => r[3] === name);
+  const camp = name => mc.findIndex(r => r[4] === name);
   assert.equal(mc[camp('Camp M1')][1], '⚪', 'المؤشر دايرة رمادي للمسجات');
-  assert.match(mc[camp('Camp M1')][19], /حساب مسجات/);
+  assert.match(mc[camp('Camp M1')][21], /حساب مسجات/);
   assert.equal(mc[camp('Camp W1')][1], '🟢', 'W1 كسبانة: أخضر');
   assert.ok(mc.some(r => r[0] === 'كل حسابات Meta'), 'كارت كل الحسابات زي ما هو، بالحسابين');
-  assert.deepEqual(mc.find(r => r[0] === 'Chance 26').slice(3, 7), ['—', '—', '—', '💬 مسجات'], 'مفيش دوبليكيشن لحساب المسجات');
-  const allM = mc.find(r => r[0] === 'كل حسابات Meta'), webAcc = mc.find((r, i) => i > mc.indexOf(allM) && r[0] !== 'Chance 26' && r[0] !== '' && r[3] !== '');
-  assert.deepEqual(allM.slice(3, 6), webAcc.slice(3, 6), 'دوبليكيشن كل الحسابات من غير المسجات');
+  assert.deepEqual(mc.find(r => r[0] === 'Chance 26').slice(4, 8), ['—', '—', '—', '💬 مسجات'], 'مفيش دوبليكيشن لحساب المسجات');
+  const allM = mc.find(r => r[0] === 'كل حسابات Meta'), webAcc = mc.find((r, i) => i > mc.indexOf(allM) && r[0] !== 'Chance 26' && r[0] !== '' && r[4] !== '');
+  assert.deepEqual(allM.slice(4, 7), webAcc.slice(4, 7), 'دوبليكيشن كل الحسابات من غير المسجات');
 
   // Actions و Analysis: مفيش أي حاجة عن الكامبين ولا الحساب
   const acts = e.ss.getSheetByName('Actions').getDataRange().getValues().map(r => r.join(' ')).join('\n');
@@ -3015,11 +3076,11 @@ test('Today: صف Chance 26 (حساب المسجات) الصرف بس، وتحت
   assert.deepEqual(v[at + 2].slice(0, 7), ['OFFERS', 'FLASH SALE (2 CAMPAIGNS)', 500, 3, 166.67, 2.6, 433.33]);
   // كامبينتين: كل كامبين في صف لوحده تحت المجموعة بأرقامها، واسمها لينك لصفها في Meta Campaigns
   const mc = e.ss.getSheetByName('Meta Campaigns'), mv = mc.getDataRange().getValues(), gid = mc.getSheetId();
-  const rowOf = id => mv.findIndex(r => String(r[22]) === id) + 1;
+  const rowOf = id => mv.findIndex(r => String(r[24]) === id) + 1;
   assert.ok(rowOf('F1') > 0 && rowOf('F2') > 0, 'الكامبينات في Meta Campaigns');
-  assert.equal(f[at + 3][1], '=HYPERLINK("#gid=' + gid + '&range=D' + rowOf('F1') + '","↳ Flash Sale | 25-11")');
+  assert.equal(f[at + 3][1], '=HYPERLINK("#gid=' + gid + '&range=E' + rowOf('F1') + '","↳ Flash Sale | 25-11")');
   assert.deepEqual(v[at + 3].slice(2, 7), [400, 2, 200, 1.75, 350]);
-  assert.equal(f[at + 4][1], '=HYPERLINK("#gid=' + gid + '&range=D' + rowOf('F2') + '","↳ FLASH-SALE Blush")');
+  assert.equal(f[at + 4][1], '=HYPERLINK("#gid=' + gid + '&range=E' + rowOf('F2') + '","↳ FLASH-SALE Blush")');
   assert.deepEqual(v[at + 4].slice(2, 7), [100, 1, 100, 6, 600]);
   // الباندل: اللي صرفت النهارده واللي إعلانها شغال دلوقتي (حتى لو ماصرفتش النهارده)، والواقفة اللي ماصرفتش النهارده مش داخلة
   assert.deepEqual(v[at + 5].slice(1, 4), ['BUNDLE (2 CAMPAIGNS)', 250, 0], 'كلمة bundle بتمسك Bundles، والكامبين اللي فيها كلمتين على الأولى');
@@ -3028,24 +3089,24 @@ test('Today: صف Chance 26 (حساب المسجات) الصرف بس، وتحت
   assert.match(f[at + 7][1], /"↳ Bundle Running"\)$/);
   // NEW TESTING: كل منتج لوحده، بالأكتر صرفًا؛ كامبين واحدة = اسم المجموعة نفسه لينك
   assert.deepEqual(v[at + 8].slice(0, 7), ['NEW TESTING', 'Lip Oil (2 CAMPAIGNS)', 200, 1, 200, 2.5, 500]);
-  assert.equal(f[at + 9][1], '=HYPERLINK("#gid=' + gid + '&range=D' + rowOf('T1') + '","↳ Lip Oil | New Testing")');
+  assert.equal(f[at + 9][1], '=HYPERLINK("#gid=' + gid + '&range=E' + rowOf('T1') + '","↳ Lip Oil | New Testing")');
   assert.deepEqual(v[at + 9].slice(2, 4), [150, 1]);
   assert.match(f[at + 10][1], /"↳ Lip Oil \| new test 2"\)$/);
   const blush = at + 11;
-  assert.equal(f[blush][1], '=HYPERLINK("#gid=' + gid + '&range=D' + rowOf('T3') + '","Blush (1 CAMPAIGN)")');
+  assert.equal(f[blush][1], '=HYPERLINK("#gid=' + gid + '&range=E' + rowOf('T3') + '","Blush (1 CAMPAIGN)")');
   assert.deepEqual(v[blush].slice(2, 4), [80, 0]);
   // صفوف Meta Campaigns بتتغير (الفترة في B2): اللينك بيتظبط على طول من غير ما Today يترسم
   const T3 = rowOf('T3');
   mc.getRange('B2').setValue('آخر 7 أيام');
   e.c.resetCaches_(); e.c.withLock_(() => e.c.writeMetaCamps_());
-  const T3now = mc.getDataRange().getValues().findIndex(r => String(r[22]) === 'T3') + 1;
+  const T3now = mc.getDataRange().getValues().findIndex(r => String(r[24]) === 'T3') + 1;
   assert.ok(T3now > 0);
-  assert.equal(e.ss.getSheetByName('Today').getRange(blush + 1, 2).getFormula(), '=HYPERLINK("#gid=' + gid + '&range=D' + T3now + '","Blush (1 CAMPAIGN)")', 'T3 كان في صف ' + T3);
+  assert.equal(e.ss.getSheetByName('Today').getRange(blush + 1, 2).getFormula(), '=HYPERLINK("#gid=' + gid + '&range=E' + T3now + '","Blush (1 CAMPAIGN)")', 'T3 كان في صف ' + T3);
   // لو الكامبين نزلت صف تاني في Meta Campaigns، اللينك بيتظبط لوحده؛ ولو مش في التاب، اللينك بيفتح التاب من أوله
   e.c.propSetBig_('MCAMP_LINKS', JSON.stringify({ gid: gid, rows: { 'META|T3': 99 } }));
   e.c.todayOfferRelink_();
   const tf = e.ss.getSheetByName('Today').getRange(1, 1, blush + 1, 2).getFormulas();
-  assert.equal(tf[blush][1], '=HYPERLINK("#gid=' + gid + '&range=D99","Blush (1 CAMPAIGN)")');
+  assert.equal(tf[blush][1], '=HYPERLINK("#gid=' + gid + '&range=E99","Blush (1 CAMPAIGN)")');
   assert.equal(tf[at + 3][1], '=HYPERLINK("#gid=' + gid + '","↳ Flash Sale | 25-11")');
   // الكلمات من Settings (offers.keywords): كلمة مفيش كامبين بيها مابتظهرش، ومفيش ولا كامبين = فاضي ومكتوب كده
   const st = e.ss.getSheetByName('Settings'), keys = () => st.getDataRange().getValues().map(r => r[0]);

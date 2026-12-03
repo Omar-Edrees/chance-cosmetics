@@ -76,22 +76,85 @@ function fetchMetaCamps_() {
 }
 
 /*
- * Daily budgets of these campaigns / ad sets (account currency; a lifetime budget is kept negative). Read from each
- * account's campaigns and ad sets (one list each, archived and deleted ones left out): Meta refuses "?ids=" since v26.0,
- * which left every budget empty (no "زوّد 20%" on a winner).
+ * Daily budgets of these campaigns / ad sets (account currency; a lifetime budget is kept negative), and each campaign's
+ * own status (ACTIVE / PAUSED, for the ON / OFF box): {budgets, status}. Read from each account's campaigns and ad sets
+ * (one list each, archived and deleted ones left out): Meta refuses "?ids=" since v26.0, which left every budget empty.
  */
 function fetchMetaBudgets_(ids) {
-  const want = new Set(ids.map(String)), out = {}, reqs = [];
+  const want = new Set(ids.map(String)), out = {}, status = {}, reqs = [];
   const live = JSON.stringify(['ACTIVE', 'PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES', 'PENDING_REVIEW', 'DISAPPROVED', 'PREAPPROVED',
     'PENDING_BILLING_INFO']);
   accounts_('META').forEach(a => ['campaigns', 'adsets'].forEach(edge => reqs.push({ path: 'act_' + a.id + '/' + edge,
-    params: { fields: 'id,daily_budget,lifetime_budget', effective_status: live, limit: 500 } })));
+    params: { fields: 'id,daily_budget,lifetime_budget' + (edge === 'campaigns' ? ',status' : ''), effective_status: live, limit: 500 } })));
   mcInsights_(reqs).forEach(list => (list || []).forEach(x => {
     if (!x || !want.has(String(x.id))) return;
     const d = num_(x.daily_budget) / 100, l = num_(x.lifetime_budget) / 100;
     if (d > 0) out[String(x.id)] = d; else if (l > 0) out[String(x.id)] = -l;
+    if (x.status) status[String(x.id)] = String(x.status);
   }));
-  return out;
+  return { budgets: out, status: status };
+}
+
+/* Each Meta campaign's own status, as last read (or as set from the sheet): {id: 'ACTIVE' | 'PAUSED' | …}. */
+function mcStatuses_() {
+  try { return JSON.parse(propGetBig_(MCP.STATUS) || '{}'); } catch (e) { return {}; }
+}
+
+/* A write to Meta (POST): the campaign's status from the ON / OFF box. Throws Meta's message when it refuses. */
+function metaPost_(path, params) {
+  const r = UrlFetchApp.fetch(metaUrl_(path, {}), { method: 'post', payload: params, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + metaToken_() } });
+  let p = {};
+  try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Meta رجعت رد مش مفهوم (HTTP ' + r.getResponseCode() + ').'); }
+  if (r.getResponseCode() < 300 && !p.error) return p;
+  const e = p.error || {};
+  if ([10, 200, 294].indexOf(Number(e.code)) >= 0 || /permission/i.test(String(e.message || '')))
+    throw new Error('التوكن مالوش صلاحية تغيير الكامبينات (ads_management). اعمل System User token فيه ads_management واربطه من المنيو: الإعدادات ← ربط توكن Meta.');
+  throw new Error('Meta' + (e.code ? ' code ' + e.code : '') + ': ' + (e.error_user_msg || e.message || 'طلب فشل'));
+}
+
+/*
+ * Installable edit trigger (a simple onEdit can't call Meta): the ON / OFF box next to a Meta campaign in Meta Campaigns
+ * turns the campaign on (ACTIVE) or off (PAUSED) in Meta right away. One box at a time; the row must still be the
+ * campaign drawn there (its ID column). Done: a note on the box and a message at the bottom. Refused: the box goes back
+ * and the note says why. Written to Health ("ON / OFF من الشيت").
+ */
+function mcToggleEdit(e) {
+  try {
+    const rg = e && e.range;
+    if (!rg || rg.getColumn() !== MCP.TOGGLE_COL || rg.getSheet().getName() !== MC.TAB) return;
+    if (rg.getNumRows() !== 1 || rg.getNumColumns() !== 1) return;
+    mcToggle_(rg.getSheet(), rg.getRow(), rg.getValue());
+  } catch (err) { console.log('mcToggleEdit: ' + errText_(err)); }
+}
+function mcToggle_(sh, row, value) {
+  if (value !== true && value !== false) return '';
+  let map = {};
+  try { map = JSON.parse(propGetBig_(MCP.TOGGLES) || '{}'); } catch (e) { map = {}; }
+  const t = map[String(row)];
+  if (!t || String(sh.getRange(row, MCP.ID_COL).getValue()) !== String(t.id)) return '';
+  const want = value ? 'ACTIVE' : 'PAUSED', cell = sh.getRange(row, MCP.TOGGLE_COL), toast = (m, title) => { try { ss_().toast(m, title, 8); } catch (e) { /* مش مهم */ } };
+  try {
+    metaPost_(t.id, { status: want });
+    const st = mcStatuses_();
+    st[String(t.id)] = want;
+    propSetBig_(MCP.STATUS, JSON.stringify(st));
+    const msg = (value ? '✅ اتشغلت' : '⏸ اتقفلت') + ' في Meta من الشيت ' + nowText_();
+    cell.setNote(msg);
+    setStatus_('MCAMP_TOGGLE', msg + ': ' + t.name);
+    toast(t.name, value ? 'الكامبين اتشغلت ✅' : 'الكامبين اتقفلت ⏸');
+    return want;
+  } catch (e) {
+    cell.setValue(!value);
+    cell.setNote('ماتغيرتش في Meta: ' + errText_(e));
+    setStatus_('MCAMP_TOGGLE', '✗ ' + t.name + ': ' + errText_(e));
+    toast(errText_(e), 'الكامبين ماتغيرتش ✗');
+    return '';
+  }
+}
+/* The edit trigger above exists when Meta is connected. have: the triggers' function names. */
+function ensureMcToggleTrigger_(have) {
+  if (have.indexOf('mcToggleEdit') >= 0 || !PropertiesService.getUserProperties().getProperty('META_TOKEN')) return;
+  ScriptApp.newTrigger('mcToggleEdit').forSpreadsheet(ss_()).onEdit().create();
 }
 
 /*
@@ -146,8 +209,14 @@ function refreshMetaCamps_(force) {
       }
     } catch (e) { console.error('meta camps catalog kinds: ' + errText_(e)); }
   }
+  // The stopped ones that were good their whole life get their status too (their ON / OFF box).
+  try { Object.keys(JSON.parse(propGetBig_(MCP.LIFE) || '{}')).forEach(id => ids.add(String(id))); } catch (e) { /* مفيش */ }
   if (ids.size) {
-    try { propSetBig_(MC.BUDGETS, JSON.stringify(fetchMetaBudgets_(Array.from(ids)))); } catch (e) { console.error('budgets: ' + errText_(e)); }
+    try {
+      const b = fetchMetaBudgets_(Array.from(ids));
+      propSetBig_(MC.BUDGETS, JSON.stringify(b.budgets));
+      if (Object.keys(b.status).length) propSetBig_(MCP.STATUS, JSON.stringify(b.status));
+    } catch (e) { console.error('budgets: ' + errText_(e)); }
   }
   return true;
 }
@@ -409,11 +478,12 @@ const MCP = {
   // The stopped campaigns that were good show the numbers of this period (آخر 14 يوم) whatever B2 says.
   GOOD_PERIOD: 'آخر 14 يوم', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000, SORT_BY: 2,
-  HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
+  HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
-  NAME_COL: 4, TASK_COL: 22, ID_COL: 23,
-  WIDTHS: [120, 30, 60, 300, 140, 80, 70, 80, 80, 85, 75, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
+  TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, TASK_COL: 24, ID_COL: 25,
+  WIDTHS: [120, 30, 60, 60, 300, 140, 85, 80, 70, 80, 80, 85, 75, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
+  STATUS: 'MCAMP_STATUS', TOGGLES: 'MCAMP_TOGGLES',
   LEGEND: '🔴 وقّفها (تحت التعادل)  🟠 وقعت (كانت كويسة ونزلت)  🟡 سيبها (حوالين التعادل)  🟢 زوّد (فوق التعادل بـ 20%)  🔵 رجّعها (واقفة وكانت كويسة)  ⚪ لسه بدري / واقفة / مسجات',
   /* المؤشر: a small circle of the decision's color, nothing else in the cell. */
   DOT: { '🔴': '🔴', '🟠': '🟠', '🔁': '🔵', '🟢': '🟢', '🟡': '🟡', '⏳': '⚪', '💬': '⚪', '⏸': '⚪' },
@@ -716,16 +786,16 @@ function writeMetaCamps_() {
   let r = 5;
   const cardHead = { bg: '#e8eefc', b: 'bold', al: 'center', wr: true, va: 'middle' }, pcards = [];
   const cardHeader = (word, plat) => {
-    g.set(r, 1, 'حسابات ' + word, cardHead); g.fill(r, 2, 2, cardHead);
-    g.set(r, 4, 'أوردرات ' + word + ' (الفترة)', cardHead);
-    g.set(r, 5, 'أوردرات شوبيفاي (الفترة' + (plat === 'META' ? '، UTM + تقديري)' : '، UTM)'), cardHead);
-    g.set(r, 6, 'الدوبليكيشن', cardHead);
-    g.set(r, 7, 'الرؤاس', cardHead);
-    ['صرف 3 أيام', 'أوردرات 3 أيام', 'رؤاس 3 أيام', 'رؤاس الـ 7 أيام قبلها', 'رؤاس الـ 14 يوم قبلها'].forEach((h, i) => g.set(r, 8 + i, h, cardHead));
-    g.set(r, 13, 'التغيير عن الـ 7', cardHead); g.set(r, 14, 'اللي موقّع الرؤاس', cardHead); g.fill(r, 15, 6, cardHead);
-    g.merge(r, 14, 1, 7);
-    g.set(r, 21, 'تقدر تزوّد على', cardHead); g.fill(r, 22, 1, cardHead);
-    g.merge(r, 21, 1, 2);
+    g.set(r, 1, 'حسابات ' + word, cardHead); g.fill(r, 2, 3, cardHead);
+    g.set(r, 5, 'أوردرات ' + word + ' (الفترة)', cardHead);
+    g.set(r, 6, 'أوردرات شوبيفاي (الفترة' + (plat === 'META' ? '، UTM + تقديري)' : '، UTM)'), cardHead);
+    g.set(r, 7, 'الدوبليكيشن', cardHead);
+    g.set(r, 8, 'الرؤاس', cardHead);
+    ['صرف 3 أيام', 'أوردرات 3 أيام', 'رؤاس 3 أيام', 'رؤاس الـ 7 أيام قبلها', 'رؤاس الـ 14 يوم قبلها'].forEach((h, i) => g.set(r, 9 + i, h, cardHead));
+    g.set(r, 14, 'التغيير عن الـ 7', cardHead); g.set(r, 15, 'اللي موقّع الرؤاس', cardHead); g.fill(r, 16, 6, cardHead);
+    g.merge(r, 15, 1, 7);
+    g.set(r, 22, 'تقدر تزوّد على', cardHead); g.fill(r, 23, 1, cardHead);
+    g.merge(r, 22, 1, 2);
     r++;
   };
   const card = (label, camps, J, plat, ids) => {
@@ -739,17 +809,17 @@ function writeMetaCamps_() {
     const up = camps.filter(c => c.verdict.code === '🟢').sort((a, b) => mcStats_(b.w[3]).roas - mcStats_(a.w[3]).roas).slice(0, 3);
     const back = camps.filter(c => c.verdict.code === '🔁').slice(0, 2);
     g.set(r, 1, label, { b: 'bold', va: 'middle' });
-    g.merge(r, 1, 1, 3);
-    pcards.push({ r: r, plat: plat, ids: ids, isMsg: isMsg }); // the period's duplication (4 to 6): paint
-    g.set(r, 7, state, { al: 'center', va: 'middle', bg: isMsg ? MC.BG['💬'] : ch === null ? null : ch <= -0.1 ? '#f4cccc' : ch >= 0.1 ? '#d9ead3' : null });
-    [S, s3.orders, s3.roas, s7.roas, s14.roas].forEach((v, i) => g.set(r, 8 + i, typeof v === 'number' ? (i < 2 ? Math.round(v) : round2_(v)) : '',
+    g.merge(r, 1, 1, 4);
+    pcards.push({ r: r, plat: plat, ids: ids, isMsg: isMsg }); // the period's duplication (5 to 7): paint
+    g.set(r, 8, state, { al: 'center', va: 'middle', bg: isMsg ? MC.BG['💬'] : ch === null ? null : ch <= -0.1 ? '#f4cccc' : ch >= 0.1 ? '#d9ead3' : null });
+    [S, s3.orders, s3.roas, s7.roas, s14.roas].forEach((v, i) => g.set(r, 9 + i, typeof v === 'number' ? (i < 2 ? Math.round(v) : round2_(v)) : '',
       { nf: i < 2 ? '#,##0' : '0.00', al: 'center', va: 'middle' }));
-    g.set(r, 13, ch === null ? '' : Math.round(ch * 1000) / 1000, { nf: '+0%;-0%;0%', al: 'center', va: 'middle', fc: ch === null || isMsg ? '#000000' : ch < 0 ? '#cc0000' : '#38761d', b: 'bold' });
+    g.set(r, 14, ch === null ? '' : Math.round(ch * 1000) / 1000, { nf: '+0%;-0%;0%', al: 'center', va: 'middle', fc: ch === null || isMsg ? '#000000' : ch < 0 ? '#cc0000' : '#38761d', b: 'bold' });
     // One campaign a line (a cell with a lot in it is never one long line), at most 3.
-    g.set(r, 14, isMsg ? 'كامبينات مسجات: مش بيتحكم عليها بـ Shopify ROAS' : drag.length ? drag.map(x => x.c.name + ' (' + (Math.round(x.v * 100) / 100) + ')').join('\n') : ch !== null && ch < 0 ? 'نزول خفيف في كذا كامبين' : '—', { wr: true, va: 'middle' });
-    g.merge(r, 14, 1, 7);
-    g.set(r, 21, up.map(c => c.name + ' (' + round2_(mcStats_(c.w[3]).roas) + ')').concat(back.map(c => '🔁 ' + c.name)).join('\n') || '—', { wr: true, va: 'middle' });
-    g.merge(r, 21, 1, 2);
+    g.set(r, 15, isMsg ? 'كامبينات مسجات: مش بيتحكم عليها بـ Shopify ROAS' : drag.length ? drag.map(x => x.c.name + ' (' + (Math.round(x.v * 100) / 100) + ')').join('\n') : ch !== null && ch < 0 ? 'نزول خفيف في كذا كامبين' : '—', { wr: true, va: 'middle' });
+    g.merge(r, 15, 1, 7);
+    g.set(r, 22, up.map(c => c.name + ' (' + round2_(mcStats_(c.w[3]).roas) + ')').concat(back.map(c => '🔁 ' + c.name)).join('\n') || '—', { wr: true, va: 'middle' });
+    g.merge(r, 22, 1, 2);
     r++;
   };
   const cards = (plat, word, camps, J) => {
@@ -764,7 +834,7 @@ function writeMetaCamps_() {
   r++;
 
   // The tables: a band, the header, the running campaigns with their ad sets and ads under them, then the stopped good ones.
-  const head = r - 1, first = r, ids = [], tasks = [], prows = [];
+  const head = r - 1, first = r, ids = [], tasks = [], prows = [], toggles = {}, statuses = mcStatuses_();
   const optOf = m => (/^CPM/.test(m) ? 'CPM' : /^CTR/.test(m) ? 'CTR' : /^التحويل/.test(m) ? 'التحويل' : /^متوسط الأوردر/.test(m) ? 'AOV' : /^صفر/.test(m) ? 'الأوردرات في اليوم' : 'Shopify ROAS');
   const band = (text, bg) => { g.set(r, 1, text, { bg: bg, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: bg }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; };
   const header = () => { MCP.HEADERS.forEach((h, i) => g.set(r, 1 + i, h, { bg: '#fff200', b: 'bold', al: 'center', wr: true, va: 'middle' })); ids.push(['#' + r, 0, 0]); r++; };
@@ -774,13 +844,21 @@ function writeMetaCamps_() {
     g.set(r, 1, depth === 0 ? accName(n.acc) : '', st);
     g.set(r, 2, MCP.DOT[v.code] || '', Object.assign({}, st, { b: 'normal', al: 'center' }));
     g.set(r, 3, n.active ? 'شغالة' : 'واقفة', Object.assign({}, st, { al: 'center', fc: n.active ? '#38761d' : '#6b7280' }));
-    g.set(r, 4, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
-    g.set(r, 5, n.page ? n.page : n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
-    prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (6 to 18): paint
-    g.set(r, 19, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
-    g.set(r, 20, why, Object.assign({}, st, { wr: true }));
-    g.set(r, 21, todo, Object.assign({}, st, { wr: true, b: 'bold' }));
-    g.set(r, 22, false, { al: 'center', va: 'middle' });
+    // ON / OFF: a box for a Meta campaign whose status Meta gave (ticked = ACTIVE); clicking it changes the campaign in Meta (mcToggleEdit).
+    const status = plat === 'META' && depth === 0 ? statuses[String(n.id)] : '';
+    if (status === 'ACTIVE' || status === 'PAUSED') { g.set(r, MCP.TOGGLE_COL, status === 'ACTIVE', { al: 'center', va: 'middle' }); toggles[r] = { id: String(n.id), name: n.name || String(n.id) }; }
+    else g.set(r, MCP.TOGGLE_COL, '', st);
+    g.set(r, MCP.NAME_COL, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
+    g.set(r, 6, n.page ? n.page : n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);
+    // The daily budget now (not the period's): the campaign's (CBO), else its running ad sets' together (grey); an ad set's own.
+    const bud = depth < 2 ? n.budget || budgets[String(n.id)] || 0 : 0;
+    g.set(r, MCP.BUDGET_COL, bud ? Math.round(Math.abs(bud)) : '', Object.assign({}, st, { al: 'center', nf: bud < 0 ? '#,##0" lifetime"' : '#,##0' },
+      n.budgetSum ? { fc: '#6b7280' } : {}));
+    prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (8 to 20): paint
+    g.set(r, 21, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
+    g.set(r, 22, why, Object.assign({}, st, { wr: true }));
+    g.set(r, 23, todo, Object.assign({}, st, { wr: true, b: 'bold' }));
+    g.set(r, MCP.TASK_COL, false, { al: 'center', va: 'middle' });
     g.set(r, MCP.ID_COL, n.id, { fc: '#9ca3af', nf: '@' });
     tasks.push({ row: r, text: todo + '\n' + (n.name || n.id), pri: MCP.PRI[v.code] || 3, camp: camp, opt: optOf(v.metric), note: why });
     ids.push([plat + '|' + n.level + '|' + n.id, depth, n.kids ? n.kids.length : 0]);
@@ -810,37 +888,37 @@ function writeMetaCamps_() {
   // the cards' duplication and every row's numbers. Each row's cells are next to each other (mcApplyPeriod_ writes them so).
   const cardCells = (c, dup, put) => {
     const st = { al: 'center', va: 'middle' }, P = dup[c.plat], M = c.plat === 'META';
-    if (c.isMsg) { [4, 5, 6].forEach(k => put(c.r, k, '—', Object.assign({ fc: '#6b7280' }, st))); return; }
+    if (c.isMsg) { [5, 6, 7].forEach(k => put(c.r, k, '—', Object.assign({ fc: '#6b7280' }, st))); return; }
     let pix = 0, shop = 0;
     const add = (s, sign) => { pix += sign * s.pixel; shop += sign * (s.utm + (M ? s.direct : 0)); };
     // All of them = the platform's total (like Today's META TOTAL), without the messages account.
     if (c.ids) P.camps.forEach(x => { if (c.ids.has(String(x.acc))) add(x.sum, 1); });
     else { add(P.all, 1); P.camps.forEach(x => { if (M && msg.has(String(x.acc))) add(x.sum, -1); }); }
     const dupR = dupRate_(pix, shop);
-    put(c.r, 4, Math.round(pix), Object.assign({ nf: '#,##0' }, st));
-    put(c.r, 5, fx(shop, 1), Object.assign({ nf: '#,##0' }, st));
-    if (dupR !== null) put(c.r, 6, fx(dupR, 3), Object.assign({ nf: '+0%;-0%;0%', b: 'bold', bg: dupBg(dupR) }, st));
-    else put(c.r, 6, '', Object.assign({ nf: '@' }, st));
+    put(c.r, 5, Math.round(pix), Object.assign({ nf: '#,##0' }, st));
+    put(c.r, 6, fx(shop, 1), Object.assign({ nf: '#,##0' }, st));
+    if (dupR !== null) put(c.r, 7, fx(dupR, 3), Object.assign({ nf: '+0%;-0%;0%', b: 'bold', bg: dupBg(dupR) }, st));
+    else put(c.r, 7, '', Object.assign({ nf: '@' }, st));
   };
   const rowCells = (x, look, pd, put) => {
     const n = x.n, plat = x.plat, s = look.get(plat + '|' + n.level + '|' + n.id) || dupZero_(), m = plat === 'META' && pd ? pd.by[n.level.charAt(0) + '|' + n.id] : null;
     const num = (c, val, nf, extra) => put(x.r, c, val, Object.assign({}, x.st, { nf: nf, al: 'center' }, extra || {}));
     const shop = s.utm + (plat === 'META' ? s.direct : 0), dupR = dupRate_(s.pixel, shop);
-    num(6, Math.round(s.spend), '#,##0');
-    num(7, s.pixel, '0');
-    num(8, s.utm, '0');
-    num(9, plat === 'META' ? fx(s.direct, 1) : '', '0.0');
-    if (dupR !== null) num(10, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupBg(dupR) });
-    else num(10, '', '@');
+    num(8, Math.round(s.spend), '#,##0');
+    num(9, s.pixel, '0');
+    num(10, s.utm, '0');
+    num(11, plat === 'META' ? fx(s.direct, 1) : '', '0.0');
+    if (dupR !== null) num(12, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupBg(dupR) });
+    else num(12, '', '@');
     const roas = ratio(s.rev, s.spend), T = n.target && n.target.v;
-    num(11, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
-    num(12, fx(ratio(s.rev, s.utm), 0), '#,##0');
-    num(13, fx(ratio(s.utm, s.clicks), 4), '0.00%');
-    num(14, m ? fx(ratio(s.spend, m.cv), 2) : '', '#,##0.00');
-    num(15, fx(ratio(s.spend, s.imp, 1000), 1), '#,##0.0');
-    num(16, fx(ratio(s.clicks, s.imp), 4), '0.00%');
-    num(17, m ? fx(ratio(m.v3, m.imp), 4) : '', '0.0%');
-    num(18, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
+    num(13, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
+    num(14, fx(ratio(s.rev, s.utm), 0), '#,##0');
+    num(15, fx(ratio(s.utm, s.clicks), 4), '0.00%');
+    num(16, m ? fx(ratio(s.spend, m.cv), 2) : '', '#,##0.00');
+    num(17, fx(ratio(s.spend, s.imp, 1000), 1), '#,##0.0');
+    num(18, fx(ratio(s.clicks, s.imp), 4), '0.00%');
+    num(19, m ? fx(ratio(m.v3, m.imp), 4) : '', '0.0%');
+    num(20, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
   };
   const paint = (pi, put) => {
     const per = pers[pi], pd = pdataOf(pi);
@@ -887,6 +965,7 @@ function writeMetaCamps_() {
     props.deleteProperty('GH_' + MC.TAB);
   }
   propSetBig_(MCP.ROWS, JSON.stringify(tasks));
+  propSetBig_(MCP.TOGGLES, JSON.stringify(toggles));
   // Each campaign's row, for the links in Today's OFFERS & NEW TESTING table (fixed in place there at once).
   const campRows = {};
   ids.forEach((x, i) => { const k = String(x[0]).split('|'); if (k[1] === 'campaign') campRows[k[0] + '|' + k.slice(2).join('|')] = first + i; });
@@ -924,6 +1003,10 @@ function writeMetaCamps_() {
     sh.getRange(tasks[i].row, MCP.TASK_COL, k - i, 1).insertCheckboxes();
     i = k;
   }
+  // The ON / OFF boxes: a checkbox rule only (insertCheckboxes would untick them all).
+  if (sh.getMaxRows() >= first) sh.getRange(first, MCP.TOGGLE_COL, sh.getMaxRows() - first + 1, 1).setDataValidation(null);
+  const box = SpreadsheetApp.newDataValidation().requireCheckbox().build();
+  Object.keys(toggles).forEach(row => sh.getRange(Number(row), MCP.TOGGLE_COL).setDataValidation(box));
   sh.getRange(3, 1, 1, W).setWrap(true);
   // Freezing the first 4 columns fails while a title merged across the whole width crosses them: then nothing is frozen.
   try { sh.setFrozenColumns(MCP.NAME_COL); } catch (e) { /* عنوان مدموج على العرض كله */ }
@@ -972,7 +1055,7 @@ function mcEdit_(name, a1) {
   const t = rows.find(x => x.row === row);
   if (!t) return;
   anaAddTask_([t.text, ANA.PRI[t.pri] || ANA.PRI[3], ANA.STATUS[0], todayKey_(), t.note || '', t.camp || '', '', t.opt || '']);
-  sh.getRange(row, 4, 1, MCP.TASK_COL - 3).setBackground('#e5e7eb');
+  sh.getRange(row, MCP.NAME_COL, 1, MCP.TASK_COL - MCP.NAME_COL).setBackground('#e5e7eb');
 }
 
 /* A row's group depth (how many + / − it's inside), 0 when it can't be read. */
