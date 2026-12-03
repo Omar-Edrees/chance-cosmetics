@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.90.0',
+  VERSION: '1.90.1',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -6768,8 +6768,13 @@ function mcStatuses_() {
   try { return JSON.parse(propGetBig_(MCP.STATUS) || '{}'); } catch (e) { return {}; }
 }
 
-/* A write to Meta (POST): the campaign's status from the ON / OFF box. Throws Meta's message when it refuses. */
-function metaPost_(path, params) {
+/*
+ * Every write to Meta (POST) goes through here, and only after a pop-up the user answers "Yes" to: ask = {title, text}.
+ * No pop-up possible (no one at the sheet), or "No": nothing is sent, and the error says so (err.cancelled).
+ * Throws Meta's message when it refuses.
+ */
+function metaPost_(path, params, ask) {
+  if (!metaConfirm_(ask)) { const c = new Error('اتلغى: ماوافقتش على التغيير في Meta، فمااتبعتش حاجة.'); c.cancelled = true; throw c; }
   const r = UrlFetchApp.fetch(metaUrl_(path, {}), { method: 'post', payload: params, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + metaToken_() } });
   let p = {};
   try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Meta رجعت رد مش مفهوم (HTTP ' + r.getResponseCode() + ').'); }
@@ -6779,11 +6784,19 @@ function metaPost_(path, params) {
     throw new Error('التوكن مالوش صلاحية تغيير الكامبينات (ads_management). اعمل System User token فيه ads_management واربطه من المنيو: الإعدادات ← ربط توكن Meta.');
   throw new Error('Meta' + (e.code ? ' code ' + e.code : '') + ': ' + (e.error_user_msg || e.message || 'طلب فشل'));
 }
+/* The pop-up before a change in Meta: true only when "Yes" was pressed. */
+function metaConfirm_(ask) {
+  if (!ask || !ask.text) return false;
+  try {
+    const ui = SpreadsheetApp.getUi();
+    return ui.alert(ask.title || 'تأكيد قبل التغيير في Meta', ask.text, ui.ButtonSet.YES_NO) === ui.Button.YES;
+  } catch (e) { console.log('metaConfirm_: ' + errText_(e)); return false; }
+}
 
 /*
  * Installable edit trigger (a simple onEdit can't call Meta): the ON / OFF box next to a Meta campaign in Meta Campaigns
  * turns the campaign on (ACTIVE) or off (PAUSED) in Meta right away. One box at a time; the row must still be the
- * campaign drawn there (its ID column). Done: a note on the box and a message at the bottom. Refused: the box goes back
+ * campaign drawn there (its ID column), and a pop-up asks first (metaPost_): "No" puts the box back. Done: a note on the box and a message at the bottom. Refused: the box goes back
  * and the note says why. Written to Health ("ON / OFF من الشيت").
  */
 function mcToggleEdit(e) {
@@ -6801,8 +6814,13 @@ function mcToggle_(sh, row, value) {
   const t = map[String(row)];
   if (!t || String(sh.getRange(row, MCP.ID_COL).getValue()) !== String(t.id)) return '';
   const want = value ? 'ACTIVE' : 'PAUSED', cell = sh.getRange(row, MCP.TOGGLE_COL), toast = (m, title) => { try { ss_().toast(m, title, 8); } catch (e) { /* مش مهم */ } };
+  const bud = Number(t.budget) || 0;
+  const ask = { title: value ? 'تشغيل كامبين في Meta' : 'قفل كامبين في Meta',
+    text: (value ? 'هتشغّل الكامبين دي في Meta دلوقتي:' : 'هتقفل الكامبين دي في Meta دلوقتي:') + '\n\n' + t.name +
+      (t.acc ? '\nالحساب: ' + t.acc : '') + (bud ? '\nالميزانية: ' + Math.round(Math.abs(bud)).toLocaleString('en-US') + (bud < 0 ? ' (lifetime)' : ' في اليوم') : '') +
+      '\n\n' + (value ? 'هتبدأ تصرف على طول.' : 'هتوقف صرف على طول.') + ' متأكد؟' };
   try {
-    metaPost_(t.id, { status: want });
+    metaPost_(t.id, { status: want }, ask);
     const st = mcStatuses_();
     st[String(t.id)] = want;
     propSetBig_(MCP.STATUS, JSON.stringify(st));
@@ -6813,6 +6831,7 @@ function mcToggle_(sh, row, value) {
     return want;
   } catch (e) {
     cell.setValue(!value);
+    if (e && e.cancelled) { cell.setNote('اتلغى ' + nowText_() + ': ماوافقتش، والكامبين زي ما هي في Meta.'); toast(t.name, 'اتلغى، ماتغيرش حاجة'); return ''; }
     cell.setNote('ماتغيرتش في Meta: ' + errText_(e));
     setStatus_('MCAMP_TOGGLE', '✗ ' + t.name + ': ' + errText_(e));
     toast(errText_(e), 'الكامبين ماتغيرتش ✗');
@@ -7514,7 +7533,7 @@ function writeMetaCamps_() {
     g.set(r, 3, n.active ? 'شغالة' : 'واقفة', Object.assign({}, st, { al: 'center', fc: n.active ? '#38761d' : '#6b7280' }));
     // ON / OFF: a box for a Meta campaign whose status Meta gave (ticked = ACTIVE); clicking it changes the campaign in Meta (mcToggleEdit).
     const status = plat === 'META' && depth === 0 ? statuses[String(n.id)] : '';
-    if (status === 'ACTIVE' || status === 'PAUSED') { g.set(r, MCP.TOGGLE_COL, status === 'ACTIVE', { al: 'center', va: 'middle' }); toggles[r] = { id: String(n.id), name: n.name || String(n.id) }; }
+    if (status === 'ACTIVE' || status === 'PAUSED') { g.set(r, MCP.TOGGLE_COL, status === 'ACTIVE', { al: 'center', va: 'middle' }); toggles[r] = { id: String(n.id), name: n.name || String(n.id), acc: accName(n.acc), budget: n.budget || budgets[String(n.id)] || 0 }; }
     else g.set(r, MCP.TOGGLE_COL, '', st);
     g.set(r, MCP.NAME_COL, (depth === 1 ? '↳ ' : depth === 2 ? '        • ' : '') + (n.name || n.id), st);
     g.set(r, 6, n.page ? n.page : n.product === APP.UNMAPPED ? '❌ مش معروف' : n.product === APP.MULTI ? 'صفحة فيها كذا منتج' : n.product || '', st);

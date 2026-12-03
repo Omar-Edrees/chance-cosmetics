@@ -2300,16 +2300,34 @@ test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغ�
     return refuse ? { getResponseCode: () => 400, getContentText: () => JSON.stringify({ error: refuse }) }
       : { getResponseCode: () => 200, getContentText: () => '{"success":true}' };
   };
+  // قبل أي تغيير في Meta بوب اب: Yes بس اللي بيبعت
+  const asked = [];
+  let say = 'YES';
+  e.c.SpreadsheetApp.getUi = () => ({ alert: (title, text, b) => { asked.push([title, text, b]); return say; }, ButtonSet: { YES_NO: 'YES_NO' }, Button: { YES: 'YES', NO: 'NO' } });
   const click = (row, value) => {
     sh.getRange(row, 4).setValue(value);
     e.c.mcToggleEdit({ range: { getColumn: () => 4, getRow: () => row, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => value } });
   };
+  say = 'NO';
+  click(c8, false);
+  assert.deepEqual(posts, [], 'No: مفيش حاجة اتبعتت');
+  assert.equal(sh.getRange(c8, 4).getValue(), true, 'المربع رجع متعلّم');
+  assert.match(sh.attr(c8, 4).note, /^اتلغى /);
+  assert.deepEqual(asked[0].slice(0, 1).concat(asked[0][2]), ['قفل كامبين في Meta', 'YES_NO']);
+  assert.match(asked[0][1], /^هتقفل الكامبين دي في Meta دلوقتي:\n\nCamp C8\nالحساب: .+\nالميزانية: 300 في اليوم\n\nهتوقف صرف على طول\. متأكد؟$/);
+  // من غير بوب اب (مفيش حد فاتح الشيت): مفيش حاجة بتتبعت
+  e.c.SpreadsheetApp.getUi = () => { throw new Error('Cannot call SpreadsheetApp.getUi() from this context'); };
+  click(c8, false);
+  assert.deepEqual(posts, []);
+  e.c.SpreadsheetApp.getUi = () => ({ alert: (title, text, b) => { asked.push([title, text, b]); return say; }, ButtonSet: { YES_NO: 'YES_NO' }, Button: { YES: 'YES', NO: 'NO' } });
+  say = 'YES';
   click(c8, false);
   assert.deepEqual(posts, [['C8', 'PAUSED']]);
   assert.equal(JSON.parse(e.c.propGetBig_('MCAMP_STATUS')).C8, 'PAUSED');
   assert.match(sh.attr(c8, 4).note, /^⏸ اتقفلت في Meta من الشيت/);
   click(c8, true);
   assert.deepEqual(posts[1], ['C8', 'ACTIVE']);
+  assert.equal(asked[asked.length - 1][0], 'تشغيل كامبين في Meta');
   // Meta رفضت (التوكن ads_read بس): الزرار بيرجع زي ما كان، والسبب في النوت
   refuse = { code: 200, message: 'Requires ads_management permission' };
   click(c9, false);
