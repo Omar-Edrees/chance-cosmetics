@@ -2780,7 +2780,10 @@ test('Actions و Analysis: المهم بس في Actions بالأولوية، و�
   // الحالة خلصت: "اتعملت يوم" النهارده، والتاسك بيروح تاب Completed Tasks، والبعد بيبدأ لايف من النهارده
   sh.getRange('I6').setValue('خلصت');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'I6' } });
-  assert.equal(sh.getRange('O6').getValue(), today);
+  // الصف كله بيتنقل على طول لـ Completed Tasks (من غير ما يستنى التحديث)، ومفيش حاجة منه بتفضل في جدول التاسكات
+  assert.deepEqual(e.ss.getSheetByName('Completed Tasks').getRange('A3:I3').getValues()[0].slice(0, 9),
+    ['اعمل كرييتيف جديد لـ Lip Oil', '🔴 عاجل', 'خلصت', today, '', 'Camp', 'الصرف في اليوم\nCPM', 'CTR', today]);
+  assert.ok(sh.getRange('G6:U6').getValues()[0].every(x => x === ''), 'الصف فضي كله');
   e.c.withLock_(() => e.c.writeAnalysisTab_());
   assert.match(String(e.ss.getSheetByName('Completed Tasks').getRange('L3').getValue()), new RegExp('^' + day(today) + ' \\(النهارده لحد دلوقتي\\)\\nالصرف في اليوم: [\\d,]+\\nCPM: 600\\n'), 'خلال اليوم: يوم ما اتعملت لحد دلوقتي');
   assert.equal(find(1, /^اعمل كرييتيف جديد/), -1, 'خلصت: خرجت من الأكشنز');
@@ -2826,6 +2829,38 @@ test('Actions و Analysis: المهم بس في Actions بالأولوية، و�
   assert.match(String(old[11]), new RegExp('^' + day(d(3)) + ' \\(يوم ما اتعملت\\)\\nالصرف في اليوم: 900'), 'خلال اليوم: اليوم نفسه كامل');
   assert.match(String(old[14]), /^الصرف في اليوم\n3 أيام: \+800% زاد\n7 أيام: .* \(لسه\)$/);
   assert.ok(v().some(r => r[6] === 'تاسك قديم' && r[7] === '🟠 مهم'));
+  // الصف كله مربوط ببعضه: تاسك تخلص والتاسكات اللي تحتها بتطلع بصفوفها كاملة، ومفيش كامبين ولا أرقام من تاسك تانية بتفضل
+  const T = () => sh.getRange(6, 7, Number(e.doc.ANA_ROWS), 15).getValues(), draw = () => e.c.withLock_(() => e.c.writeAnalysisTab_());
+  sh.getRange(6, 7, Number(e.doc.ANA_ROWS), 15).clearContent();
+  sh.getRange('G6:N8').setValues([['تاسك 1', '🔴 عاجل', 'لسه', today, '', 'Camp', 'CTR', 'CTR'], ['تاسك 2', '🔴 عاجل', 'لسه', today, '', '', '', ''],
+    ['تاسك 3', '🔴 عاجل', 'لسه', today, '', 'Camp', 'CPM', 'CPM']]);
+  draw();
+  const t1 = T()[0];
+  assert.deepEqual([T()[0][0], T()[1][0], T()[2][0]], ['تاسك 1', 'تاسك 2', 'تاسك 3']);
+  sh.getRange('I6').setValue('خلصت');
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'I6' } });
+  assert.deepEqual(T()[0], ['تاسك 2', '🔴 عاجل', 'لسه', today, '', '', '', '', '', 'اختار الكامبين', '', '', '', '', ''], 'تاسك 2 طلعت بصفها كله، من غير كامبين تاسك 1 ولا أرقامها');
+  assert.equal(T()[1][0], 'تاسك 3');
+  assert.equal(T()[1][5], 'Camp');
+  assert.ok(T()[2].every(x => x === ''), 'آخر صف فضي');
+  assert.ok(dv().some(r => r[0] === 'تاسك 1' && r[5] === 'Camp' && r[9] === t1[9]), 'تاسك 1 في Completed Tasks بأرقامها');
+  draw();
+  assert.deepEqual([T()[0][0], T()[1][0], T()[2][0]], ['تاسك 2', 'تاسك 3', '']);
+  assert.ok(dv().some(r => r[0] === 'تاسك 1'));
+  // مسحت اسم التاسك: الصف كله بيتمسح، مش الاسم بس
+  sh.getRange('G7').setValue('');
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'G7' } });
+  assert.ok(T()[1].every(x => x === ''), 'صف تاسك 3 اتمسح كله');
+  // حاجة فاضلة في صف فاضي (من غير اسم تاسك): التحديث اللي بعده بيمسحها حتى لو الرسمة ماتغيرتش
+  draw();
+  sh.getRange('L9').setValue('Camp');
+  sh.getRange('P9').setValue('أرقام قديمة');
+  draw();
+  assert.deepEqual([sh.getRange('L9').getValue(), sh.getRange('P9').getValue()], ['', '']);
+  // ➕ في صف فيه حاجات قديمة: التاسك الجديدة بتاخد الصف كله
+  sh.getRange('L7:P7').setValues([['Camp', 'CPM', 'CPM', d(2), 'قديم']]);
+  e.c.anaAddTask_(['تاسك جديدة', '🟠 مهم', 'لسه', today, '', '', '', '']);
+  assert.deepEqual(T()[1].slice(0, 10), ['تاسك جديدة', '🟠 مهم', 'لسه', today, '', '', '', '', '', '']);
 });
 
 test('Analysis: كل 3 ساعات لوحدها قدام نفس الوقت في الأسبوع اللي فات، والكامبين اللي صرفت فيها من غير أوردرات، ولقطات الكامبينات بتتاخد مع لقطة Today', () => {

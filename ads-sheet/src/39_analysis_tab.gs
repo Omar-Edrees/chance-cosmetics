@@ -97,14 +97,29 @@ function anaDone_() {
  * EXT.edit on the Actions tab.
  * ➕ next to an action (column E): it becomes a task in the first free row of the tasks table (its name = what to do + the
  * campaign or product, the campaign and the metric to optimize filled in) and is hidden from the actions for ANA.DONE_DAYS days.
- * The status of a task (column I) set to خلصت: "اتعملت يوم" becomes today, so its after starts counting; set back: emptied.
+ * The status of a task (column I) set to خلصت: "اتعملت يوم" becomes today, so its after starts counting, and the whole row
+ * moves to Completed Tasks at once (anaMoveDone_); set back: emptied.
  * A metric chosen in "المتريكس اللي تظهر" (column M) goes under the ones already there, or off when it's there (anaPickMetrics_).
+ * A task's row is one thing: its name (column G) deleted empties the whole row (G–U), so nothing of it stays for the next one.
  */
 function anaEdit_(name, a1, e) {
   if (name !== ANA.TAB) return;
+  const sh0 = ss_().getSheetByName(ANA.TAB), first = ANA.TOP + 2, rg = String(a1).match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);
+  if (!sh0 || !rg) return;
+  const nRows = Number(PropertiesService.getDocumentProperties().getProperty(ANA.ROWS_KEY) || 0), colOf = x => x.split('').reduce((t, ch) => t * 26 + ch.charCodeAt(0) - 64, 0);
+  if (colOf(rg[1]) <= ANA.R && colOf(rg[3] || rg[1]) >= ANA.R) {
+    const r1 = Math.max(Number(rg[2]), first), r2 = Math.min(Number(rg[4] || rg[2]), first + nRows - 1);
+    let cleared = false;
+    if (r2 >= r1) sh0.getRange(r1, ANA.R, r2 - r1 + 1, ANA.TCOLS).getValues().forEach((v, i) => {
+      if (String(v[0]).trim() || !v.some(x => String(x).trim())) return;
+      sh0.getRange(r1 + i, ANA.R, 1, ANA.TCOLS).setValues([v.map(() => '')]);
+      cleared = true;
+    });
+    if (cleared) { PropertiesService.getDocumentProperties().deleteProperty('GH_' + ANA.TAB); return; }
+  }
   const m = String(a1).match(/^([A-Z]+)(\d+)$/);
   if (!m) return;
-  const sh = tab_(ANA.TAB), row = Number(m[2]), today = todayKey_(), props = PropertiesService.getDocumentProperties(), first = ANA.TOP + 2;
+  const sh = tab_(ANA.TAB), row = Number(m[2]), today = todayKey_(), props = PropertiesService.getDocumentProperties();
   const n = Number(props.getProperty(ANA.ROWS_KEY) || 0);
   if (m[1] === 'M' && row >= first && row < first + n) {
     const cell = sh.getRange(row, ANA.R + 6), now = e && 'value' in e ? e.value : cell.getValue(), text = anaPickMetrics_(now, e ? e.oldValue : '');
@@ -116,6 +131,7 @@ function anaEdit_(name, a1, e) {
     const st = String(sh.getRange(row, ANA.R + 2).getValue()).trim(), cell = sh.getRange(row, ANA.R + 8);
     if (st === ANA.STATUS[2] && !String(cell.getValue()).trim()) cell.setNumberFormat('@').setValue(today);
     if (st !== ANA.STATUS[2] && String(cell.getValue()).trim()) cell.setValue('');
+    if (st === ANA.STATUS[2] && String(sh.getRange(row, ANA.R).getValue()).trim()) anaMoveDone_(sh, row, first, n);
     return;
   }
   if (m[1] !== 'E' || sh.getRange(row, 5).getValue() !== true) return;
@@ -131,16 +147,64 @@ function anaEdit_(name, a1, e) {
   sh.getRange(row, 3, 1, 3).setBackground('#e5e7eb'); // its campaign / product row (A–B may be merged with the rows next to it)
 }
 /*
+ * A task set to خلصت leaves the tasks table at once, its whole row together (not at the next drawing, which could take 20
+ * minutes): the row as it is goes under the done ones in Completed Tasks, every row under it in the tasks table moves up
+ * one (all its columns together), and the last one is emptied. The next drawing puts them in order and colors them.
+ * Not now (no Completed Tasks tab yet, or an update is drawing the tab): the drawing moves it. Returns whether it moved.
+ */
+function anaMoveDone_(sh, row, first, n) {
+  const done = ss_().getSheetByName(ANA.DONE_TAB), C = ANA.TCOLS, last = first + n - 1;
+  if (!done || row < first || row > last) return false;
+  let r = { skipped: true };
+  try {
+    r = tryLock_(() => {
+      const v = sh.getRange(row, ANA.R, 1, C).getValues()[0];
+      if (String(v[2]).trim() !== ANA.STATUS[2] || !String(v[0]).trim()) return false;
+      const props = PropertiesService.getDocumentProperties(), k = Number(props.getProperty(ANA.DONE_ROWS_KEY) || 0), at = 3 + k;
+      if (!String(v[8]).trim()) v[8] = todayKey_();
+      if (at > done.getMaxRows()) done.insertRowsAfter(done.getMaxRows(), at - done.getMaxRows());
+      if (!k) done.getRange(3, 1, 1, C).breakApart();
+      done.getRange(at, 1, 1, C).setNumberFormats([v.map((x, j) => (j === 3 || j === 8 ? '@' : 'General'))]).setValues([v]);
+      props.setProperty(ANA.DONE_ROWS_KEY, String(k + 1));
+      if (row < last) sh.getRange(row, ANA.R, last - row, C).setValues(sh.getRange(row + 1, ANA.R, last - row, C).getValues());
+      sh.getRange(last, ANA.R, 1, C).setValues([v.map(() => '')]);
+      sh.getRange(row, ANA.R, last - row + 1, 9).setBackground(ANA.INPUT);
+      sh.getRange(row, ANA.R + 9, last - row + 1, C - 9).setBackground(null);
+      sh.getRange(row, ANA.R, last - row + 1, C).setFontColor('#000000');
+      props.deleteProperty('GH_' + ANA.TAB); props.deleteProperty('GH_' + ANA.DONE_TAB);
+      return true;
+    }, 3000);
+  } catch (e) { console.log('anaMoveDone_: ' + errText_(e)); }
+  return !r.skipped && !!r.value;
+}
+/*
+ * The drawn part of a tab (rows r0 … r0 + rows − 1, columns c0 … c0 + cols − 1) has on the sheet what the drawing has:
+ * anything else there (a leftover of a task that moved, or half a row deleted) and the tab is written again at once,
+ * even when the drawing itself didn't change since last time (writeGrid_ skips it then).
+ */
+function anaGridStale_(sh, g, r0, c0, rows, cols) {
+  const last = Math.min(r0 + rows - 1, sh.getLastRow());
+  if (last < r0) return false;
+  const txt = x => (x instanceof Date ? 'D' + x.getTime() : String(x === null || x === undefined ? '' : x));
+  const stale = sh.getRange(r0, c0, last - r0 + 1, cols).getValues()
+    .some((line, i) => line.some((x, j) => { const c = (g.rows[r0 - 1 + i] || [])[c0 - 1 + j]; return txt(x) !== txt(c ? c.v : ''); }));
+  if (stale) PropertiesService.getDocumentProperties().deleteProperty('GH_' + sh.getName());
+  return stale;
+}
+/*
  * A new task (the first 8 columns of the tasks table: text, priority, status, added, note, campaign, metrics, optimized on)
- * in the first free row of the tasks table in Actions; with no free row (or no tab yet), kept until the tab is drawn again.
+ * in the first free row of the tasks table in Actions, the rest of the row emptied (nothing of an older task stays);
+ * with no free row (or no tab yet), kept until the tab is drawn again.
  */
 function anaAddTask_(item) {
   const sh = ss_().getSheetByName(ANA.TAB), props = PropertiesService.getDocumentProperties(), first = ANA.TOP + 2;
   const n = sh ? Number(props.getProperty(ANA.ROWS_KEY) || 0) : 0;
   const free = n ? sh.getRange(first, ANA.R, n, 1).getValues().findIndex(v => !String(v[0]).trim()) : -1;
   if (free >= 0) {
+    const row = item.concat(Array(Math.max(ANA.TCOLS - item.length, 0)).fill('')).slice(0, ANA.TCOLS);
     sh.getRange(first + free, ANA.R + 3).setNumberFormat('@');
-    sh.getRange(first + free, ANA.R, 1, item.length).setValues([item]);
+    sh.getRange(first + free, ANA.R + 8).setNumberFormat('@');
+    sh.getRange(first + free, ANA.R, 1, ANA.TCOLS).setValues([row]);
     return;
   }
   let pend = [];
@@ -348,6 +412,7 @@ function anaDrawActions_(sh, today, manual, F, M, errors, frozen) {
   const oldN = Number(props.getProperty(ANA.ROWS_KEY) || 0);
   let oldFinds = [];
   try { oldFinds = JSON.parse(propGetBig_(ANA.FIND_KEY) || '[]'); } catch (e) { oldFinds = []; }
+  if (props.getProperty(ANA.LAYOUT_KEY) === '3') anaGridStale_(sh, g, first, R, Math.max(N, oldN), C);
   const drew = writeGrid_(sh, g), relaid = props.getProperty(ANA.LAYOUT_KEY) !== '3';
   props.setProperty(ANA.ROWS_KEY, String(N));
   props.setProperty(ANA.LAYOUT_KEY, '3');
@@ -445,6 +510,7 @@ function anaDrawDone_(list, nums) {
   });
   anaRtl_(g);
   const oldN = Number(props.getProperty(ANA.DONE_ROWS_KEY) || 0);
+  anaGridStale_(sh, g, 3, 1, Math.max(N, oldN), C);
   const drew = writeGrid_(sh, g);
   props.setProperty(ANA.DONE_ROWS_KEY, String(tasks.length));
   if (!drew) return;
