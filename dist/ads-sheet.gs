@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.96.0',
+  VERSION: '1.96.1',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -4350,8 +4350,7 @@ function todayMakeRoom_(g) {
  *
  * Next to it, on the same rows (one empty column in between), a table of its own: ROAS BREAKDOWN (CLOSING.SIDE), the
  * same day's ROAS split by where the orders came from. ROAS = the orders' totals as made (like ROAS in the table) ÷ spend.
- *  - ADS TOTAL: every ad's spend (Meta, the messages account included, + TikTok = TOTAL SPEND), the ads' orders (Meta +
- *    DIRECT, MANUAL, TikTok: every order but organic), and their ROAS.
+ *  - ADS TOTAL: META (CONVERSION) + TIKTOK together, without the messages account: their spend, orders and ROAS.
  *  - META (CONVERSION): spend of every Meta account but the messages ones; orders = Meta ads + DIRECT (like META TOTAL in Today).
  *  - MESSAGES: spend of the messages accounts (accounts.messages_only, from Ads Raw); orders = the MANUAL (draft) ones.
  *  - TIKTOK: TikTok's spend and orders.
@@ -4392,10 +4391,10 @@ const CLOSING = {
   /* ROAS BREAKDOWN, next to the table: [part, its color, [[header, value(t), number format]]] */
   SIDE_TITLE: 'ROAS BREAKDOWN',
   SIDE: [
-    ['ADS TOTAL (META + MESSAGES + TIKTOK)', '#374151', [
-      ['TOTAL SPEND', t => round2_(t.metaSpend + t.msgSpend + t.ttSpend), '#,##0'],
-      ['TOTAL ORDERS', t => t.metaOrders + t.msgOrders + t.ttOrders, '#,##0'],
-      ['ROAS', t => ratioOrBlank_(t.metaSales + t.msgSales + t.ttSales, t.metaSpend + t.msgSpend + t.ttSpend, 2), '0.00"x"']]],
+    ['ADS TOTAL (META + TIKTOK, NO MESSAGES)', '#374151', [
+      ['TOTAL SPEND', t => round2_(t.metaSpend + t.ttSpend), '#,##0'],
+      ['TOTAL ORDERS', t => t.metaOrders + t.ttOrders, '#,##0'],
+      ['ROAS', t => ratioOrBlank_(t.metaSales + t.ttSales, t.metaSpend + t.ttSpend, 2), '0.00"x"']]],
     ['META (CONVERSION)', '#1d4ed8', [
       ['SPEND', t => round2_(t.metaSpend), '#,##0'], ['ORDERS', t => t.metaOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.metaSales, t.metaSpend, 2), '0.00"x"']]],
     ['MESSAGES (MANUAL ORDERS)', '#7c3aed', [
@@ -4507,7 +4506,7 @@ function closingGrid_(month, title, note, today, updated) {
   g.fill(1, SC + 1, side.length - 1, { bg: C.DARK });
   g.merge(1, SC, 1, side.length);
   g.set(3, SC, 'الرؤاس متقسم على المصدر. ROAS = إجمالي الأوردرات وقت ما اتعملت (زي ROAS في الجدول) ÷ الصرف. ' +
-    'ADS TOTAL = كل الإعلانات (Meta والمسجات و TikTok) وكل الأوردرات ماعدا الأورجانيك. META (CONVERSION) = كل حسابات Meta ماعدا حساب المسجات، ' +
+    'ADS TOTAL = META (CONVERSION) + TIKTOK مع بعض، من غير حساب المسجات وأوردراته المانيول. META (CONVERSION) = كل حسابات Meta ماعدا حساب المسجات، ' +
     'وأوردراتها من إعلانات Meta و DIRECT (زي META TOTAL في Today). MESSAGES = صرف حساب المسجات والأوردرات المانيول. ' +
     'ORGANIC = مفيش صرف: عدد الأوردرات من لينك البايو وجوجل واللي من غير مصدر.', { fc: C.SOFT });
   g.merge(3, SC, 1, side.length);

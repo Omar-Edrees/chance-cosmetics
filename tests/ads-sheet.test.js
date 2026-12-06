@@ -398,25 +398,26 @@ test('Closing: الأعمدة اللي على يمين الجدول من الش�
   assert.equal(sh.getLastColumn(), 35);
 });
 
-test('Closing: ROAS BREAKDOWN جنب الجدول: الإعلانات كلها، وبعدين Meta كونفرجن والمسجات و TikTok كل واحد بصرفه وأوردراته ورؤاسه، والأورجانيك أوردرات بس', () => {
+test('Closing: ROAS BREAKDOWN جنب الجدول: الإعلانات من غير المسجات، وبعدين Meta كونفرجن والمسجات و TikTok كل واحد بصرفه وأوردراته ورؤاسه، والأورجانيك أوردرات بس', () => {
   const e = scenario(), sh = e.ss.getSheetByName('Closing');
   e.c.msgAccounts_ = () => new Set([A1]); // A1 = حساب المسجات (Chance 26)
   e.c.writeClosing_();
   const v = sh.getDataRange().getValues();
   assert.equal(v[0][22], 'ROAS BREAKDOWN', 'عنوان الجدول التاني في نفس صف عنوان الجدول الأساسي، بعد عمود فاضي');
   const head = v.findIndex(r => r[0] === 'DATE');
-  assert.deepEqual(v[head - 1].slice(22, 35), ['ADS TOTAL (META + MESSAGES + TIKTOK)', '', '', 'META (CONVERSION)', '', '', 'MESSAGES (MANUAL ORDERS)', '', '',
+  assert.deepEqual(v[head - 1].slice(22, 35), ['ADS TOTAL (META + TIKTOK, NO MESSAGES)', '', '', 'META (CONVERSION)', '', '', 'MESSAGES (MANUAL ORDERS)', '', '',
     'TIKTOK', '', '', 'ORGANIC'], 'اسم كل جزء في صف الأسبوع فوق أعمدته');
   assert.deepEqual(v[head].slice(21, 35), ['', 'TOTAL SPEND', 'TOTAL ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'ORDERS']);
   const row = label => v.find(r => r[0] === label).slice(22, 35);
   // النهارده: A1 حساب المسجات (1000)، A2 حساب Meta (100). #1001 (750) و #1002 (300) من Meta، #1003 (250) من TikTok
-  assert.deepEqual(row(dayLabel(e.c, e.today)), [1100, 3, 1.18, 100, 2, 10.5, 1000, 0, 0, 0, 1, '', 0]);
-  const day = closingRow(sh, dayLabel(e.c, e.today));
-  assert.equal(row(dayLabel(e.c, e.today))[0], day['TOTAL SPEND'], 'صرف الإعلانات = TOTAL SPEND');
+  // ADS TOTAL = Meta (100، أوردرين بـ 1050) + TikTok (أوردر بـ 250)، من غير صرف المسجات (1000)
+  assert.deepEqual(row(dayLabel(e.c, e.today)), [100, 3, 13, 100, 2, 10.5, 1000, 0, 0, 0, 1, '', 0]);
+  const day = closingRow(sh, dayLabel(e.c, e.today)), d = row(dayLabel(e.c, e.today));
+  assert.equal(d[0] + d[6], day['TOTAL SPEND'], 'صرف الإعلانات + صرف المسجات = TOTAL SPEND');
   const m = row('MONTH TOTAL'), month = closingRow(sh, 'MONTH TOTAL');
-  assert.equal(m[0], month['TOTAL SPEND']);
-  assert.equal(m[0], m[3] + m[6] + m[9], 'صرف الإعلانات = Meta + المسجات + TikTok');
-  assert.equal(m[1] + m[12], month['TOTAL ORDERS'], 'أوردرات الإعلانات + الأورجانيك = TOTAL ORDERS');
+  assert.equal(m[0] + m[6], month['TOTAL SPEND']);
+  assert.equal(m[0], m[3] + m[9], 'صرف الإعلانات = Meta (من غير المسجات) + TikTok');
+  assert.equal(m[1] + m[7] + m[12], month['TOTAL ORDERS'], 'أوردرات الإعلانات + المانيول + الأورجانيك = TOTAL ORDERS');
   const next = e.c.shiftKey_(e.today, 1);
   if (next.slice(0, 7) === e.today.slice(0, 7)) assert.deepEqual(row(dayLabel(e.c, next)), Array(13).fill(''), 'الأيام اللي لسه ماجتش فاضية');
 });
@@ -1065,10 +1066,10 @@ test('PRODUCT PERFORMANCE: أوردرات DIRECT والمانيول (Draft) دا
   const cl = closingRow(e.ss.getSheetByName('Closing'), dayLabel(e.c, today));
   assert.deepEqual([cl['TOTAL SPEND'], cl['TOTAL ORDERS'], cl.ROAS, cl['TOTAL UNITS']], [600, 4, 3.33, 5], 'Closing: كل الأوردرات (Meta و DIRECT والمانيول)، و ROAS عليها');
   const side = () => e.ss.getSheetByName('Closing').getDataRange().getValues().find(r => r[0] === dayLabel(e.c, today)).slice(22, 35);
-  assert.deepEqual(side(), [600, 4, 3.33, 600, 3, 2.5, 0, 1, '', 0, 0, '', 0], 'ROAS BREAKDOWN: Meta + DIRECT في META، والمانيول (Draft) في MESSAGES');
+  assert.deepEqual(side(), [600, 3, 2.5, 600, 3, 2.5, 0, 1, '', 0, 0, '', 0], 'ROAS BREAKDOWN: Meta + DIRECT في META، والمانيول (Draft) في MESSAGES وبره ADS TOTAL');
   e.c.msgAccounts_ = () => new Set([A1]);
   e.c.writeClosing_();
-  assert.deepEqual(side(), [600, 4, 3.33, 0, 3, '', 600, 1, 0.83, 0, 0, '', 0], 'لو A1 حساب المسجات: صرفه في MESSAGES مش في META');
+  assert.deepEqual(side(), [0, 3, '', 0, 3, '', 600, 1, 0.83, 0, 0, '', 0], 'لو A1 حساب المسجات: صرفه في MESSAGES مش في META ولا ADS TOTAL');
 });
 
 test('Actual ROAS: الإلغاء والتأكيد والمرتجع والمتسلم والمبيعات الفعلية، بنفس تقسيمة الفانل', () => {
