@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.95.0',
+  VERSION: '1.96.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -4348,13 +4348,15 @@ function todayMakeRoom_(g) {
  * Where each order stands comes from 19_order_status.gs (read from Shopify up to ORDER_STATUS_AT): later days show those
  * columns empty, and ACTUAL ROAS / CPO of a week or month use only the spend of the days that have them.
  *
- * Next to it, on the same rows (one empty column in between): ORDERS BY CHANNEL (CLOSING.SIDE), the same day's spend,
- * units and orders split by where they came from, so they add up to TOTAL SPEND, TOTAL UNITS and TOTAL ORDERS:
- *  - META: spend of every Meta account but the messages ones; orders = Meta ads + DIRECT (like META TOTAL in Today).
- *  - TIKTOK: TikTok's spend and orders.
+ * Next to it, on the same rows (one empty column in between), a table of its own: ROAS BREAKDOWN (CLOSING.SIDE), the
+ * same day's ROAS split by where the orders came from. ROAS = the orders' totals as made (like ROAS in the table) ÷ spend.
+ *  - ADS TOTAL: every ad's spend (Meta, the messages account included, + TikTok = TOTAL SPEND), the ads' orders (Meta +
+ *    DIRECT, MANUAL, TikTok: every order but organic), and their ROAS.
+ *  - META (CONVERSION): spend of every Meta account but the messages ones; orders = Meta ads + DIRECT (like META TOTAL in Today).
  *  - MESSAGES: spend of the messages accounts (accounts.messages_only, from Ads Raw); orders = the MANUAL (draft) ones.
- *  - ORGANIC: no spend; orders from the link in bio (BIO), Google search (GOOGLE) and the ones with no source at all.
- * The channel's name sits in the week's band, over its columns; the yellow row has SPEND / UNITS / ORDERS.
+ *  - TIKTOK: TikTok's spend and orders.
+ *  - ORGANIC: no spend, so orders only: the link in bio (BIO), Google search (GOOGLE) and the ones with no source at all.
+ * The part's name sits in the week's band, over its columns; the yellow row has SPEND / ORDERS / ROAS.
  */
 const CLOSING = {
   ARCHIVE_SUFFIX: ' Archive', ARCHIVE_KEY: 'CLOSING_ARCHIVED', ARCHIVE_TAB: '#6b7280',
@@ -4387,20 +4389,27 @@ const CLOSING = {
     ['CPO', t => (t.known ? ratioOrBlank_(t.knownSpend, t.delivered, 0) : ''), '#,##0', true],
     ['CROSS-SELL REVENUE', t => (t.known ? round2_(t.cross) : ''), '#,##0', true]
   ],
-  /* ORDERS BY CHANNEL, next to the table: [channel, its color, [[header, field of the day's totals]]] */
-  SIDE_TITLE: 'ORDERS BY CHANNEL',
+  /* ROAS BREAKDOWN, next to the table: [part, its color, [[header, value(t), number format]]] */
+  SIDE_TITLE: 'ROAS BREAKDOWN',
   SIDE: [
-    ['META', '#1d4ed8', [['SPEND', 'metaSpend'], ['UNITS', 'metaUnits'], ['ORDERS', 'metaOrders']]],
-    ['TIKTOK', '#111111', [['SPEND', 'ttSpend'], ['UNITS', 'ttUnits'], ['ORDERS', 'ttOrders']]],
-    ['MESSAGES', '#7c3aed', [['SPEND', 'msgSpend'], ['UNITS', 'msgUnits'], ['ORDERS', 'msgOrders']]],
-    ['ORGANIC', '#15803d', [['UNITS', 'orgUnits'], ['ORDERS', 'orgOrders']]]
+    ['ADS TOTAL (META + MESSAGES + TIKTOK)', '#374151', [
+      ['TOTAL SPEND', t => round2_(t.metaSpend + t.msgSpend + t.ttSpend), '#,##0'],
+      ['TOTAL ORDERS', t => t.metaOrders + t.msgOrders + t.ttOrders, '#,##0'],
+      ['ROAS', t => ratioOrBlank_(t.metaSales + t.msgSales + t.ttSales, t.metaSpend + t.msgSpend + t.ttSpend, 2), '0.00"x"']]],
+    ['META (CONVERSION)', '#1d4ed8', [
+      ['SPEND', t => round2_(t.metaSpend), '#,##0'], ['ORDERS', t => t.metaOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.metaSales, t.metaSpend, 2), '0.00"x"']]],
+    ['MESSAGES (MANUAL ORDERS)', '#7c3aed', [
+      ['SPEND', t => round2_(t.msgSpend), '#,##0'], ['ORDERS', t => t.msgOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.msgSales, t.msgSpend, 2), '0.00"x"']]],
+    ['TIKTOK', '#111111', [
+      ['SPEND', t => round2_(t.ttSpend), '#,##0'], ['ORDERS', t => t.ttOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.ttSales, t.ttSpend, 2), '0.00"x"']]],
+    ['ORGANIC', '#15803d', [['ORDERS', t => t.orgOrders, '#,##0']]]
   ]
 };
-/* The side table's columns, one after the other: [header, field, channel's color]. */
-function closingSideCols_() { return [].concat.apply([], CLOSING.SIDE.map(s => s[2].map(c => [c[0], c[1], s[1]]))); }
-/* The whole page's width: the table, an empty column, ORDERS BY CHANNEL. */
+/* The side table's columns, one after the other: [header, value(t), number format, part's name]. */
+function closingSideCols_() { return [].concat.apply([], CLOSING.SIDE.map(s => s[2].map(c => [c[0], c[1], c[2], s[0]]))); }
+/* The whole page's width: the table, an empty column, ROAS BREAKDOWN. */
 function closingWidth_() { return 1 + CLOSING.COLS.length + 1 + closingSideCols_().length; }
-/* Where a store order counts in ORDERS BY CHANNEL. */
+/* Where a store order counts in ROAS BREAKDOWN. */
 function closingChannel_(platform) {
   return platform === 'META' || platform === APP.DIRECT ? 'meta' : platform === 'TIKTOK' ? 'tt' : platform === APP.MANUAL ? 'msg' : 'org';
 }
@@ -4416,7 +4425,7 @@ function closingArchiveName_(month) { return closingMonthName_(month) + CLOSING.
 function closingZero_() {
   return { spend: 0, knownSpend: 0, orders: 0, knownOrders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
     shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false,
-    metaSpend: 0, metaUnits: 0, metaOrders: 0, ttSpend: 0, ttUnits: 0, ttOrders: 0, msgSpend: 0, msgUnits: 0, msgOrders: 0, orgUnits: 0, orgOrders: 0 };
+    metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0 };
 }
 function closingAdd_(into, x) { Object.keys(into).forEach(k => { if (k === 'known') into.known = into.known || x.known; else into[k] += x[k]; }); return into; }
 
@@ -4452,8 +4461,9 @@ function bizDays_(from, to) {
     t.orders++; t.sales += num_(o[7]);
     if (gross.has(String(o[0]))) { t.gross += gross.get(String(o[0])); t.grossN++; }
     if (net.has(String(o[0]))) { t.net += net.get(String(o[0])); t.netN++; }
-    const units = st && st.units ? st.units : (lineItems_(o[6]).reduce((a, i) => a + i.qty, 0) || 1), ch = closingChannel_(o[3]);
-    t.units += units; t[ch + 'Units'] += units; t[ch + 'Orders']++;
+    const ch = closingChannel_(o[3]);
+    t[ch + 'Orders']++; t[ch + 'Sales'] += num_(o[7]);
+    t.units += st && st.units ? st.units : (lineItems_(o[6]).reduce((a, i) => a + i.qty, 0) || 1);
     if (!st) return;
     if (st.code === 'C') t.cancelled++;
     if ('RDS'.indexOf(st.code) >= 0) t.confirmed++;
@@ -4471,7 +4481,7 @@ function closingWeeks_(month) { return [[1, 7], [8, 14], [15, 21], [22, closingD
 /* Draws a month (Closing or an archive) on grid g. today: days after it stay empty (the current month). */
 function closingGrid_(month, title, note, today, updated) {
   const C = CLOSING, g = todayGrid_(), W = 1 + C.COLS.length, data = closingData_(month), all = closingZero_(), shop = shopNetDays_();
-  const SC = W + 2, side = closingSideCols_(); // ORDERS BY CHANNEL: from column SC, one empty column after the table
+  const SC = W + 2, side = closingSideCols_(); // ROAS BREAKDOWN: from column SC, one empty column after the table
   g.width = closingWidth_();
   const band = (r, text, bg, fc) => { g.set(r, 1, text, { bg: bg, fc: fc, b: 'bold', al: 'center' }); g.fill(r, 2, W - 1, { bg: bg }); g.merge(r, 1, 1, W); };
   band(1, title, C.DARK, '#ffffff');
@@ -4496,15 +4506,16 @@ function closingGrid_(month, title, note, today, updated) {
   g.set(1, SC, C.SIDE_TITLE, { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
   g.fill(1, SC + 1, side.length - 1, { bg: C.DARK });
   g.merge(1, SC, 1, side.length);
-  g.set(3, SC, 'نفس أرقام الجدول متقسمة على المصدر (بتتجمع لـ TOTAL SPEND و TOTAL UNITS و TOTAL ORDERS). ' +
-    'META = كل حسابات Meta ماعدا حساب المسجات، وأوردراتها من إعلانات Meta و DIRECT (زي META TOTAL في Today). ' +
-    'MESSAGES = صرف حساب المسجات، وأوردراته المانيول (DRAFT). ORGANIC = مفيش صرف: لينك البايو وجوجل واللي من غير مصدر.', { fc: C.SOFT });
+  g.set(3, SC, 'الرؤاس متقسم على المصدر. ROAS = إجمالي الأوردرات وقت ما اتعملت (زي ROAS في الجدول) ÷ الصرف. ' +
+    'ADS TOTAL = كل الإعلانات (Meta والمسجات و TikTok) وكل الأوردرات ماعدا الأورجانيك. META (CONVERSION) = كل حسابات Meta ماعدا حساب المسجات، ' +
+    'وأوردراتها من إعلانات Meta و DIRECT (زي META TOTAL في Today). MESSAGES = صرف حساب المسجات والأوردرات المانيول. ' +
+    'ORGANIC = مفيش صرف: عدد الأوردرات من لينك البايو وجوجل واللي من غير مصدر.', { fc: C.SOFT });
   g.merge(3, SC, 1, side.length);
   let r = 5;
   const line = (label, t, style, tint) => {
     g.set(r, 1, label, Object.assign({ al: 'center' }, style));
     C.COLS.forEach((c, i) => g.set(r, 2 + i, t ? c[1](t) : '', Object.assign({ nf: c[2], al: 'center' }, style, tint && c[3] && !style.bg ? { bg: C.ACTUAL } : {})));
-    side.forEach((c, i) => g.set(r, SC + i, t ? round2_(t[c[1]]) : '', Object.assign({ nf: '#,##0', al: 'center' }, style)));
+    side.forEach((c, i) => g.set(r, SC + i, t ? c[1](t) : '', Object.assign({ nf: c[2], al: 'center' }, style)));
     r++;
   };
   closingWeeks_(month).forEach((w, i) => {
@@ -4547,7 +4558,7 @@ function closingLook_(sh) {
   sh.setColumnWidth(1, 120);
   for (let c = 2; c <= T; c++) sh.setColumnWidth(c, 100);
   sh.setColumnWidth(T + 1, 24); // the empty column between the two tables
-  for (let c = T + 2; c <= W; c++) sh.setColumnWidth(c, 80);
+  for (let c = T + 2; c <= W; c++) sh.setColumnWidth(c, 90);
   sh.getRange(3, 1, 1, W).setWrap(true).setVerticalAlignment('middle');
   sh.setRowHeight(3, 64);
   const last = sh.getLastRow();
@@ -4574,7 +4585,7 @@ function writeClosing_() {
 function refreshArchives_(today) {
   const props = PropertiesService.getDocumentProperties();
   // The columns are part of the stamp: a new layout (new code pasted) rewrites the archives on the next update, not tomorrow.
-  const stamp = today + '|' + CLOSING.COLS.map(c => c[0]).join(',') + '|' + closingSideCols_().map(c => c[1]).join(',');
+  const stamp = today + '|' + CLOSING.COLS.map(c => c[0]).join(',') + '|' + closingSideCols_().map(c => c[3] + ' ' + c[0]).join(',');
   if (!props.getProperty(CLOSING.DIRTY_KEY) && props.getProperty(CLOSING.REFRESH_KEY) === stamp) return [];
   const from = spendFrom_(), done = [];
   let m = today.slice(0, 7);
