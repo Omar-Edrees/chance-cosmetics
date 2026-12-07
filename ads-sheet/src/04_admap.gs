@@ -88,7 +88,15 @@ function parseStoreLinks_(links) {
 }
 
 function decideProduct_(links, camp, set, ad, adText, fresh) {
-  const nm = fresh ? campaignTarget_(camp) : { kind: '' };
+  const nm = campaignTarget_(camp);
+  let d = decideByName_(links, camp, set, ad, adText, fresh ? nm : { kind: '' });
+  // An older ad (before this month) keeps what it was, except when nothing placed it: then its campaign's name decides too.
+  if (!fresh && d.source === 'NONE' && nm.kind) d = decideByName_(links, camp, set, ad, adText, nm);
+  // Still nothing: the ad set's and the ad's names, word by word (42_ad_target.gs).
+  if (d.source === 'NONE') { const g = adNameGuess_(camp, set, ad); if (g) d = Object.assign(g, { note: [g.note, d.note === 'مفيش دليل' ? '' : d.note].filter(Boolean).join(' — ') }); }
+  return d;
+}
+function decideByName_(links, camp, set, ad, adText, nm) {
   if (nm.kind === 'MSG' || nm.kind === 'AWARE') return { product: nm.title, source: 'NAME', note: 'من اسم الكامبين (' + nm.title + ')' };
   const byName = nm.kind === 'PRODUCT' ? productOfCatalog_(nm) : '';
   const nameNote = nm.kind === 'MANY' ? 'اسم الكامبين ممكن يكون: ' + nm.many.join(' / ') : '';
@@ -97,14 +105,22 @@ function decideProduct_(links, camp, set, ad, adText, fresh) {
   // The product page link (or a code you gave the product) is the harder evidence: it stays, and a different name is flagged.
   if ((d.source === 'LINK' || d.source === 'CODE') && d.product !== byName)
     return { product: d.product, source: 'CONFLICT', note: (d.source === 'LINK' ? 'اللينك رايح لـ ' : 'الكود بيقول ') + d.product + '، واسم الكامبين بيقول ' + byName };
-  // A link to another store page (a collection, the flash sale, the home page) is that page, whatever the name says.
+  // A page with every product on it (the home page, a brand's page, a search) gives way to the product the campaign is named after.
+  const keys = Array.from(new Set(links.map(pageKeyOf_).filter(Boolean)));
+  if (keys.length && keys.every(k => k === CMAP.HOME || AT.GENERAL_RX.test(k)) && (d.source === 'PAGE' || d.source === 'MULTI' || d.source === 'NONE'))
+    return { product: byName, source: 'NAME', note: 'اللينك رايح لـ ' + (d.product || keys[0]) + '، واسم الكامبين بيحدد المنتج' };
+  // A link to another store page (a collection, the flash sale) is that page, whatever the name says.
   if (d.source === 'LINK' || d.source === 'PAGE' || d.source === 'CODE' || parseStoreLinks_(links).store || links.some(l => pageKeyOf_(l))) return d;
   return { product: byName, source: 'NAME', note: 'من اسم الكامبين' };
 }
 function decideProductOf_(links, camp, set, ad, adText) {
+  // Store pages that aren't product pages: the name you gave them in the pages table, else Shopify's / their address's.
   const named = pageNames_(), keys = Array.from(new Set(links.map(pageKeyOf_).filter(Boolean)));
-  if (keys.length && keys.every(k => named[k]) && new Set(keys.map(k => named[k])).size === 1)
-    return { product: named[keys[0]], source: 'PAGE', note: 'من اسم الصفحة في ' + CMAP.TAB };
+  const nameOf = k => named[k] || (k === 'search' && searchQueryOf_(links) ? searchTarget_(searchQueryOf_(links)) : autoPageName_(k));
+  const names = keys.map(nameOf);
+  if (keys.length && names.every(Boolean) && new Set(names).size === 1)
+    return { product: names[0], source: 'PAGE', note: keys.every(k => named[k]) ? 'من اسم الصفحة في ' + CMAP.TAB
+      : keys[0] === 'search' ? 'صفحة بحث في المتجر: ' + searchQueryOf_(links) : 'اسم الصفحة من ' + (/^collections\//.test(keys[0]) && shopCollections_()[keys[0].split('/')[1]] ? 'شوبيفاي' : 'اللينك') + ' (' + keys[0] + ')' };
   const prods = products_(), parsed = parseStoreLinks_(links);
   const pages = parsed.slugs.concat(parsed.paths);
   if (pages.length) {
@@ -152,6 +168,10 @@ function fetchMetaLinks_(adIds) {
           if (v && v.link) links = [v.link];
         } catch (e) { error = 'لينك البوست مش متاح بالتوكن ده'; }
       }
+      // An Instant Experience (fb.com/canvas_doc/…): the store links inside it.
+      links.map(l => (String(l).match(/canvas_doc\/(\d+)/) || [])[1]).filter(Boolean).forEach(cid => {
+        if (timeLeft_()) canvasLinks_(cid).forEach(l => { if (links.indexOf(l) < 0) links.push(l); });
+      });
       out[id] = { links: links, error: error, text: textFromCreative_(c) };
     });
   }
@@ -275,10 +295,24 @@ function refreshAdMap_(freshAds, tiktokLinks, recheckAll, links) {
   picked.forEach(v => { const t = catalogByTitle_(v); if (t) byNames.push(t); });
   if (byNames.length && addCatalogProducts_(byNames)) { CAMP_TARGET_ = {}; SHOP_CATALOG_ = null; }
 
-  const unassigned = new Set(), valid = new Set(products_().map(p => p.name).concat(['MULTI']));
-  byKey.forEach((r, key) => {
+  AT_CAT_ = null; MSG_TOPIC_ = {};
+  const decided = Array.from(byKey.entries()).map(([key, r]) => {
     const links = String(r[AM.LINKS] || '').split(',').map(x => x.trim()).filter(x => x && x !== '-');
-    const d = decideProduct_(links, r[AM.CAMP], r[AM.SET], r[AM.AD], r[AM.TEXT], fresh(r));
+    return { key: key, r: r, links: links, d: decideProduct_(links, r[AM.CAMP], r[AM.SET], r[AM.AD], r[AM.TEXT], fresh(r)) };
+  });
+  // Ads nothing placed: what the other ads of their ad set (else all their campaign's ads) go to (42_ad_target.gs).
+  const chosenOf = x => String(x.r[AM.OVR] || '').trim() || campChoice_(x.r[AM.CHOICE]);
+  const campOfRow = x => campKey_(x.r[AM.PLAT], x.r[AM.CAMP_ID], x.r[AM.CAMP]);
+  siblingFill_(decided.map(x => ({ campKey: campOfRow(x), setKey: campOfRow(x) + '|' + norm_(x.r[AM.SET]),
+    open: x.d.source === 'NONE' && !chosenOf(x), product: chosenOf(x) || (x.d.source === 'MULTI' ? '' : x.d.product) })))
+    .forEach((f, i) => { const x = decided[i]; x.d = { product: f.product, source: 'SIBLING', note: 'زي باقي إعلانات نفس ' + f.where + (x.d.note && x.d.note !== 'مفيش دليل' ? ' — ' + x.d.note : '') }; });
+  // Store products found by the ad set's or ad's name that aren't in Products yet: added (title, page, price).
+  const adds = decided.map(x => x.d.add).filter(Boolean);
+  if (adds.length && addCatalogProducts_(adds)) { CAMP_TARGET_ = {}; SHOP_CATALOG_ = null; }
+
+  const unassigned = new Set(), valid = new Set(products_().map(p => p.name).concat(['MULTI']));
+  decided.forEach(({ key, r, links, d }) => {
+    delete d.add;
     (d.unknown || []).forEach(s => unassigned.add(s));
     r[AM.AUTO] = d.product; r[AM.SRC] = d.source;
     r[AM.NOTE] = [d.note, r._err || ''].filter(Boolean).join(' — ');
@@ -288,7 +322,7 @@ function refreshAdMap_(freshAds, tiktokLinks, recheckAll, links) {
     // A new or changed Override is a confirmation: remember the link it was confirmed against.
     if (ovr && ovr !== String(r[AM.CONF_VAL] || '')) { r[AM.CONF_VAL] = ovr; r[AM.CONF_AT] = nowText_(); r[AM.MAPPED] = linkSig; }
     if (!ovr && r[AM.CONF_VAL]) { r[AM.CONF_VAL] = ''; r[AM.CONF_AT] = ''; }
-    if (!r[AM.MAPPED] && (ovr || ['LINK', 'CODE', 'TEXT', 'PAGE', 'NAME'].indexOf(d.source) >= 0)) r[AM.MAPPED] = linkSig;
+    if (!r[AM.MAPPED] && (ovr || ['LINK', 'CODE', 'TEXT', 'PAGE', 'NAME', 'SIBLING'].indexOf(d.source) >= 0)) r[AM.MAPPED] = linkSig;
     const changed = !!r[AM.MAPPED] && !!linkSig && r[AM.MAPPED] !== linkSig;
     r[AM.CHANGED] = changed;
     const useOvr = ovr && valid.has(ovr), camp = useOvr ? null : campChoice_(r[AM.CHOICE]);
@@ -296,8 +330,8 @@ function refreshAdMap_(freshAds, tiktokLinks, recheckAll, links) {
     r[AM.FINAL] = useOvr ? (ovr === 'MULTI' ? APP.MULTI : ovr) : camp ? camp
       : d.source === 'MULTI' ? APP.MULTI : d.product || APP.UNMAPPED;
     if (camp) r[AM.NOTE] = 'من Campaign Map' + (r[AM.NOTE] ? ' — ' + r[AM.NOTE] : '');
-    r[AM.STATUS] = changed ? '⚠️' : useOvr || camp ? '✅' : ['LINK', 'CODE', 'TEXT', 'PAGE', 'NAME'].indexOf(d.source) >= 0 ? '✅'
-      : (d.source === 'KEYWORD' || d.source === 'MULTI' || d.source === 'CONFLICT') ? '⚠️' : '❌';
+    r[AM.STATUS] = changed ? '⚠️' : useOvr || camp ? '✅' : ['LINK', 'CODE', 'TEXT', 'PAGE', 'NAME', 'SIBLING'].indexOf(d.source) >= 0 ? '✅'
+      : ['KEYWORD', 'MULTI', 'CONFLICT', 'GUESS'].indexOf(d.source) >= 0 ? '⚠️' : '❌';
     r[AM.SPEND] = round2_(spend[key] || 0);
   });
   PropertiesService.getDocumentProperties().setProperty('UNASSIGNED_SLUGS', Array.from(unassigned).join(', '));

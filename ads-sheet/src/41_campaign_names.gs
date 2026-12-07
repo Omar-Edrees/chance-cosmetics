@@ -2,7 +2,7 @@
  * What a campaign is for, from its name (the campaigns are named after what they sell: "Sheglam Boldline Eyeliner Gel | ABO | 19-11").
  * Only for ads that spent this month (Ad Map, decideProduct_): earlier months stay as they were.
  *  - Messages: "Messages", "Message", "Msg", "Msgs", "مسجات", "رسايل" … in the name → CNAME.MSG (its chats aren't store orders).
- *  - Awareness: "Awareness", "أويرنس" → CNAME.AWARE (not for the website).
+ *  - Awareness: "Awareness", "أويرنس", or a profile-visits / followers campaign ("Instagram | Profile Visits") → CNAME.AWARE (not for the website).
  *  - A product: matched against every product in the store (the "Shopify Stock" tab, read from the app; else the Products tab):
  *    1) a product's whole title written in the name (as whole words); when several are, the longest (the one that holds the others);
  *    2) else a part of the name (between the |) of 2 words or more that's inside a product's title: one product only, or one
@@ -20,7 +20,7 @@
 const CNAME = {
   MSG: 'مسجات', AWARE: 'Awareness', CATALOG_RX: /catalog|كتالوج/i,
   MSG_RX: /(^|[^a-z0-9])(messages?|msgs?|mssgs?|mesg|messenger|whats ?app)([^a-z0-9]|$)|مسجات|(^|[\s|_\-])مسج($|[\s|_\-])|رسايل|رسائل|رساله|رسالة|ماسنجر|واتساب|واتس/i,
-  AWARE_RX: /(^|[^a-z0-9])(awareness)([^a-z0-9]|$)|اويرنس|أويرنس/i,
+  AWARE_RX: /(^|[^a-z0-9])(awareness|profile|followers?)([^a-z0-9]|$)|اويرنس|أويرنس/i,
   MIN_LEN: 8
 };
 

@@ -162,6 +162,7 @@ function campaignMapRows_() {
         : r[AM.SRC] === 'MULTI' ? APP.MULTI : r[AM.AUTO] || APP.UNMAPPED;
       if (r[AM.CHOICE] && !c.stored) c.stored = String(r[AM.CHOICE]);
       if (r[AM.SRC] === 'CONFLICT') c.conflict = String(r[AM.NOTE] || '').replace(/^من Campaign Map — /, '');
+      if (r[AM.SRC] === 'GUESS') c.guess = true; // a guess from the names (42_ad_target.gs): yours to confirm
       links = String(r[AM.LINKS] || '').split(',').map(x => x.trim()).filter(x => x && x !== '-');
       text = String(r[AM.TEXT] || '');
     }
@@ -180,9 +181,10 @@ function campaignMapRows_() {
   const out = Array.from(camps.values()).map(c => {
     const choice = picked.has(c.key) ? picked.get(c.key) : c.stored, chosen = campChoice_(choice);
     const seen = top(c.seen), where = top(c.where);
-    const status = chosen ? '✅' : c.seen[APP.UNMAPPED] ? '❌' : c.seen[APP.MULTI] || c.conflict ? '⚠️' : '✅';
+    const status = chosen ? '✅' : c.seen[APP.UNMAPPED] ? '❌' : c.seen[APP.MULTI] || c.conflict || c.guess ? '⚠️' : '✅';
     const pct = n => (seen.length > 1 ? ' (' + Math.round(100 * c.seen[n] / c.month) + '%)' : '');
     return { key: c.key, platform: c.platform, id: c.id, name: c.name, account: c.account, active: running[c.id] || 0, conflict: !!c.conflict && !chosen,
+      guess: !!c.guess && !chosen,
       today: round2_(c.today), month: round2_(c.month), status: status, choice: choice,
       landing: where.length ? where[0] + (where.length > 1 ? ' +' + (where.length - 1) : '') : '',
       seen: seen.slice(0, 3).map(n => label(n) + pct(n)).join(' + ') + (seen.length > 3 ? ' + …' : '') + (c.conflict && !chosen ? '  ⚠️ ' + c.conflict : '') };
@@ -206,7 +208,7 @@ function writeCampaignMap_() {
       '، ولو اللينك رايح لمنتج تاني غير اللي في الاسم = ⚠️. ' +
       '❌ أو ⚠️ = محتاجة منك: اختار في العمود الأصفر المنتج (فيه كل منتجات المتجر)، أو "' + CMAP.CATALOG_WORD + '"، أو اكتب اسم الصفحة أو الكاتيجوري اللي الكامبين رايحة لها (زي Home Wear). ' +
       'الاختيار بيتطبق على كل إعلانات الكامبين، والأيام اللي فاتت كمان، في التحديث الجاي.'].concat(new Array(W - 1).fill('')),
-    ['❌ ' + n('❌') + ' مش معروفة   ⚠️ ' + n('⚠️') + ' محتاجة مراجعة (صفحة فيها كذا منتج، أو الاسم واللينك مختلفين)   ✅ ' + n('✅') + ' مربوطة'].concat(new Array(W - 1).fill('')),
+    ['❌ ' + n('❌') + ' مش معروفة   ⚠️ ' + n('⚠️') + ' محتاجة مراجعة (صفحة فيها كذا منتج، أو الاسم واللينك مختلفين، أو متخمنة من الاسم)   ✅ ' + n('✅') + ' مربوطة'].concat(new Array(W - 1).fill('')),
     CMAP.HEADERS.slice()];
   const body = rows.map(x => [x.status, x.name, x.account, x.active || '', x.today || '', x.month, x.landing, x.seen,
     x.choice, x.key]);
@@ -326,7 +328,7 @@ function todayCampaignWarning_(g, r) {
   g.merge(r, 1, 1, 6);
   r++;
   bad.slice(0, 5).forEach(x => {
-    g.set(r, 1, (x.status === '❌' ? '❌ مش معروفة: ' : x.conflict ? '⚠️ الاسم واللينك مختلفين: ' : '⚠️ محتاجة اسم: ') + x.name + (x.landing ? '  ←  ' + x.landing : ''), { bg: '#fde8e8' });
+    g.set(r, 1, (x.status === '❌' ? '❌ مش معروفة: ' : x.conflict ? '⚠️ الاسم واللينك مختلفين: ' : x.guess ? '⚠️ متخمنة من الاسم، أكدها: ' : '⚠️ محتاجة اسم: ') + x.name + (x.landing ? '  ←  ' + x.landing : ''), { bg: '#fde8e8' });
     g.fill(r, 2, 5, { bg: '#fde8e8' });
     g.merge(r, 1, 1, 6);
     r++;

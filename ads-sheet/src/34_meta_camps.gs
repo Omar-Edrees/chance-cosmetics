@@ -479,6 +479,8 @@ function mcTree_() {
         const m = idx.get(adKey_('META', a.id, '', '', ''));
         a.product = catAds.has('META|' + a.id) ? APP.CATALOG : m ? m.product : '';
         if (a.product === APP.CATALOG || a.product === APP.MULTI) a.page = mcPageLabel_(links.get(a.id) || [], kinds[a.id], a.product === APP.CATALOG);
+        // Messages: the money stays on مسجات, and the column says what the chats are about ("مسجات: Brushes").
+        if (a.product === CNAME.MSG) { const t = msgTopic_(c.name, s.name, a.name); if (t) a.page = CNAME.MSG + ': ' + t; }
       });
       s.active = s.kids.some(a => a.active);
       s.product = top(s.kids);

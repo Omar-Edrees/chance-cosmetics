@@ -1887,7 +1887,7 @@ test('الأوردرات من أبليكيشن شوبيفاي: القطع الل
   assert.equal(e.doc.SHOP_ORDERS_EDITED, undefined, 'الطابور فضي');
 });
 
-test('Campaign Map: كامبينات الشهر ده بس، اللي مش معروفة الأول، والاختيار بيتطبق على كل إعلانات الكامبين والأيام اللي فاتت، والتحذير في Today', () => {
+test('Campaign Map: كامبينات الشهر ده بس، الصفحة اللي محدش سمّاها بتاخد اسمها من لينكها، والاختيار بيتطبق على كل إعلانات الكامبين والأيام اللي فاتت', () => {
   const probe = env(), today = probe.c.todayKey_(), m0 = today.slice(0, 8) + '01', lastMonth = probe.c.shiftKey_(m0, -3), B = '(blank)';
   const ad = (date, adId, spend, campId, camp) => Object.assign(adRow(date, adId, spend), { campaign_id: campId, campaign_name: camp });
   const flow = (id, products, adId) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, 400, ' ' + today + 'T10:00:00+03:00',
@@ -1908,21 +1908,21 @@ test('Campaign Map: كامبينات الشهر ده بس، اللي مش معر
   const pages = () => tab().slice(4).filter(r => r[11]).map(r => r.slice(11, 16));
   let v = tab();
   assert.deepEqual(v[3].slice(0, 10), ['الحالة', 'الكامبين', 'الحساب', 'إعلانات شغالة دلوقتي', 'صرف النهارده', 'صرف الشهر', 'رايحة فين', 'الشيت شايفها تبع', 'تبع إيه؟ (اختار أو اكتب)', 'Campaign ID']);
-  // الشهر ده بس (Old Campaign مش موجودة)، والمش معروفة الأول
+  // الشهر ده بس (Old Campaign مش موجودة). الصفحات اللي محدش سمّاها: اسمها من لينكها (مفيش كوليكشنز من شوبيفاي هنا)، فمفيش حاجة مش معروفة
   assert.deepEqual(camps().map(r => [r[0], r[1], r[5], r[6], r[7]]), [
-    ['❌', 'Flash Sale', 200, 'pages/flash-sale', '❌ مش معروف'],
-    ['⚠️', 'Home Wear | Testing', 200, 'collections/cloths', 'صفحة فيها كذا منتج'],
-    ['✅', 'Lip Oil | Testing', 300, 'products/lip-oil', 'Lip Oil']]);
-  assert.match(v[2][0], /❌ 1 .*⚠️ 1 .*✅ 1/);
+    ['✅', 'Lip Oil | Testing', 300, 'products/lip-oil', 'Lip Oil'],
+    ['✅', 'Home Wear | Testing', 200, 'collections/cloths', 'Cloths'],
+    ['✅', 'Flash Sale', 200, 'pages/flash-sale', 'Flash Sale']]);
+  assert.match(v[2][0], /❌ 0 .*⚠️ 0 .*✅ 3/);
   // جدول الصفحات: الصفحات اللي مش صفحة منتج بس
   assert.deepEqual(pages(), [['collections/cloths', '', '', 1, 200], ['pages/flash-sale', '', '', 1, 200]]);
   assert.equal(e.ss.getSheetByName('Ad Map').hidden, true, 'تاب الإعلانات اتخبت');
-  // التحذير في Today تحت جدول الستوك
-  let col = () => e.ss.getSheetByName('Today').getDataRange().getValues().map(r => String(r[0]));
-  // أول يوم في الشهر: إعلان 334 (أول الشهر) صرف النهارده كمان
-  const w = col().findIndex(x => new RegExp('^⚠️ 2 كامبين شغالة مش مربوطة بمنتج، صرفت النهارده ' + (m0 === today ? 400 : 350) + ' جنيه').test(x));
+  // مفيش تحذير في Today: كل الكامبينات الشغالة معروفة
+  const col = () => e.ss.getSheetByName('Today').getDataRange().getValues().map(r => String(r[0]));
+  const w = col().findIndex(x => /^✅ كل الكامبينات الشغالة مربوطة بمنتجاتها/.test(x));
   assert.ok(w > col().findIndex(x => /^الستوك يكفي كام يوم/.test(x)), 'تحت جدول الستوك');
-  assert.deepEqual(col().slice(w + 1, w + 3), ['❌ مش معروفة: Flash Sale  ←  pages/flash-sale', '⚠️ محتاجة اسم: Home Wear | Testing  ←  collections/cloths']);
+  const map = () => e.ss.getSheetByName('Ad Map').getDataRange().getValues(), row = id => map().find(r => r[0] === id);
+  assert.deepEqual([row('1200000000333')[9], row('1200000000333')[11], row('1200000000222')[11]], ['PAGE', 'Flash Sale', 'Cloths']);
   // كامبين: Home Wear اسم من عندك. صفحة: لينك الفلاش سيل كامل (بالدومين والـ /ar و ?) في أول سطر فاضي، واسمها Flash Sale.
   const at = name => 5 + camps().findIndex(r => r[1] === name);
   sh.getRange(at('Home Wear | Testing'), 9).setValue('Home Wear');
@@ -1936,7 +1936,6 @@ test('Campaign Map: كامبينات الشهر ده بس، اللي مش معر
   assert.equal(camps().find(r => r[1] === 'Home Wear | Testing')[8], 'Home Wear', 'اللي اتكتب فضل زي ما هو');
   assert.equal(camps().find(r => r[1] === 'Flash Sale')[7], 'Flash Sale');
   assert.deepEqual(pages().map(r => [r[0], r[1]]), [['collections/cloths', ''], ['pages/flash-sale', 'Flash Sale']]);
-  const map = () => e.ss.getSheetByName('Ad Map').getDataRange().getValues(), row = id => map().find(r => r[0] === id);
   assert.deepEqual([row('1200000000333')[9], row('334')[11], row('1200000000222')[11]], ['PAGE', 'Flash Sale', 'Home Wear']);
   // الصرف والأوردرات على الاسم، والأيام اللي فاتت كمان
   const daily = (n, d, i) => e.c.dailyRows_().filter(r => r[0] === d && r[1] === 'META' && r[2] === n).reduce((a, r) => a + r[i], 0);
@@ -1953,10 +1952,10 @@ test('Campaign Map: كامبينات الشهر ده بس، اللي مش معر
   e.c.liveTick();
   assert.deepEqual(camps().find(r => r[1] === 'Flash Sale 2').slice(0, 2), ['✅', 'Flash Sale 2']);
   assert.equal(row('1200000000444')[11], 'Flash Sale');
-  // تفريغ الخانة بيشيل الاختيار
+  // تفريغ الخانة بيشيل الاختيار: يرجع لاسم الكوليكشن من لينكه
   sh.getRange(at('Home Wear | Testing'), 9).setValue('');
   e.c.liveTick();
-  assert.equal(row('1200000000222')[11], 'صفحة كل المنتجات (MULTI)');
+  assert.equal(row('1200000000222')[11], 'Cloths');
 });
 
 test('Campaign Map: لينك الصفحة بأي شكل هو نفس الصفحة، والكوليكشنز من شوبيفاي في الاختيارات', () => {
@@ -3156,9 +3155,10 @@ test('اسم الكامبين: المنتج من أسامي منتجات الم�
   assert.equal(t('Catalog | All Product | Black Friday'), '', 'الكتالوج بقواعده');
   assert.equal(t('Message Bottle Gift | ABO'), 'MSG', 'كلمة Message لوحدها = مسجات');
   assert.equal(t('Sale 19-11 | ABO'), '', 'مفيش منتج');
-  // الشهور اللي فاتت: من غير اسم الكامبين
+  // الشهور اللي فاتت: اسم الكامبين بيقرر بس لو مفيش أي دليل تاني (عشان الإعلان مايفضلش مش معروف)
   e.c.addCatalogProducts_([e.c.campaignTarget_('Sheglam Pore no More | ABO')]); // الشيت بيضيفه لـ Products قبل ما يقرر
-  assert.equal(e.c.decideProduct_([], 'Sheglam Pore no More | ABO', '', '', '', false).source, 'NONE');
+  assert.deepEqual([e.c.decideProduct_([], 'Sheglam Pore no More | ABO', '', '', '', false).source, e.c.decideProduct_([], 'Sheglam Pore no More | ABO', '', '', '', false).product],
+    ['NAME', 'SHEGLAM Pore No More Primer']);
   assert.deepEqual([e.c.decideProduct_([], 'Sheglam Pore no More | ABO', '', '', '', true).source, e.c.decideProduct_([], 'Sheglam Pore no More | ABO', '', '', '', true).product],
     ['NAME', 'SHEGLAM Pore No More Primer']);
 });
@@ -3183,7 +3183,7 @@ test('ربط الكامبينات من الاسم: الشهر ده بس، وال
   assert.deepEqual(got('504'), ['Awareness', 'NAME', '✅']);
   assert.deepEqual(got('505'), ['sheglam Boldline Eyeliner Gel', 'CONFLICT', '⚠️'], 'اللينك بيكسب، بس ⚠️');
   assert.match(row('505')[col('Note')], /اسم الكامبين بيقول SHEGLAM Pore No More Primer/);
-  assert.equal(got('506')[2], '❌', 'كذا منتج: محتاجة منك');
+  assert.deepEqual(got('506'), ['sheglam Boldline Eyeliner Gel', 'GUESS', '⚠️'], 'كذا منتج: اللي عليه إعلانات كاقتراح، ومحتاجة منك');
   assert.match(row('506')[col('Note')], /ممكن يكون/);
   // المنتجين اتضافوا لتاب Products بصفحتهم وسعرهم
   const prods = e.ss.getSheetByName('Products').getDataRange().getValues();
@@ -3198,7 +3198,7 @@ test('ربط الكامبينات من الاسم: الشهر ده بس، وال
   assert.equal(c('Lip Oil | Messages')[7], 'مسجات');
   assert.equal(c('SHEGLAM Pore No More Primer | CBO')[0], '⚠️');
   assert.match(c('SHEGLAM Pore No More Primer | CBO')[7], /⚠️ اللينك رايح لـ sheglam Boldline Eyeliner Gel/);
-  assert.equal(c('Sheglam Boldline | ABO')[0], '❌');
+  assert.equal(c('Sheglam Boldline | ABO')[0], '⚠️');
   // الاختيارات: كل منتجات المتجر من تاب مخفي
   const list = e.ss.getSheetByName('Campaign Choices');
   assert.ok(list && list.hidden);
@@ -3273,7 +3273,7 @@ test('اسم الكامبين: كامبينات Meta الحقيقية بتاعت
     ['SHEGLAM Pore No More Primer | Testing | Messages | ABO | 19/11/2026', 'MSG'],
     ['Sheglam Buttery Bliss Blush Stick Set | Testing |Messages | ABO | 19/11/2026', 'MSG'],
     ['Flash Sale | Retargeting | ABO | 9-11', ''],
-    ['Instagram | Profile Vidits', ''],
+    ['Instagram | Profile Vidits', 'AWARE'], // زيارات البروفايل مش للموقع
     ['Routine Bundle | Messages | ABO |17-11', 'MSG'],
     ['lingerie | Testing | ABO | 15-11 - Copy', ''],
     ['Bundle Offer  | Messages | ABO |17-11 - Copy', 'MSG']];
@@ -3414,4 +3414,52 @@ test('Settings: المفاتيح الجديدة بتتضاف لوحدها في �
   const n = rows().length;
   e.c.settingsAddMissing_();
   assert.equal(rows().length, n, 'مرة واحدة');
+});
+
+test('ربط الإعلانات من غير "مش معروف": صفحة محدش سمّاها، والـ Instant Experience، وأسامي الأد سِت، وباقي إعلانات نفس الأد سِت، والمسجات القديمة', () => {
+  const probe = env(), today = probe.c.todayKey_();
+  const ad = (adId, camp, set, name, spend) => Object.assign(adRow(today, adId, spend, name), { campaign_id: 'C' + camp.length, campaign_name: camp,
+    adset_id: 'S' + set.length, adset_name: set });
+  const DPA = 'DPA | Catalog | ABO | 3-12', WG = 'Winter Glow | EG | Women | 18:65 | Broad', BR = 'Brushes | EG | Women | 18:65';
+  const e = env({
+    ads: { [A1]: [ad('1200000000701', DPA, WG, 'Carosoul | Winter Glow', 300), ad('1200000000702', DPA, WG, 'Collection | Winter Glow', 10),
+      ad('1200000000703', DPA, WG, 'collection Percentage | winter product', 13), ad('1200000000704', DPA, BR, 'Collection | Brushes', 50),
+      ad('1200000000705', 'Sheglam Pore No More Primer | CBO | 5-12', 'EG | Women | 22:50', 'Vid | Product Show 4', 60),
+      ad('1200000000706', 'Catalog | All Product | Black Friday', 'EG | Women | 18:65 | Broad', 'Single Image | Makeup Brush', 240)] },
+    creatives: { 1200000000701: 'https://chance-cosmetics.com/ar/pages/winter-glow', 1200000000702: 'https://fb.com/canvas_doc/880001',
+      1200000000703: 'https://fb.com/canvas_doc/880009', 1200000000704: 'https://fb.com/canvas_doc/880002',
+      1200000000705: 'https://chance-cosmetics.com/product-brand/sheglam/',
+      1200000000706: 'https://chance-cosmetics.com/search?q=makeup+brush&_pos=3' },
+    objects: {
+      // Instant Experience: زرار رايح لصفحة Winter Glow. 880009 التوكن مايقدرش يقراها، و 880002 مافيهاش لينك.
+      880001: { id: '880001', body_elements: [{ id: '990001' }] }, 990001: { id: '990001', element_type: 'BUTTON', action: { type: 'OPEN_URL', url: 'https://chance-cosmetics.com/pages/winter-glow' } },
+      880002: { id: '880002', body_elements: [] } } });
+  e.c.setupAll();
+  const st = e.ss.getSheetByName('Settings'), keys = st.getDataRange().getValues().map(r => r[0]);
+  st.getRange(keys.indexOf('business.store_domains') + 1, 2).setValue('chance-cosmetics.com');
+  withCatalog(e);
+  const stock = e.ss.getSheetByName('Shopify Stock');
+  stock.getRange(stock.getLastRow() + 1, 1, 1, 7).setValues([['gid://shopify/ProductVariant/9001', 'sheglam-marshmallow-puff-lip-blur-pen-1', 'Sheglam Marshmallow Puff Lip Blur Pen', 10, '1', 350, 'Default Title']]);
+  e.c.resetCaches_();
+  e.c.propSetBig_('SHOP_COLLECTIONS', JSON.stringify({ brushes: 'Brushes', makeup: 'Makeup', 'face-makeup': 'Face Makeup', 'makeup-tools': 'Makeup Tools', 'eye-makeup-tools': 'Eye Makeup Tools' }));
+  e.c.liveTick(); e.c.liveTick();
+  const am = e.ss.getSheetByName('Ad Map').getDataRange().getValues(), H = am[0], row = id => am.find(r => String(r[0]) === id);
+  const got = id => ['Final product', 'Source', 'Status'].map(h => row(id)[H.indexOf(h)]);
+  assert.deepEqual(got('1200000000701'), ['Winter Glow', 'PAGE', '✅'], 'صفحة محدش سمّاها: اسمها من اللينك');
+  assert.deepEqual(got('1200000000702'), ['Winter Glow', 'PAGE', '✅'], 'اللينك جوه الـ Instant Experience');
+  assert.match(row('1200000000702')[H.indexOf('Landing URLs')], /pages\/winter-glow/);
+  assert.deepEqual(got('1200000000703'), ['Winter Glow', 'SIBLING', '✅'], 'مفيش دليل: زي باقي إعلانات نفس الأد سِت');
+  assert.deepEqual(got('1200000000704'), ['Brushes', 'NAME', '✅'], 'اسم الأد سِت = كوليكشن في شوبيفاي');
+  assert.deepEqual(got('1200000000705'), ['SHEGLAM Pore No More Primer', 'NAME', '✅'], 'صفحة البراند بتدّي المنتج اللي الكامبين متسمية بيه');
+  assert.deepEqual(got('1200000000706'), ['Brushes', 'PAGE', '✅'], 'صفحة البحث: الكوليكشن اللي كلمات البحث بتقوله');
+  assert.ok(am.slice(1).every(r => r[H.indexOf('Status')] !== '❌'), 'مفيش ولا إعلان مش معروف');
+  // إعلانات مسجات من الشهر اللي فات (من غير لينك): من اسم الكامبين، وعمود المنتج في Meta Campaigns بيقول المسجات على إيه
+  const old = e.c.decideProduct_(['https://fb.com/messenger_doc/'], 'Brushes Makeup | Messages | ABO | 26-11', 'EG | Women | 18:65 | EN | Broad + EX', 'Vid | Product Show 3 | (BM3)', '', false);
+  assert.deepEqual([old.source, old.product], ['NAME', 'مسجات']);
+  e.c.resetCaches_();
+  assert.equal(e.c.msgTopic_('Brushes Makeup | Messages | ABO | 26-11', 'EG | Women', 'Vid | Product Show 3'), 'Brushes');
+  assert.equal(e.c.msgTopic_('Message camp Marshmallow puff lip blur | Messages  | CBO | 23-11', 'Broad', 'Reels | M4'), 'Sheglam Marshmallow Puff Lip Blur Pen');
+  // TikTok من غير لينك، إعلان قديم: من اسم الكامبين
+  const tt = e.c.decideProduct_([], 'Sheglam Pore no More | ABO | 19 -11', 'EG | Women  | 18:55 | Broad', 'Pore no more - Tiktok - Product showing', '', false);
+  assert.deepEqual([tt.source, tt.product], ['NAME', 'SHEGLAM Pore No More Primer']);
 });
