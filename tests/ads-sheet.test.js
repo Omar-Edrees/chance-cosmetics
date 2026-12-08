@@ -2149,8 +2149,8 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   const rowOf = name => v().findIndex((r, i) => i > head() && String(r[4]).trim().replace(/^[↳•]\s*/, '') === name) + 1;
   const sig = name => v()[rowOf(name) - 1][1];
   // الترتيب: الحساب، المؤشر (دايرة صغيرة بلون القرار بس)، الحالة، ON / OFF، الكامبين، المنتج، الميزانية اليومية، الصرف، أوردرات المنصة وشوبيفاي والتقديري والدوبليكيشن، الرؤاس ...، والآخر المترك والسبب والقرار و ➕
-  assert.deepEqual(v()[head()].slice(0, 24), ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة',
-    'أوردرات شوبيفاي (UTM)', '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR',
+  assert.deepEqual(v()[head()].slice(0, 28), ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة',
+    'أوردرات شوبيفاي (UTM)', '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR',
     'Hook rate', 'الفريكونسي', 'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك']);
   assert.equal(v()[head() - 1][0], 'META — الكامبينات الشغالة دلوقتي (4)');
   // الشغالة بس، اللي محتاجة قرار الأول، والمؤشر دايرة بلون القرار من غير كلام ومن غير ما الخانة تتلون
@@ -2158,18 +2158,18 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   assert.deepEqual(camps().slice(0, 4).map(r => [r[1], r[2], r[4]]), [['🔴', 'شغالة', 'Camp C4'], ['🟠', 'شغالة', 'Camp C2'], ['🟢', 'شغالة', 'Camp C1'], ['⚪', 'شغالة', 'Camp C5']]);
   assert.equal(sh.attr(rowOf('Camp C4'), 2).bg, '#f9fafb', 'لون الصف نفسه، مش أحمر');
   const C2 = v()[rowOf('Camp C2') - 1];
-  assert.deepEqual([C2[0], C2[20]], ['Chance 26', 'CTR ↓60%']);
-  assert.match(C2[21], /^كانت 4 ونزلت 1\.21 .*الكرياتيف تعب: الـ CTR نزل 60%، والـ Hook نزل 67%$/);
-  assert.equal(C2[22], 'جرّب كرياتيف جديد وابني على أحسن إعلان فيها');
-  assert.equal(v()[rowOf('Camp C4') - 1][22], 'وقّفها');
+  assert.deepEqual([C2[0], C2[24]], ['Chance 26', 'CTR ↓60%']);
+  assert.match(C2[25], /^كانت 4 ونزلت 1\.21 .*الكرياتيف تعب: الـ CTR نزل 60%، والـ Hook نزل 67%$/);
+  assert.equal(C2[26], 'جرّب كرياتيف جديد وابني على أحسن إعلان فيها');
+  assert.equal(v()[rowOf('Camp C4') - 1][26], 'وقّفها');
   // الواقفة اللي رؤاسها كان كويس تحت لوحدها: C3 (آخر 14 يوم) و C7 (طول عمرها)
   const stopBand = v().findIndex(r => /^🔁 META — واقفة ورؤاسها كان كويس/.test(String(r[0])));
   assert.ok(stopBand > rowOf('Camp C5'));
   assert.ok(rowOf('Camp C3') > stopBand && rowOf('Camp C7') > stopBand);
   assert.deepEqual([sig('Camp C3'), sig('Camp C7')], ['🔵', '🔵']);
-  assert.match(v()[rowOf('Camp C3') - 1][21], /^كانت كويسة \(رؤاس 4 والتعادل 2\)$/);
-  assert.match(v()[rowOf('Camp C7') - 1][21], /^كانت كويسة على طول عمرها \(رؤاس 12 والتعادل 2، صرف 100 و 3 أوردر\)$/);
-  assert.equal(v()[rowOf('Camp C7') - 1][22], 'رجّعها بميزانية صغيرة وراقب يومين');
+  assert.match(v()[rowOf('Camp C3') - 1][25], /^كانت كويسة \(رؤاس 4 والتعادل 2\)$/);
+  assert.match(v()[rowOf('Camp C7') - 1][25], /^كانت كويسة على طول عمرها \(رؤاس 12 والتعادل 2، صرف 100 و 3 أوردر\)$/);
+  assert.equal(v()[rowOf('Camp C7') - 1][26], 'رجّعها بميزانية صغيرة وراقب يومين');
   // الواقفة أرقامها مجموع آخر 14 يوم مهما كانت الفترة في B2 (النهارده دلوقتي): C3 صرفت 100 في أيام 3 و 11 و 12 و 13 وجابت 3 أوردرات
   assert.match(v()[stopBand][0], /أرقامها \(الصرف والأوردرات وكله\) مجموع آخر 14 يوم، مش الفترة اللي في B2$/);
   assert.deepEqual([v()[rowOf('Camp C3') - 1][7], v()[rowOf('Camp C3') - 1][9]], [400, 3]);
@@ -2180,17 +2180,18 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   let C1 = v()[rowOf('Camp C1') - 1];
   // 13 يوم × 100، و 13 أوردر بـ 400، والبيكسل 2 في اليوم: الدوبليكيشن = (26 − 13) ÷ 26 = 50%
-  assert.deepEqual(C1.slice(7, 15), [1300, 26, 13, 0, 0.5, 4, 400, 0.05]);
-  assert.deepEqual([C1[16], C1[17]], [100, 0.02], 'CPM و CTR من الشيت');
+  // والتعادل (be.roas = 2): تعادل CPP = 400 ÷ 2 = 200، و CPP = 1300 ÷ 13 = 100، والكسبان = 13 × (400 × 1.14 ÷ 2) − 1300 × 1.14 = 1482
+  assert.deepEqual(C1.slice(7, 19), [1300, 26, 13, 0, 0.5, 4, 2, 100, 200, 1482, 400, 0.05]);
+  assert.deepEqual([C1[20], C1[21]], [100, 0.02], 'CPM و CTR من الشيت');
   // على طول من غير ما يستنى تحديث: كل الفترات اتقرت من Meta قبل كده، والأرقام جاهزة في تاب مخفي
-  assert.deepEqual([C1[18], C1[19]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة على طول');
+  assert.deepEqual([C1[22], C1[23]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة على طول');
   assert.equal(e.ss.getSheetByName('Meta Campaigns Cache').hidden, true);
   assert.equal(e.ss.getSheetByName('Meta Campaigns Period').hidden, true);
   assert.equal(v()[1][4], 'من ' + d(13) + ' لـ ' + today + ' (لحد دلوقتي)');
   // نفس اللي هيترسم من الأول بالظبط
-  const fast = v().map(r => r.slice(0, 24));
+  const fast = v().map(r => r.slice(0, 28));
   e.c.resetCaches_(); e.c.withLock_(() => e.c.writeMetaCamps_());
-  assert.deepEqual(v().map(r => r.slice(0, 24)), fast, 'التبديل السريع = الرسم الكامل');
+  assert.deepEqual(v().map(r => r.slice(0, 28)), fast, 'التبديل السريع = الرسم الكامل');
   // لو الكاش مش للصفوف دي (أو يوم جديد) بيترسم من الأول
   e.doc.MCAMP_CACHE = JSON.stringify({ day: '2000-01-01', sig: 'x' });
   sh.getRange('B2').setValue('إمبارح');
@@ -2202,7 +2203,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   e.c.liveTick();
   C1 = v()[rowOf('Camp C1') - 1];
-  assert.deepEqual([C1[18], C1[19]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة');
+  assert.deepEqual([C1[22], C1[23]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة');
   // تحت كل كامبين أد سيتسها وتحت كل أد سيت إعلاناته، مقفولين
   const c2 = rowOf('Camp C2');
   assert.deepEqual(v().slice(c2 - 1, c2 + 3).map(r => r[4].trim()), ['Camp C2', '↳ Set S2', '• Ad 1200000000211', '• Ad 1200000000212']);
@@ -2223,8 +2224,8 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   // ➕ جنب كامبين: بتبقى تاسك في Actions (تعمل إيه واسم الكامبين، والكامبين والأوبتيمايز على متكتبين)
   e.c.withLock_(() => e.c.writeAnalysisTab_());
   const c4 = rowOf('Camp C4');
-  sh.getRange(c4, 24).setValue(true);
-  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'X' + c4 } });
+  sh.getRange(c4, 28).setValue(true);
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'AB' + c4 } });
   const tasks = e.ss.getSheetByName('Actions').getDataRange().getValues().map(r => r.slice(6, 14)).filter(r => /^وقّفها\nCamp C4$/.test(r[0]));
   assert.equal(tasks.length, 1);
   assert.deepEqual([tasks[0][1], tasks[0][2], tasks[0][5], tasks[0][7]], ['🔴 عاجل', 'لسه', 'Camp C4', 'الأوردرات في اليوم']);
@@ -2413,7 +2414,7 @@ test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغ�
   budget(c9 + 2, 50);
   assert.equal(posts.length, 7);
   // الصف اتغير (الكامبين مش في الصف ده): مفيش حاجة بتتبعت
-  sh.getRange(c9, 25).setValue('OTHER');
+  sh.getRange(c9, 29).setValue('OTHER');
   click(c9, false);
   assert.equal(posts.length, 7);
   // عمود تاني غير الزرار: ولا حاجة
@@ -3004,7 +3005,7 @@ test('حساب المسجات (Chance 26، accounts.messages_only): مش بيط�
   const mcTab = e.ss.getSheetByName('Meta Campaigns'), mc = mcTab.getDataRange().getValues();
   const camp = name => mc.findIndex(r => r[4] === name);
   assert.equal(mc[camp('Camp M1')][1], '⚪', 'المؤشر دايرة رمادي للمسجات');
-  assert.match(mc[camp('Camp M1')][21], /حساب مسجات/);
+  assert.match(mc[camp('Camp M1')][25], /حساب مسجات/);
   assert.equal(mc[camp('Camp W1')][1], '🟢', 'W1 كسبانة: أخضر');
   assert.ok(mc.some(r => r[0] === 'كل حسابات Meta'), 'كارت كل الحسابات زي ما هو، بالحسابين');
   assert.deepEqual(mc.find(r => r[0] === 'Chance 26').slice(4, 8), ['—', '—', '—', '💬 مسجات'], 'مفيش دوبليكيشن لحساب المسجات');
@@ -3353,7 +3354,7 @@ test('Today: صف Chance 26 (حساب المسجات) الصرف بس، وتحت
   assert.deepEqual(v[at + 2].slice(0, 7), ['OFFERS', 'FLASH SALE (2 CAMPAIGNS)', 500, 3, 166.67, 2.6, 433.33]);
   // كامبينتين: كل كامبين في صف لوحده تحت المجموعة بأرقامها، واسمها لينك لصفها في Meta Campaigns
   const mc = e.ss.getSheetByName('Meta Campaigns'), mv = mc.getDataRange().getValues(), gid = mc.getSheetId();
-  const rowOf = id => mv.findIndex(r => String(r[24]) === id) + 1;
+  const rowOf = id => mv.findIndex(r => String(r[28]) === id) + 1;
   assert.ok(rowOf('F1') > 0 && rowOf('F2') > 0, 'الكامبينات في Meta Campaigns');
   assert.equal(f[at + 3][1], '=HYPERLINK("#gid=' + gid + '&range=E' + rowOf('F1') + '","↳ Flash Sale | 25-11")');
   assert.deepEqual(v[at + 3].slice(2, 7), [400, 2, 200, 1.75, 350]);
@@ -3376,7 +3377,7 @@ test('Today: صف Chance 26 (حساب المسجات) الصرف بس، وتحت
   const T3 = rowOf('T3');
   mc.getRange('B2').setValue('آخر 7 أيام');
   e.c.resetCaches_(); e.c.withLock_(() => e.c.writeMetaCamps_());
-  const T3now = mc.getDataRange().getValues().findIndex(r => String(r[24]) === 'T3') + 1;
+  const T3now = mc.getDataRange().getValues().findIndex(r => String(r[28]) === 'T3') + 1;
   assert.ok(T3now > 0);
   assert.equal(e.ss.getSheetByName('Today').getRange(blush + 1, 2).getFormula(), '=HYPERLINK("#gid=' + gid + '&range=E' + T3now + '","Blush (1 CAMPAIGN)")', 'T3 كان في صف ' + T3);
   // لو الكامبين نزلت صف تاني في Meta Campaigns، اللينك بيتظبط لوحده؛ ولو مش في التاب، اللينك بيفتح التاب من أوله
@@ -3462,4 +3463,62 @@ test('ربط الإعلانات من غير "مش معروف": صفحة محدش
   // TikTok من غير لينك، إعلان قديم: من اسم الكامبين
   const tt = e.c.decideProduct_([], 'Sheglam Pore no More | ABO | 19 -11', 'EG | Women  | 18:55 | Broad', 'Pore no more - Tiktok - Product showing', '', false);
   assert.deepEqual([tt.source, tt.product], ['NAME', 'SHEGLAM Pore No More Primer']);
+});
+
+test('التعادل من تاب تكلفة المنتجات: سلة أوردرات الكامبين الفعلية، والمنتج لوحده، والمرتجع والضريبة، وكسبان / خسران', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
+  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total || 400, ' ' + d(n) + 'T10:00:00+03:00',
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items || 'Lip Oil x1', '4655075'];
+  const rows = [], orders = [];
+  let oid = 1;
+  for (let n = 1; n <= 17; n++) {
+    rows.push(ad(n, 'K1', '1200000000111', 100)); orders.push(flow(oid++, n, '1200000000111')); // أوردر في اليوم بـ 400
+    rows.push(ad(n, 'K2', '1200000000211', 50)); // بتصرف من غير أوردرات: التعادل من المنتج لوحده
+  }
+  // أوردرات قديمة (من 14 لـ 45 يوم) حالتها معروفة: نسبة تسليم المتجر ونسبة المرتجع من اللي ماتسلمش
+  const st = {};
+  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999')); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
+    activeAds: { [A1]: ['1200000000111', '1200000000211'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
+  e.c.setupAll();
+  // تاب تكلفة المنتجات اتعمل فاضي ومكتوب فيه تلصق إيه
+  const ct = e.ss.getSheetByName('تكلفة المنتجات');
+  assert.match(String(ct.getRange(1, 1).getValue()), /^الصق هنا تاب «تكلفة المنتجات»/);
+  // اللصق زي ما هو من شيت الحدود: صفين فوق، وبعدهم العناوين
+  const paste = [['ابحث باسم المنتج (أو سيبها فاضية تشوف كله):', '', '', '', '', '', '', '', ''], ['مكسب القطعة = ...', '', '', '', '', '', '', '', ''],
+    ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
+    ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر + متوسط تكلفة إدارة'],
+    ['Bad Shampoo', 600, 933, -333, -0.55, 1, 1, -344, 'أوردرات نوفمبر + متوسط تكلفة إدارة']];
+  ct.getRange(1, 1, paste.length, 9).setValues(paste);
+  e.c.liveTick(); e.c.liveTick();
+  assert.equal(ct.hidden, true, 'التاب بيستخبى أول ما يلاقي الأرقام');
+  e.c.resetCaches_();
+  const costs = e.c.econCosts_();
+  assert.deepEqual([costs.count, Array.from(costs.bad)], [1, ['Bad Shampoo']], 'التكلفة اللي مش أقل من السعر غلط ومش بتتاخد');
+  // المتجر: 30 اتسلم و 6 رجعوا و 4 اتلغوا قبل الشحن → التسليم 75%، واللي رجع بعد الشحن 60% من اللي ماتسلمش
+  const store = e.c.econStore_();
+  assert.deepEqual([store.ok, store.known, store.d, store.share], [true, 40, 0.75, 0.6]);
+  // أوردر Lip Oil بـ 400: التسليم من المنتج (25 أوردر) 80%، والمرتجع (1 − 0.8) × 0.6 = 12%
+  // 0.8 × (400 − 150 − 79) − 0.12 × (79 − 10) = 128.52 قبل الإعلان
+  const one = e.c.econOrder_(['gid://shopify/Order/1', '', '', 'META', '', 'Lip Oil', 'Lip Oil x1', 400]);
+  assert.equal(Math.round(one.contrib * 100) / 100, 128.52);
+  // المنتج لوحده: السعر + شحن العميل (85 لو مفيش أوردرات شوبيفاي) = 385
+  assert.equal(Math.round(e.c.breakEven_(e.c.products_().find(p => p.name === 'Lip Oil')) * 100) / 100, 116.52);
+  const sh = e.ss.getSheetByName('Meta Campaigns');
+  sh.getRange('B2').setValue('آخر 14 يوم');
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
+  const v = sh.getDataRange().getValues(), row = name => v.find(r => String(r[4]).trim() === name);
+  const K1 = row('Lip Oil | K1'), K2 = row('Lip Oil | K2');
+  // K1: من سلتها الفعلية (17 أوردر): تعادل ROAS = 400 × 1.14 ÷ 128.52، وتعادل CPP = 128.52 ÷ 1.14
+  // 13 يوم: صرف 1300 و 13 أوردر → CPP = 100، والكسبان = 13 × 128.52 − 1300 × 1.14 = 188.76
+  assert.deepEqual(K1.slice(12, 17), [4, 3.55, 100, 113, 189]);
+  assert.deepEqual([K1[5], K2[5]], ['Lip Oil', 'Lip Oil'], 'المنتج من اسم الكامبين');
+  // K2: من غير أوردرات، التعادل من المنتج لوحده: 385 × 1.14 ÷ 116.52، و CPP فاضي، والخسارة = الصرف بالضريبة
+  assert.deepEqual(K2.slice(12, 17), [0, 3.77, '', 102, -741]);
+  // الأد سيت والإعلان نفس السلة
+  const set = v.find(r => /Set K1/.test(String(r[4])));
+  assert.deepEqual(set.slice(13, 17), [3.55, 100, 113, 189]);
 });

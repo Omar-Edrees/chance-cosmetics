@@ -4,7 +4,11 @@ function beRoas_(aov) {
   if (manual) return { v: manual, src: 'مكتوبة يدوي في Settings' };
   const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = cfgNum_('costs.other') || 0;
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
-  if (cogs === null || ship === null || c === null || d === null || !aov) return { v: null, src: 'ناقص: be.roas أو (costs.cogs_pct + costs.shipping + rates.confirm + rates.delivery)' };
+  if (cogs === null || ship === null || c === null || d === null || !aov) {
+    const e = econStoreRoas_(aov);
+    if (e) return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات آخر ' + ECON.BASKET_DAYS + ' يوم' };
+    return { v: null, src: 'ناقص: تاب ' + ECON.TAB + ' (أو be.roas في Settings)' };
+  }
   const profit = c * (d * aov * (1 - cogs) - ship - other);
   if (profit <= 0) return { v: null, src: 'خسران حتى من غير إعلانات بالتكاليف دي' };
   return { v: round2_(aov * (1 + taxRate_()) / profit), src: 'محسوبة من التكاليف ومتوسط الأوردر' };

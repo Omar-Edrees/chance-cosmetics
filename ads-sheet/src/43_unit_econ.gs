@@ -1,0 +1,207 @@
+/*
+ * What one order really leaves before ads, for the break-even of every campaign, ad set and ad (Meta Campaigns), of every
+ * product (Products, المنتجات, Product Performance) and of the store (Actions, Analysis, تعادل الحسابات).
+ *
+ * Per placed (Shopify) order, before ads and before the fixed costs (salaries, rent):
+ *   d × (order value − goods − shipping − other) − r × (shipping − return_less + other)
+ *   d = the share of placed orders that get delivered, r = the share that is shipped and comes back (refused at the door or
+ *   returned). The rest is cancelled before shipping: it costs the ads only. A returned piece is sold again: no loss on it.
+ *   shipping = what Bosta takes for a shipment (costs.shipping, collection inside it), return_less = a returned order costs a
+ *   shipment less this (costs.return_less), other = packaging and the like per shipment (costs.other, 0 at Chance).
+ *   The order value is what the customer pays, her shipping fee in it (Shopify's total).
+ * Break-even cost per order with the ad tax = that; on Ads Manager's spend (no tax) ÷ (1 + costs.ad_tax_pct).
+ * Break-even ROAS (on the spend without the tax, like Shopify ROAS) = order value × (1 + tax) ÷ that.
+ *
+ * Goods: each piece's cost from the hidden tab "تكلفة المنتجات" (the tab of the same name in the limits sheet, pasted as it
+ * is, read by its headers). A cost that isn't below its price is a mistake there and isn't used. A piece with no cost: its
+ * share of the order value × the store's cost ÷ price. d: the order's main piece (the most goods cost), from the same tab
+ * when it had ECON.MIN_PRODUCT_ORDERS orders or more, else the store's (orders ECON.MATURE_DAYS to ECON.RATE_DAYS days old,
+ * whose end is known in Shopify). r = (1 − d) × the store's share of the undelivered that were shipped and came back.
+ */
+const ECON = {
+  TAB: 'تكلفة المنتجات', HIDDEN: 'ECON_TAB_HIDDEN', MIN_PRODUCT_ORDERS: 20, MIN_ROW_ORDERS: 3, MIN_KNOWN: 30,
+  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6,
+  NOTE: 'الصق هنا تاب «تكلفة المنتجات» من شيت حدود الإعلانات زي ما هو (من الخانة A1). الشيت بيدوّر على صف العناوين لوحده ' +
+    '(المنتج، سعر البيع للقطعة، تكلفة القطعة (COGS)، أوردرات نوفمبر، نسبة التسليم). التاب بيستخبى لوحده أول ما يلاقي الأرقام.'
+};
+let ECON_ = {};
+
+/* The hidden tab: made with what to paste when it isn't there, hidden once it has the numbers (shown again stays shown). */
+function ensureCostTab_() {
+  let sh = ss_().getSheetByName(ECON.TAB);
+  if (!sh) {
+    sh = ss_().insertSheet(ECON.TAB);
+    sh.getRange(1, 1).setValue(ECON.NOTE);
+    return;
+  }
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty(ECON.HIDDEN) || !econCosts_().count) return;
+  try { sh.hideSheet(); } catch (e) { /* مش مهم */ }
+  props.setProperty(ECON.HIDDEN, '1');
+}
+
+/* A number of the pasted tab: 0.72, "72%" or 72 (a rate over 1 is a percent). '' / text → null. */
+function econNum_(v, rate) {
+  if (v === '' || v === null || v === undefined) return null;
+  const s = String(v).replace(/,/g, '').trim(), pct = /%$/.test(s), n = Number(s.replace(/%$/, ''));
+  if (!isFinite(n)) return null;
+  return rate && (pct || n > 1) ? n / 100 : n;
+}
+
+/*
+ * The pasted tab → {by: Map(normalized name → {name, price, cost, orders, delivery, est}), count, bad: [names whose cost
+ * isn't below the price], ratio: the store's cost ÷ price (weighted by orders)}.
+ */
+function econCosts_() {
+  if (ECON_.costs) return ECON_.costs;
+  const out = { by: new Map(), count: 0, bad: [], ratio: null };
+  ECON_.costs = out;
+  const sh = ss_().getSheetByName(ECON.TAB);
+  if (!sh || sh.getLastRow() < 2) return out;
+  const v = sh.getDataRange().getValues(), clean = x => String(x === null || x === undefined ? '' : x).trim();
+  const hi = v.findIndex(r => r.some(x => clean(x) === 'المنتج'));
+  if (hi < 0) return out;
+  const head = v[hi].map(clean), col = re => head.findIndex(h => re.test(h));
+  const cN = head.indexOf('المنتج'), cP = col(/سعر البيع/), cC = col(/تكلفة القطعة|COGS/i), cO = col(/^أوردرات/), cD = col(/نسبة التسليم/), cS = col(/مصدر/);
+  if (cP < 0 || cC < 0) return out;
+  let costSum = 0, priceSum = 0;
+  v.slice(hi + 1).forEach(r => {
+    const name = clean(r[cN]), key = norm_(name);
+    if (!name || out.by.has(key)) return;
+    const price = econNum_(r[cP]), cost = econNum_(r[cC]), orders = cO >= 0 ? econNum_(r[cO]) || 0 : 0;
+    if (cost === null || !(price > 0) || !(cost > 0)) return;
+    if (cost >= price) { out.bad.push(name); return; }
+    const d = cD >= 0 ? econNum_(r[cD], true) : null;
+    out.by.set(key, { name: name, price: price, cost: cost, orders: orders, delivery: d > 0 && d <= 1 ? d : null,
+      est: cS >= 0 && /تقدير/.test(clean(r[cS])) });
+    out.count++;
+    if (orders > 0) { costSum += cost * orders; priceSum += price * orders; }
+  });
+  out.ratio = priceSum > 0 ? costSum / priceSum : null;
+  return out;
+}
+
+/*
+ * A piece's row in the pasted tab, from its title in the order (or the product it's an alias of in Products), or null.
+ * Remembered per title for the run: the Products tab and the orders have thousands of lines.
+ */
+function econItem_(title) {
+  const memo = ECON_.items = ECON_.items || new Map(), k = norm_(title);
+  if (memo.has(k)) return memo.get(k);
+  if (!ECON_.alias) { ECON_.alias = new Map(); products_().forEach(p => p.aliases.forEach(a => { if (!ECON_.alias.has(a)) ECON_.alias.set(a, norm_(p.name)); })); }
+  const by = econCosts_().by, it = by.get(k) || (ECON_.alias.has(k) ? by.get(ECON_.alias.get(k)) : null) || null;
+  memo.set(k, it);
+  return it;
+}
+
+/* The settings: {ship, back, other, tax}; ship null = not set. */
+function econCfg_() {
+  const back = cfgNum_('costs.return_less');
+  return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, tax: taxRate_() };
+}
+
+/*
+ * The store, once a run: {ok, d, share (of the undelivered: shipped and came back), known (orders whose end is known),
+ * fee (the customer's shipping fee on average), ratio (piece cost ÷ price), basket: {n, value, goods, contrib} of the last
+ * ECON.BASKET_DAYS days, why (when not ok)}. ok = there are costs, a shipping cost and the rates.
+ */
+function econStore_() {
+  if (ECON_.store) return ECON_.store;
+  const costs = econCosts_(), cfg = econCfg_(), today = todayKey_(), out = { ok: false, d: null, share: null, known: 0, fee: ECON.SHIP_FEE,
+    ratio: costs.ratio || ECON.ITEM_RATIO, basket: { n: 0, value: 0, goods: 0, contrib: 0 }, why: '' };
+  ECON_.store = out;
+  if (!costs.count) { out.why = 'ناقص: تاب ' + ECON.TAB; return out; }
+  if (cfg.ship === null) { out.why = 'ناقص: costs.shipping'; return out; }
+  const orders = ss_().getSheetByName(APP.T.ORDERS) ? recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, shiftKey_(today, -ECON.RATE_DAYS)) : [];
+  const from = shiftKey_(today, -ECON.RATE_DAYS), to = shiftKey_(today, -ECON.MATURE_DAYS);
+  let D = 0, R = 0, C = 0;
+  orders.forEach(o => {
+    const d = asKey_(o[2]);
+    if (!d || d < from || d > to) return;
+    const st = orderStatus_(o[0]);
+    if (!st) return;
+    if (st.code === 'D') D++; else if (st.code === 'R') R++; else if (st.code === 'C') C++;
+  });
+  out.known = D + R + C;
+  if (out.known >= ECON.MIN_KNOWN) { out.d = D / out.known; out.share = R + C > 0 ? R / (R + C) : 0; }
+  else {
+    const d = cfgNum_('rates.delivery');
+    if (d === null) { out.why = 'ناقص: أوردرات حالتها معروفة (' + out.known + ')'; return out; }
+    out.d = d; out.share = 0.5;
+  }
+  // The customer's shipping fee: Shopify's total − the products after their discounts (Shopify Orders), last 30 days.
+  try {
+    if (ss_().getSheetByName(SHOP_ORDERS.TAB)) {
+      const H = SHOP_ORDERS.HEADERS, iT = H.indexOf('Total Price'), iN = H.indexOf('Net Sales'), iC = H.indexOf('Created At'), since = shiftKey_(today, -ECON.BASKET_DAYS);
+      let s = 0, n = 0;
+      rawRows_(SHOP_ORDERS.TAB, H.length).forEach(r => {
+        const t = num_(r[iT]), net = num_(r[iN]), day = String(sortKey_(r[iC])).slice(0, 10);
+        if (day < since || !(t > 0) || !(net > 0) || t - net < 0 || t - net > 300) return;
+        s += t - net; n++;
+      });
+      if (n >= 20) out.fee = s / n;
+    }
+  } catch (e) { console.error('econ fee: ' + errText_(e)); }
+  out.ok = true;
+  const since = shiftKey_(today, -ECON.BASKET_DAYS);
+  orders.forEach(o => {
+    const d = asKey_(o[2]);
+    if (!d || d < since) return;
+    const x = econOrder_(o);
+    if (x) { out.basket.n++; out.basket.value += x.value; out.basket.goods += x.goods; out.basket.contrib += x.contrib; }
+  });
+  return out;
+}
+
+/* What a placed order leaves before ads: d × (value − goods − ship − other) − r × (ship − back + other). */
+function econContrib_(value, goods, d, st) {
+  const c = econCfg_(), r = (1 - d) * st.share;
+  return d * (value - goods - c.ship - c.other) - r * (c.ship - c.back + c.other);
+}
+
+/* One order of Orders Raw → {value, goods, d, contrib}, or null when the store's numbers aren't there. */
+function econOrder_(o) {
+  const st = ECON_.store;
+  if (!st || !st.ok) return null;
+  const value = num_(o[7]), items = lineItems_(o[6]);
+  let goods = 0, knownPrice = 0, unknown = false, main = null, mainCost = -1;
+  items.forEach(li => {
+    const it = econItem_(li.title);
+    if (!it) { unknown = true; return; }
+    goods += it.cost * li.qty; knownPrice += it.price * li.qty;
+    if (it.cost * li.qty > mainCost) { mainCost = it.cost * li.qty; main = it; }
+  });
+  if (unknown || !items.length) goods += Math.max(0, value - st.fee - knownPrice) * st.ratio;
+  const d = main && main.delivery !== null && main.orders >= ECON.MIN_PRODUCT_ORDERS ? main.delivery : st.d;
+  return { value: value, goods: goods, d: d, contrib: econContrib_(value, goods, d, st) };
+}
+
+/* A product alone (no orders to go by): {value, contrib, est} or null. p = a Products row or a name. */
+function econProduct_(p) {
+  const st = econStore_();
+  if (!st.ok || !p) return null;
+  const name = typeof p === 'string' ? p : p.name, it = econItem_(name);
+  const cost = typeof p === 'object' && p.cost !== null && p.cost !== undefined ? p.cost : it ? it.cost : null;
+  const price = it ? it.price : typeof p === 'object' ? p.price : null;
+  if (cost === null || !(price > 0) || cost >= price) return null;
+  const value = price + st.fee, d = it && it.delivery !== null && it.orders >= ECON.MIN_PRODUCT_ORDERS ? it.delivery : st.d;
+  return { value: value, contrib: econContrib_(value, cost, d, st), est: !it || it.est };
+}
+
+/*
+ * A break-even from what an order leaves (contrib, with tax) and its value: {v: ROAS, aov, cpa (on spend without tax),
+ * contrib, real: true, src}. contrib ≤ 0 → v null and loss: the orders lose even with no ads.
+ */
+function econTarget_(contrib, aov, src) {
+  const tax = 1 + taxRate_();
+  if (!(contrib > 0)) return { v: null, aov: aov, cpa: 0, contrib: contrib, real: true, loss: true, src: src };
+  return { v: aov * tax / contrib, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
+}
+
+/* The store's break-even ROAS for an order value: its goods share, rates and shipping (beRoas_'s fallback), or null. */
+function econStoreRoas_(aov) {
+  const st = econStore_();
+  if (!st.ok || !(aov > 0) || !(st.basket.value > 0)) return null;
+  const c = econContrib_(aov, aov * st.basket.goods / st.basket.value, st.d, st);
+  return c > 0 ? aov * (1 + taxRate_()) / c : null;
+}

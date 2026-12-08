@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.96.1',
+  VERSION: '1.97.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -77,8 +77,9 @@ const SETTINGS_SPEC = [
   ['tiktok.col.clicks', 'Clicks (destination)', ''], ['tiktok.col.purchases', 'Complete payment', ''],
   ['tiktok.col.landing', 'Landing page URL', ''],
   ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
-  ['costs.shipping', '', 'تكلفة الشحن على الأوردر'],
-  ['costs.other', '', 'تكاليف تانية على الأوردر (تغليف، تحصيل)'],
+  ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
+  ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
+  ['costs.other', '', 'تكاليف تانية على كل شحنة (تغليف وغيره)، فاضي = 0'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -168,27 +169,31 @@ function products_() {
 }
 
 /*
- * Break-even cost per PLACED order (COD):
- * confirm × (delivery × (price − cost) − shipping − other).
- * Shipping/other are paid on every shipped (confirmed) order, product cost only on delivered ones.
- * Missing input → null, shown as "ناقص".
+ * Break-even cost per PLACED order (with the ad tax): what one order of the product leaves before ads.
+ * With the Products tab's own numbers (price, cost, shipping, confirm and delivery rates), the old way:
+ * confirm × (delivery × (price − cost) − shipping − other). Else from the hidden tab "تكلفة المنتجات", the shipping and the
+ * store's rates (econProduct_ in 43_unit_econ.gs). Missing input → null, shown as "ناقص".
  */
 function breakEven_(p) {
   if (!p) return null;
   const pick = (v, k) => (v !== null && v !== undefined ? v : cfgNum_(k));
   const ship = pick(p.shipping, 'costs.shipping'), other = pick(p.other, 'costs.other') || 0;
   const confirm = pick(p.confirm, 'rates.confirm'), delivery = pick(p.delivery, 'rates.delivery');
-  if (p.price === null || p.cost === null || ship === null || confirm === null || delivery === null) return null;
-  return confirm * (delivery * (p.price - p.cost) - ship - other);
+  if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
+    return confirm * (delivery * (p.price - p.cost) - ship - other);
+  const x = econProduct_(p);
+  return x ? x.contrib : null;
 }
 function missingFor_(p) {
   const miss = [];
   if (!p) return ['المنتج'];
+  if (breakEven_(p) !== null) return miss;
+  const st = econStore_();
+  if (st.ok) return [econCosts_().bad.some(n => norm_(n) === norm_(p.name)) ? 'تكلفة صح (أقل من السعر) في تاب ' + ECON.TAB : 'المنتج في تاب ' + ECON.TAB];
   if (p.price === null) miss.push('السعر');
-  if (p.cost === null) miss.push('التكلفة');
+  if (p.cost === null) miss.push('التكلفة (تاب ' + ECON.TAB + ')');
   if (p.shipping === null && cfgNum_('costs.shipping') === null) miss.push('الشحن');
-  if (p.confirm === null && cfgNum_('rates.confirm') === null) miss.push('نسبة التأكيد');
-  if (p.delivery === null && cfgNum_('rates.delivery') === null) miss.push('نسبة التسليم');
+  if (st.why && !/تاب|costs\.shipping/.test(st.why)) miss.push(st.why.replace(/^ناقص: /, ''));
   return miss;
 }
 
@@ -442,7 +447,7 @@ function errText_(e) {
   ['META_TOKEN', 'TIKTOK_TOKEN', 'TIKTOK_APP_SECRET'].forEach(k => { const tok = props.getProperty(k); if (tok) t = t.split(tok).join('[مخفي]'); });
   return t;
 }
-function resetCaches_() { CFG_ = null; PRODUCTS_ = null; KNOWN_PRODUCTS_ = null; RAW_ = {}; PAGE_NAMES_ = null; SHOP_CATALOG_ = null; CAMP_TARGET_ = {}; AT_CAT_ = null; MSG_TOPIC_ = {}; }
+function resetCaches_() { CFG_ = null; PRODUCTS_ = null; KNOWN_PRODUCTS_ = null; RAW_ = {}; PAGE_NAMES_ = null; SHOP_CATALOG_ = null; CAMP_TARGET_ = {}; AT_CAT_ = null; MSG_TOPIC_ = {}; ECON_ = {}; }
 
 /* ======== 02_meta.gs ======== */
 /* Meta Graph API, read-only. Token is pasted once from the menu and kept in User Properties. */
@@ -2281,7 +2286,11 @@ function beRoas_(aov) {
   if (manual) return { v: manual, src: 'مكتوبة يدوي في Settings' };
   const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = cfgNum_('costs.other') || 0;
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
-  if (cogs === null || ship === null || c === null || d === null || !aov) return { v: null, src: 'ناقص: be.roas أو (costs.cogs_pct + costs.shipping + rates.confirm + rates.delivery)' };
+  if (cogs === null || ship === null || c === null || d === null || !aov) {
+    const e = econStoreRoas_(aov);
+    if (e) return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات آخر ' + ECON.BASKET_DAYS + ' يوم' };
+    return { v: null, src: 'ناقص: تاب ' + ECON.TAB + ' (أو be.roas في Settings)' };
+  }
   const profit = c * (d * aov * (1 - cogs) - ship - other);
   if (profit <= 0) return { v: null, src: 'خسران حتى من غير إعلانات بالتكاليف دي' };
   return { v: round2_(aov * (1 + taxRate_()) / profit), src: 'محسوبة من التكاليف ومتوسط الأوردر' };
@@ -7219,14 +7228,23 @@ function mcTree_() {
     t.spend += num_(r[9]); t.imp += num_(r[10]); t.reach += num_(r[11]); t.clicks += num_(r[12]); t.v3 += num_(r[13]);
   });
   // Shopify orders of each window: the order's ad, else its ad set (utm_term), else its campaign.
+  // Each order's economics too (43_unit_econ.gs): what it leaves before ads, for the row's break-even from its real basket.
   const keys = Object.keys(wins), since = keys.reduce((m, k) => (wins[k].from < m ? wins[k].from : m), '9999');
+  const econOk = econStore_().ok;
   if (keys.length && ss_().getSheetByName(APP.T.ORDERS)) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, since).forEach(o => {
     if (o[3] !== 'META') return;
     const d = asKey_(o[2]), in_ = keys.filter(k => d >= wins[k].from && d <= wins[k].to);
     if (!in_.length) return;
     const a = ads.get(String(o[14] || '')), s = a ? sets.get(a.set) : sets.get(String(o[17] || ''));
     const c = a ? camps.get(a.camp) : s ? camps.get(s.camp) : camps.get(String(o[16] || ''));
-    [a, s, c].forEach(n => { if (n) in_.forEach(k => { n.w[k].orders++; n.w[k].revenue += num_(o[7]); }); });
+    const x = econOk && (a || s || c) ? econOrder_(o) : null;
+    [a, s, c].forEach(n => {
+      if (n) in_.forEach(k => {
+        const t = n.w[k];
+        t.orders++; t.revenue += num_(o[7]);
+        if (x) { t.econN = (t.econN || 0) + 1; t.econV = (t.econV || 0) + x.value; t.econC = (t.econC || 0) + x.contrib; }
+      });
+    });
   });
   // Running now, and the product: each ad's from the Ad Map, an ad set's / campaign's = most spend.
   const on = new Set(propGetBig_(MC.ACTIVE_ADS).split(',').filter(Boolean)), idx = adMapIndex_(), catAds = catalogAdIds_();
@@ -7323,14 +7341,25 @@ function fetchMcCatalogKinds_(campIds) {
   return { ok: lists.some(Boolean), by: out };
 }
 
-/* Break-even ROAS of a row: {v, src}. ref = the account's 14-day stats (the last fallback). */
+/*
+ * Break-even of a row: {v: ROAS, aov, cpa (cost per Shopify order on the spend without tax), contrib (what an order
+ * leaves before ads, with the tax), real, loss, src}. ref = the account's 14-day stats (the last fallback).
+ * From the first that's there (43_unit_econ.gs):
+ *  1) the row's own orders of the 3 + 14 days (MIN_ROW_ORDERS or more): the basket they really bought (a catalog too).
+ *  2) its product alone (تاب تكلفة المنتجات, or the Products tab's own numbers).
+ *  3) the store's: be.roas in Settings, else the costs in Settings, else the last 30 days' orders.
+ *  4) the account's 14-day ROAS: not a break-even (real false), only so the decision has something to go by.
+ */
 function mcTarget_(n, prods, ref) {
-  const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), be = breakEven_(p);
+  const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), tax = 1 + taxRate_();
+  if (all.econN >= ECON.MIN_ROW_ORDERS) return econTarget_(all.econC / all.econN, all.econV / all.econN, 'سلة أوردراتها الفعلية (' + all.econN + ' أوردر)');
+  const e = p ? econProduct_(p) : null, be = breakEven_(p);
+  if (e && be === e.contrib) return econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : ''));
   const aov = all.orders > 0 ? all.revenue / all.orders : p && p.price ? p.price : ref.aov;
-  if (be > 0 && aov) return { v: aov * (1 + taxRate_()) / be, aov: aov, src: 'تعادل ' + n.product };
+  if (be > 0 && aov) return { v: aov * tax / be, aov: aov, cpa: be / tax, contrib: be, real: true, src: 'تعادل ' + n.product };
   const b = beRoas_(aov || 0);
-  if (b.v) return { v: b.v, aov: aov, src: 'تعادل المتجر (Settings)' };
-  return ref.roas ? { v: ref.roas, aov: aov || ref.aov, src: 'متوسط الحساب 14 يوم (المنتج مالوش تكاليف)' } : { v: null, aov: aov, src: '' };
+  if (b.v) return { v: b.v, aov: aov, cpa: aov / b.v, contrib: aov * tax / b.v, real: true, src: 'تعادل المتجر' };
+  return ref.roas ? { v: ref.roas, aov: aov || ref.aov, real: false, src: 'متوسط الحساب 14 يوم (مفيش تكاليف)' } : { v: null, aov: aov, src: '' };
 }
 
 /*
@@ -7370,7 +7399,9 @@ function mcJudge_(n, tgt, accBase, stock) {
   const stop = MC.WORDS[n.level]['🔴'], back = MC.WORDS[n.level]['🔁'];
   const real = n.product && [APP.CATALOG, APP.MULTI, APP.UNMAPPED, APP.UNKNOWN_PRODUCT].indexOf(n.product) < 0;
   const empty = real && stock && n.product in stock && stock[n.product] <= 0;
-  if (!T) return out(n.active ? '⏳' : '⏸', '', 'مفيش رؤاس تعادل: اكتب تكاليف المنتج في Products أو be.roas في Settings');
+  if (!T && tgt.loss) return out(n.active ? '🔴' : '⏸', 'خسران من غير إعلان', 'الأوردر بيخسر حتى من غير إعلانات (بعد البضاعة والشحن والمرتجع)' +
+    (n.active ? ' ← ' + stop + ' أو ارفع السعر أو اعمل باندل' : ''));
+  if (!T) return out(n.active ? '⏳' : '⏸', '', 'مفيش رؤاس تعادل: الصق تاب ' + ECON.TAB + ' أو اكتب be.roas في Settings');
   const cpa = (tgt.aov || 0) * tax / T, killX = cfgNum_('rules.kill_spend_x_be') || 2;
   const enough = s => s.orders >= MC.MIN_ORDERS || (cpa > 0 && s.spend * tax >= killX * cpa);
   const good = s => enough(s) && s.roas >= T;
@@ -7424,10 +7455,10 @@ const MCP = {
   GOOD_PERIOD: 'آخر 14 يوم', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000, SORT_BY: 2,
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
-    '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
+    '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
-  TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, TASK_COL: 24, ID_COL: 25,
-  WIDTHS: [120, 30, 60, 60, 300, 140, 85, 80, 70, 80, 80, 85, 75, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
+  TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, METRIC_COL: 25, TASK_COL: 28, ID_COL: 29,
+  WIDTHS: [120, 30, 60, 60, 300, 140, 85, 80, 70, 80, 80, 85, 75, 70, 70, 70, 95, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
   STATUS: 'MCAMP_STATUS', TOGGLES: 'MCAMP_TOGGLES', TT_STATE: 'MCAMP_TT_STATE',
   LEGEND: '🔴 وقّفها (تحت التعادل)  🟠 وقعت (كانت كويسة ونزلت)  🟡 سيبها (حوالين التعادل)  🟢 زوّد (فوق التعادل بـ 20%)  🔵 رجّعها (واقفة وكانت كويسة)  ⚪ لسه بدري / واقفة / مسجات',
   /* المؤشر: a small circle of the decision's color, nothing else in the cell. */
@@ -7820,10 +7851,10 @@ function writeMetaCamps_() {
     g.set(r, MCP.BUDGET_COL, bud ? Math.round(Math.abs(bud)) : '', Object.assign({}, st, { al: 'center', nf: bud < 0 ? '#,##0" lifetime"' : '#,##0' },
       n.budgetSum ? { fc: '#6b7280' } : {}, toggles[r].own ? { bg: '#fffbe6' } : {}));
     toggles[r].shown = bud ? Math.round(Math.abs(bud)) : '';
-    prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (8 to 20): paint
-    g.set(r, 21, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
-    g.set(r, 22, why, Object.assign({}, st, { wr: true }));
-    g.set(r, 23, todo, Object.assign({}, st, { wr: true, b: 'bold' }));
+    prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (8 to 24): paint
+    g.set(r, MCP.METRIC_COL, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
+    g.set(r, MCP.METRIC_COL + 1, why, Object.assign({}, st, { wr: true }));
+    g.set(r, MCP.METRIC_COL + 2, todo, Object.assign({}, st, { wr: true, b: 'bold' }));
     g.set(r, MCP.TASK_COL, false, { al: 'center', va: 'middle' });
     g.set(r, MCP.ID_COL, n.id, { fc: '#9ca3af', nf: '@' });
     tasks.push({ row: r, text: todo + '\n' + (n.name || n.id), pri: MCP.PRI[v.code] || 3, camp: camp, opt: optOf(v.metric), note: why });
@@ -7878,19 +7909,31 @@ function writeMetaCamps_() {
     else num(12, '', '@');
     const roas = ratio(s.rev, s.spend), T = n.target && n.target.v;
     num(13, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
-    num(14, fx(ratio(s.rev, s.utm), 0), '#,##0');
-    num(15, fx(ratio(s.utm, s.clicks), 4), '0.00%');
-    num(16, m ? fx(ratio(s.spend, m.cv), 2) : '', '#,##0.00');
-    num(17, fx(ratio(s.spend, s.imp, 1000), 1), '#,##0.0');
-    num(18, fx(ratio(s.clicks, s.imp), 4), '0.00%');
-    num(19, m ? fx(ratio(m.v3, m.imp), 4) : '', '0.0%');
-    num(20, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
+    // The break-even (mcTarget_, the same for every period) and what the period left after the ads, before the fixed costs:
+    // Shopify orders × what an order leaves − the spend with the tax. None on a messages row, or when the only target is
+    // the account's average (no costs).
+    const tg = n.target || {}, be = !(n.verdict && n.verdict.code === '💬') && tg.real, cpp = ratio(s.spend, s.utm);
+    const green = { bg: '#d9ead3' }, red = { bg: '#f4cccc' };
+    num(14, be && T ? fx(T, 2) : be && tg.loss ? '∞' : '', '0.00');
+    num(15, fx(cpp, 0), '#,##0', be && typeof cpp === 'number' ? (cpp <= tg.cpa ? green : red) : {});
+    num(16, be ? fx(tg.cpa, 0) : '', '#,##0');
+    const profit = be && (s.spend > 0 || s.utm > 0) ? s.utm * tg.contrib - s.spend * (1 + taxRate_()) : null;
+    num(17, fx(profit, 0), '#,##0;-#,##0', typeof profit === 'number' ? Object.assign({ b: 'bold' }, profit >= 0 ? { fc: '#38761d' } : { fc: '#cc0000' }) : {});
+    num(18, fx(ratio(s.rev, s.utm), 0), '#,##0');
+    num(19, fx(ratio(s.utm, s.clicks), 4), '0.00%');
+    num(20, m ? fx(ratio(s.spend, m.cv), 2) : '', '#,##0.00');
+    num(21, fx(ratio(s.spend, s.imp, 1000), 1), '#,##0.0');
+    num(22, fx(ratio(s.clicks, s.imp), 4), '0.00%');
+    num(23, m ? fx(ratio(m.v3, m.imp), 4) : '', '0.0%');
+    num(24, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
   };
   const paint = (pi, put) => {
     const per = pers[pi], pd = pdataOf(pi);
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
-      'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
+      'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
+      'تعادل ROAS و تعادل CPP: من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والمرتجع ونسبة التسليم والضريبة. ' +
+      'CPP = الصرف (من غير الضريبة) ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = أوردرات شوبيفاي (UTM) × اللي الأوردر بيسيبه قبل الإعلان − الصرف بالضريبة، قبل المصاريف الثابتة. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', { fc: '#374151' });
     pcards.forEach(c => cardCells(c, dups[pi], put));
@@ -7945,6 +7988,7 @@ function writeMetaCamps_() {
   props.setProperty(MCP.CACHE, JSON.stringify({ day: todayKey_(), sig: sig }));
   // The widths every time (a narrow المؤشر column even when the rest is the same), and the ID column hidden.
   MCP.WIDTHS.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.showColumns(MCP.NAME_COL, MCP.ID_COL - MCP.NAME_COL); // the ID column moved: the old one is a column with numbers now
   sh.hideColumns(MCP.ID_COL);
   if (!drew && same) return;
   if (!same) {
@@ -8012,8 +8056,8 @@ function mcApplyPeriod_() {
 function mcEdit_(name, a1) {
   if (name !== MC.TAB) return;
   if (a1 === 'B2') { if (!mcApplyPeriod_()) writeMetaCamps_(); return; }
-  const m = String(a1).match(/^([A-Z]+)(\d+)$/), col = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.charAt(MCP.TASK_COL - 1);
-  if (!m || m[1] !== col) return;
+  const m = String(a1).match(/^([A-Z]+)(\d+)$/);
+  if (!m || m[1].split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) !== MCP.TASK_COL) return;
   const sh = tab_(MC.TAB), row = Number(m[2]);
   if (sh.getRange(row, MCP.TASK_COL).getValue() !== true) return;
   let rows = [];
@@ -10948,6 +10992,215 @@ function msgTopic_(camp, set, ad) {
   return out;
 }
 
+/* ======== 43_unit_econ.gs ======== */
+/*
+ * What one order really leaves before ads, for the break-even of every campaign, ad set and ad (Meta Campaigns), of every
+ * product (Products, المنتجات, Product Performance) and of the store (Actions, Analysis, تعادل الحسابات).
+ *
+ * Per placed (Shopify) order, before ads and before the fixed costs (salaries, rent):
+ *   d × (order value − goods − shipping − other) − r × (shipping − return_less + other)
+ *   d = the share of placed orders that get delivered, r = the share that is shipped and comes back (refused at the door or
+ *   returned). The rest is cancelled before shipping: it costs the ads only. A returned piece is sold again: no loss on it.
+ *   shipping = what Bosta takes for a shipment (costs.shipping, collection inside it), return_less = a returned order costs a
+ *   shipment less this (costs.return_less), other = packaging and the like per shipment (costs.other, 0 at Chance).
+ *   The order value is what the customer pays, her shipping fee in it (Shopify's total).
+ * Break-even cost per order with the ad tax = that; on Ads Manager's spend (no tax) ÷ (1 + costs.ad_tax_pct).
+ * Break-even ROAS (on the spend without the tax, like Shopify ROAS) = order value × (1 + tax) ÷ that.
+ *
+ * Goods: each piece's cost from the hidden tab "تكلفة المنتجات" (the tab of the same name in the limits sheet, pasted as it
+ * is, read by its headers). A cost that isn't below its price is a mistake there and isn't used. A piece with no cost: its
+ * share of the order value × the store's cost ÷ price. d: the order's main piece (the most goods cost), from the same tab
+ * when it had ECON.MIN_PRODUCT_ORDERS orders or more, else the store's (orders ECON.MATURE_DAYS to ECON.RATE_DAYS days old,
+ * whose end is known in Shopify). r = (1 − d) × the store's share of the undelivered that were shipped and came back.
+ */
+const ECON = {
+  TAB: 'تكلفة المنتجات', HIDDEN: 'ECON_TAB_HIDDEN', MIN_PRODUCT_ORDERS: 20, MIN_ROW_ORDERS: 3, MIN_KNOWN: 30,
+  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6,
+  NOTE: 'الصق هنا تاب «تكلفة المنتجات» من شيت حدود الإعلانات زي ما هو (من الخانة A1). الشيت بيدوّر على صف العناوين لوحده ' +
+    '(المنتج، سعر البيع للقطعة، تكلفة القطعة (COGS)، أوردرات نوفمبر، نسبة التسليم). التاب بيستخبى لوحده أول ما يلاقي الأرقام.'
+};
+let ECON_ = {};
+
+/* The hidden tab: made with what to paste when it isn't there, hidden once it has the numbers (shown again stays shown). */
+function ensureCostTab_() {
+  let sh = ss_().getSheetByName(ECON.TAB);
+  if (!sh) {
+    sh = ss_().insertSheet(ECON.TAB);
+    sh.getRange(1, 1).setValue(ECON.NOTE);
+    return;
+  }
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty(ECON.HIDDEN) || !econCosts_().count) return;
+  try { sh.hideSheet(); } catch (e) { /* مش مهم */ }
+  props.setProperty(ECON.HIDDEN, '1');
+}
+
+/* A number of the pasted tab: 0.72, "72%" or 72 (a rate over 1 is a percent). '' / text → null. */
+function econNum_(v, rate) {
+  if (v === '' || v === null || v === undefined) return null;
+  const s = String(v).replace(/,/g, '').trim(), pct = /%$/.test(s), n = Number(s.replace(/%$/, ''));
+  if (!isFinite(n)) return null;
+  return rate && (pct || n > 1) ? n / 100 : n;
+}
+
+/*
+ * The pasted tab → {by: Map(normalized name → {name, price, cost, orders, delivery, est}), count, bad: [names whose cost
+ * isn't below the price], ratio: the store's cost ÷ price (weighted by orders)}.
+ */
+function econCosts_() {
+  if (ECON_.costs) return ECON_.costs;
+  const out = { by: new Map(), count: 0, bad: [], ratio: null };
+  ECON_.costs = out;
+  const sh = ss_().getSheetByName(ECON.TAB);
+  if (!sh || sh.getLastRow() < 2) return out;
+  const v = sh.getDataRange().getValues(), clean = x => String(x === null || x === undefined ? '' : x).trim();
+  const hi = v.findIndex(r => r.some(x => clean(x) === 'المنتج'));
+  if (hi < 0) return out;
+  const head = v[hi].map(clean), col = re => head.findIndex(h => re.test(h));
+  const cN = head.indexOf('المنتج'), cP = col(/سعر البيع/), cC = col(/تكلفة القطعة|COGS/i), cO = col(/^أوردرات/), cD = col(/نسبة التسليم/), cS = col(/مصدر/);
+  if (cP < 0 || cC < 0) return out;
+  let costSum = 0, priceSum = 0;
+  v.slice(hi + 1).forEach(r => {
+    const name = clean(r[cN]), key = norm_(name);
+    if (!name || out.by.has(key)) return;
+    const price = econNum_(r[cP]), cost = econNum_(r[cC]), orders = cO >= 0 ? econNum_(r[cO]) || 0 : 0;
+    if (cost === null || !(price > 0) || !(cost > 0)) return;
+    if (cost >= price) { out.bad.push(name); return; }
+    const d = cD >= 0 ? econNum_(r[cD], true) : null;
+    out.by.set(key, { name: name, price: price, cost: cost, orders: orders, delivery: d > 0 && d <= 1 ? d : null,
+      est: cS >= 0 && /تقدير/.test(clean(r[cS])) });
+    out.count++;
+    if (orders > 0) { costSum += cost * orders; priceSum += price * orders; }
+  });
+  out.ratio = priceSum > 0 ? costSum / priceSum : null;
+  return out;
+}
+
+/*
+ * A piece's row in the pasted tab, from its title in the order (or the product it's an alias of in Products), or null.
+ * Remembered per title for the run: the Products tab and the orders have thousands of lines.
+ */
+function econItem_(title) {
+  const memo = ECON_.items = ECON_.items || new Map(), k = norm_(title);
+  if (memo.has(k)) return memo.get(k);
+  if (!ECON_.alias) { ECON_.alias = new Map(); products_().forEach(p => p.aliases.forEach(a => { if (!ECON_.alias.has(a)) ECON_.alias.set(a, norm_(p.name)); })); }
+  const by = econCosts_().by, it = by.get(k) || (ECON_.alias.has(k) ? by.get(ECON_.alias.get(k)) : null) || null;
+  memo.set(k, it);
+  return it;
+}
+
+/* The settings: {ship, back, other, tax}; ship null = not set. */
+function econCfg_() {
+  const back = cfgNum_('costs.return_less');
+  return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, tax: taxRate_() };
+}
+
+/*
+ * The store, once a run: {ok, d, share (of the undelivered: shipped and came back), known (orders whose end is known),
+ * fee (the customer's shipping fee on average), ratio (piece cost ÷ price), basket: {n, value, goods, contrib} of the last
+ * ECON.BASKET_DAYS days, why (when not ok)}. ok = there are costs, a shipping cost and the rates.
+ */
+function econStore_() {
+  if (ECON_.store) return ECON_.store;
+  const costs = econCosts_(), cfg = econCfg_(), today = todayKey_(), out = { ok: false, d: null, share: null, known: 0, fee: ECON.SHIP_FEE,
+    ratio: costs.ratio || ECON.ITEM_RATIO, basket: { n: 0, value: 0, goods: 0, contrib: 0 }, why: '' };
+  ECON_.store = out;
+  if (!costs.count) { out.why = 'ناقص: تاب ' + ECON.TAB; return out; }
+  if (cfg.ship === null) { out.why = 'ناقص: costs.shipping'; return out; }
+  const orders = ss_().getSheetByName(APP.T.ORDERS) ? recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, shiftKey_(today, -ECON.RATE_DAYS)) : [];
+  const from = shiftKey_(today, -ECON.RATE_DAYS), to = shiftKey_(today, -ECON.MATURE_DAYS);
+  let D = 0, R = 0, C = 0;
+  orders.forEach(o => {
+    const d = asKey_(o[2]);
+    if (!d || d < from || d > to) return;
+    const st = orderStatus_(o[0]);
+    if (!st) return;
+    if (st.code === 'D') D++; else if (st.code === 'R') R++; else if (st.code === 'C') C++;
+  });
+  out.known = D + R + C;
+  if (out.known >= ECON.MIN_KNOWN) { out.d = D / out.known; out.share = R + C > 0 ? R / (R + C) : 0; }
+  else {
+    const d = cfgNum_('rates.delivery');
+    if (d === null) { out.why = 'ناقص: أوردرات حالتها معروفة (' + out.known + ')'; return out; }
+    out.d = d; out.share = 0.5;
+  }
+  // The customer's shipping fee: Shopify's total − the products after their discounts (Shopify Orders), last 30 days.
+  try {
+    if (ss_().getSheetByName(SHOP_ORDERS.TAB)) {
+      const H = SHOP_ORDERS.HEADERS, iT = H.indexOf('Total Price'), iN = H.indexOf('Net Sales'), iC = H.indexOf('Created At'), since = shiftKey_(today, -ECON.BASKET_DAYS);
+      let s = 0, n = 0;
+      rawRows_(SHOP_ORDERS.TAB, H.length).forEach(r => {
+        const t = num_(r[iT]), net = num_(r[iN]), day = String(sortKey_(r[iC])).slice(0, 10);
+        if (day < since || !(t > 0) || !(net > 0) || t - net < 0 || t - net > 300) return;
+        s += t - net; n++;
+      });
+      if (n >= 20) out.fee = s / n;
+    }
+  } catch (e) { console.error('econ fee: ' + errText_(e)); }
+  out.ok = true;
+  const since = shiftKey_(today, -ECON.BASKET_DAYS);
+  orders.forEach(o => {
+    const d = asKey_(o[2]);
+    if (!d || d < since) return;
+    const x = econOrder_(o);
+    if (x) { out.basket.n++; out.basket.value += x.value; out.basket.goods += x.goods; out.basket.contrib += x.contrib; }
+  });
+  return out;
+}
+
+/* What a placed order leaves before ads: d × (value − goods − ship − other) − r × (ship − back + other). */
+function econContrib_(value, goods, d, st) {
+  const c = econCfg_(), r = (1 - d) * st.share;
+  return d * (value - goods - c.ship - c.other) - r * (c.ship - c.back + c.other);
+}
+
+/* One order of Orders Raw → {value, goods, d, contrib}, or null when the store's numbers aren't there. */
+function econOrder_(o) {
+  const st = ECON_.store;
+  if (!st || !st.ok) return null;
+  const value = num_(o[7]), items = lineItems_(o[6]);
+  let goods = 0, knownPrice = 0, unknown = false, main = null, mainCost = -1;
+  items.forEach(li => {
+    const it = econItem_(li.title);
+    if (!it) { unknown = true; return; }
+    goods += it.cost * li.qty; knownPrice += it.price * li.qty;
+    if (it.cost * li.qty > mainCost) { mainCost = it.cost * li.qty; main = it; }
+  });
+  if (unknown || !items.length) goods += Math.max(0, value - st.fee - knownPrice) * st.ratio;
+  const d = main && main.delivery !== null && main.orders >= ECON.MIN_PRODUCT_ORDERS ? main.delivery : st.d;
+  return { value: value, goods: goods, d: d, contrib: econContrib_(value, goods, d, st) };
+}
+
+/* A product alone (no orders to go by): {value, contrib, est} or null. p = a Products row or a name. */
+function econProduct_(p) {
+  const st = econStore_();
+  if (!st.ok || !p) return null;
+  const name = typeof p === 'string' ? p : p.name, it = econItem_(name);
+  const cost = typeof p === 'object' && p.cost !== null && p.cost !== undefined ? p.cost : it ? it.cost : null;
+  const price = it ? it.price : typeof p === 'object' ? p.price : null;
+  if (cost === null || !(price > 0) || cost >= price) return null;
+  const value = price + st.fee, d = it && it.delivery !== null && it.orders >= ECON.MIN_PRODUCT_ORDERS ? it.delivery : st.d;
+  return { value: value, contrib: econContrib_(value, cost, d, st), est: !it || it.est };
+}
+
+/*
+ * A break-even from what an order leaves (contrib, with tax) and its value: {v: ROAS, aov, cpa (on spend without tax),
+ * contrib, real: true, src}. contrib ≤ 0 → v null and loss: the orders lose even with no ads.
+ */
+function econTarget_(contrib, aov, src) {
+  const tax = 1 + taxRate_();
+  if (!(contrib > 0)) return { v: null, aov: aov, cpa: 0, contrib: contrib, real: true, loss: true, src: src };
+  return { v: aov * tax / contrib, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
+}
+
+/* The store's break-even ROAS for an order value: its goods share, rates and shipping (beRoas_'s fallback), or null. */
+function econStoreRoas_(aov) {
+  const st = econStore_();
+  if (!st.ok || !(aov > 0) || !(st.basket.value > 0)) return null;
+  const c = econContrib_(aov, aov * st.basket.goods / st.basket.value, st.d, st);
+  return c > 0 ? aov * (1 + taxRate_()) / c : null;
+}
+
 /* ======== 90_hooks.gs ======== */
 /*
  * Extension for Shopify stores:
@@ -10966,7 +11219,7 @@ function msgTopic_(camp, set, ad) {
  */
 
 function chanceSetup_() {
-  ensureTab_(X.PRODUCTS); ensureTab_(X.ACC_BE); ensureTab_(X.CATALOG); ensureTab_(X.FUNNEL); ensureTab_(X.ACTUAL); ensureTab_(X.TOP); ensureTab_(X.GOV);
+  ensureTab_(X.PRODUCTS); ensureCostTab_(); ensureTab_(X.ACC_BE); ensureTab_(X.CATALOG); ensureTab_(X.FUNNEL); ensureTab_(X.ACTUAL); ensureTab_(X.TOP); ensureTab_(X.GOV);
   const tk = ['date', 'account_id', 'campaign', 'adgroup', 'ad_id', 'ad', 'spend', 'impressions', 'clicks', 'purchases', 'landing']
     .map(k => cfgStr_('tiktok.col.' + k)).filter(Boolean);
   ensureTab_(cfgStr_('tiktok.tab') || 'TikTok Data', tk);
@@ -10981,7 +11234,7 @@ function chanceLive_() {
   try { refreshActive_(); } catch (e) { setStatus_('ACTIVE', '✗ ' + errText_(e)); }
   try { refreshBalances_(); } catch (e) { setStatus_('BALANCE', '✗ ' + errText_(e)); }
 }
-function chanceViews_(slow) { writeCatalogTab_(); writeGovTab_(); writeCampaignMap_(); if (slow) { writeProductsTab_(); writeAccountsBE_(); writeTopTab_(); } }
+function chanceViews_(slow) { try { ensureCostTab_(); } catch (e) { console.error('cost tab: ' + errText_(e)); } writeCatalogTab_(); writeGovTab_(); writeCampaignMap_(); if (slow) { writeProductsTab_(); writeAccountsBE_(); writeTopTab_(); } }
 function chanceEdit_(name, a1) {
   if (name === X.PRODUCTS && (a1 === 'B2' || a1 === 'B3')) writeProductsTab_();
   if (name === X.ACC_BE && a1 === 'B2') writeAccountsBE_();

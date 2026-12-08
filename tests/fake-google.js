@@ -182,6 +182,7 @@ class FakeSheet {
   setFrozenRows() {} setRightToLeft() {} setColumnWidth() {} setColumnWidths() {}
   setFrozenColumns() {} setRowHeight() {} showSheet() { this.hidden = false; return this; }
   hideColumns(col, n) { this.hiddenColumns = [col, n || 1]; }
+  showColumns(col, n) { this.shownColumns = [col, n || 1]; }
   getFilter() { return this.filter || null; }
   /* صور فوق الخانات (Sheet.insertImage / getImages) */
   getImages() { return (this.images || []).slice(); }

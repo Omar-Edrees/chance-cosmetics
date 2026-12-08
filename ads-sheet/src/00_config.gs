@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.96.1',
+  VERSION: '1.97.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -71,8 +71,9 @@ const SETTINGS_SPEC = [
   ['tiktok.col.clicks', 'Clicks (destination)', ''], ['tiktok.col.purchases', 'Complete payment', ''],
   ['tiktok.col.landing', 'Landing page URL', ''],
   ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
-  ['costs.shipping', '', 'تكلفة الشحن على الأوردر'],
-  ['costs.other', '', 'تكاليف تانية على الأوردر (تغليف، تحصيل)'],
+  ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
+  ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
+  ['costs.other', '', 'تكاليف تانية على كل شحنة (تغليف وغيره)، فاضي = 0'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -162,26 +163,30 @@ function products_() {
 }
 
 /*
- * Break-even cost per PLACED order (COD):
- * confirm × (delivery × (price − cost) − shipping − other).
- * Shipping/other are paid on every shipped (confirmed) order, product cost only on delivered ones.
- * Missing input → null, shown as "ناقص".
+ * Break-even cost per PLACED order (with the ad tax): what one order of the product leaves before ads.
+ * With the Products tab's own numbers (price, cost, shipping, confirm and delivery rates), the old way:
+ * confirm × (delivery × (price − cost) − shipping − other). Else from the hidden tab "تكلفة المنتجات", the shipping and the
+ * store's rates (econProduct_ in 43_unit_econ.gs). Missing input → null, shown as "ناقص".
  */
 function breakEven_(p) {
   if (!p) return null;
   const pick = (v, k) => (v !== null && v !== undefined ? v : cfgNum_(k));
   const ship = pick(p.shipping, 'costs.shipping'), other = pick(p.other, 'costs.other') || 0;
   const confirm = pick(p.confirm, 'rates.confirm'), delivery = pick(p.delivery, 'rates.delivery');
-  if (p.price === null || p.cost === null || ship === null || confirm === null || delivery === null) return null;
-  return confirm * (delivery * (p.price - p.cost) - ship - other);
+  if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
+    return confirm * (delivery * (p.price - p.cost) - ship - other);
+  const x = econProduct_(p);
+  return x ? x.contrib : null;
 }
 function missingFor_(p) {
   const miss = [];
   if (!p) return ['المنتج'];
+  if (breakEven_(p) !== null) return miss;
+  const st = econStore_();
+  if (st.ok) return [econCosts_().bad.some(n => norm_(n) === norm_(p.name)) ? 'تكلفة صح (أقل من السعر) في تاب ' + ECON.TAB : 'المنتج في تاب ' + ECON.TAB];
   if (p.price === null) miss.push('السعر');
-  if (p.cost === null) miss.push('التكلفة');
+  if (p.cost === null) miss.push('التكلفة (تاب ' + ECON.TAB + ')');
   if (p.shipping === null && cfgNum_('costs.shipping') === null) miss.push('الشحن');
-  if (p.confirm === null && cfgNum_('rates.confirm') === null) miss.push('نسبة التأكيد');
-  if (p.delivery === null && cfgNum_('rates.delivery') === null) miss.push('نسبة التسليم');
+  if (st.why && !/تاب|costs\.shipping/.test(st.why)) miss.push(st.why.replace(/^ناقص: /, ''));
   return miss;
 }
