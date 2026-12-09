@@ -3,7 +3,8 @@
  * best sellers (units sold), highest ROAS (spend on the product's ads vs its orders' sales, like the product table in Today,
  * for products with at least TOP.MIN_SPEND spend), most stock, selling without ads (no spend on its own ads and no share of
  * catalog ads), and dead stock (stock with the fewest sales). Units: the line items of store orders that weren't cancelled
- * or returned (19_order_status.gs). The lists sit side by side. Refreshed with the slow views and when B2 / B3 change.
+ * or returned (19_order_status.gs). The lists sit side by side. Rebuilt once a day with the slow views (the period in B4 moves
+ * with the days, 06_views.gs PERIOD), from 📦, and when B2 / B3 / B4 change.
  */
 const TOP = { N: 100, MIN_SPEND: 500 };
 
@@ -18,8 +19,8 @@ function writeTopTab_() {
   // Units sold, orders and last sale per product (every line item, not only the first one).
   const units = {}, ordersWith = {}, units7 = {}, last = {}, nameOf = {};
   rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length).forEach(o => {
-    const d = asKey_(o[2]), s = orderStatus_(o[0]);
-    if (!d || (s && (s.code === 'C' || s.code === 'R')) || o[15] === true || String(o[15]).toUpperCase() === 'TRUE') return;
+    const d = asKey_(o[2]);
+    if (!d || !orderKept_(o)) return;
     const seen = new Set();
     lineItems_(o[6]).forEach(li => {
       const n = nameOf[li.title] = nameOf[li.title] || productNameOf_(li.title);
@@ -84,4 +85,9 @@ function writeTopTab_() {
   for (let c = 1; c <= at.width; c++) sh.setColumnWidth(c, 95);
   at.cols.forEach((c, k) => { sh.setColumnWidth(c, 35); sh.setColumnWidth(c + 1, 260); if (k) sh.setColumnWidth(c - 1, 16); });
   sh.setFrozenRows(6);
+}
+/* An Orders Raw row that counts as sold: not cancelled in the source, not cancelled (C) or returned (R) in Shopify. */
+function orderKept_(o) {
+  const s = orderStatus_(o[0]);
+  return !((s && (s.code === 'C' || s.code === 'R')) || o[15] === true || String(o[15]).toUpperCase() === 'TRUE');
 }

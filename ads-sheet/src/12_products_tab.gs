@@ -30,7 +30,7 @@ function writeProductsTab_() {
   const osh = ss_().getSheetByName(APP.T.ORDERS);
   if (osh) rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length).forEach(o => {
     const d = asKey_(o[2]);
-    if (!d) return;
+    if (!d || !orderKept_(o)) return; // like توب 100: cancelled and returned orders aren't sales
     const seen = new Set();
     lineItems_(o[6]).forEach(li => {
       const n = productNameOf_(li.title);

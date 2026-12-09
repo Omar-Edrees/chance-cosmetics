@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.97.0',
+  VERSION: '1.98.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -1578,12 +1578,45 @@ function checksRows_(from, to) {
   return rows;
 }
 
-function periodFromCells_(sh) {
-  const today = todayKey_();
+/*
+ * Period of a tab with من / إلى in B2:B3 and how it moves in B4 (a list). A moving period writes its own dates in B2:B3 on
+ * every build, so the tab follows the days; PERIOD.FIXED keeps the dates typed. Typing a date in B2 / B3 makes it fixed
+ * (periodEdit_). def: the tab's own default (PERIOD.DEF when none).
+ */
+const PERIOD = {
+  CELL: 'B4', FIXED: 'تواريخ ثابتة (اللي مكتوبة في من وإلى)', DEF: 'آخر 30 يوم (لحد امبارح)',
+  MODES: ['آخر 7 أيام (لحد امبارح)', 'آخر 30 يوم (لحد امبارح)', 'آخر 90 يوم (لحد امبارح)', 'الشهر ده (لحد النهارده)', 'الشهر اللي فات']
+};
+/* The dates of a moving period on day `today`, or null for PERIOD.FIXED (or anything not in the list). */
+function periodRange_(mode, today) {
+  const y = shiftKey_(today, -1), m0 = today.slice(0, 8) + '01', last = (n) => ({ from: shiftKey_(today, -n), to: y });
+  switch (PERIOD.MODES.indexOf(mode)) {
+    case 0: return last(7);
+    case 1: return last(30);
+    case 2: return last(90);
+    case 3: return { from: m0, to: today };
+    case 4: return { from: shiftKey_(m0, -1).slice(0, 8) + '01', to: shiftKey_(m0, -1) };
+    default: return null;
+  }
+}
+function periodFromCells_(sh, def) {
+  const today = todayKey_(), cell = sh.getRange(PERIOD.CELL);
+  let mode = String(cell.getValue() || '').trim();
+  if (mode !== PERIOD.FIXED && PERIOD.MODES.indexOf(mode) < 0) { mode = def || PERIOD.DEF; cell.setValue(mode); }
+  sh.getRange('A4').setValue('الفترة');
+  cell.setBackground('#fff2cc').setDataValidation(SpreadsheetApp.newDataValidation()
+    .requireValueInList(PERIOD.MODES.concat([PERIOD.FIXED]), true).setAllowInvalid(false).build());
+  const r = periodRange_(mode, today);
+  if (r) sh.getRange('B2:B3').setValues([[r.from], [r.to]]);
   let from = asKey_(sh.getRange('B2').getValue()), to = asKey_(sh.getRange('B3').getValue());
   if (!from) { from = today.slice(0, 8) + '01'; sh.getRange('B2').setValue(from); }
   if (!to) { to = today; sh.getRange('B3').setValue(to); }
   return { from: from, to: to };
+}
+/* onEdit on a period tab: a date typed in B2 / B3 fixes the period, B4 picks how it moves. True = build the tab again. */
+function periodEdit_(sh, a1) {
+  if (a1 === 'B2' || a1 === 'B3') { sh.getRange(PERIOD.CELL).setValue(PERIOD.FIXED); return true; }
+  return a1 === PERIOD.CELL;
 }
 function writePerf_() {
   const sh = ensureTab_(APP.T.PERF);
@@ -1610,7 +1643,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['التابات التقيلة (Product Performance والمنتجات وتوب 100 وتعادل الحسابات، كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
 }
 
@@ -1672,7 +1705,7 @@ function writeTests_() {
  * Default (every 15 minutes): + Closing, Health and the catalog tab.
  * opt.full: the whole Daily Log again (daily run, after a backfill, or when the Ad Map changed in this run),
  * otherwise only its last 3 days. opt.slow: + the heavy period tabs (Product Performance, Tests, المنتجات,
- * تعادل الحسابات), every 2 days and from the 📦 menu button.
+ * تعادل الحسابات, توب 100), once a day and from the 📦 menu button.
  */
 function rebuildViews_(opt) {
   if (!opt || typeof opt !== 'object') opt = { slow: !!opt };
@@ -1686,16 +1719,18 @@ function rebuildViews_(opt) {
   if (opt.slow) { writePerf_(); writeTests_(); PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now())); }
   EXT.views.forEach(f => { try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); } });
 }
+/* The heavy period tabs: once a day, in the first update after 1 AM (after the daily sync re-read the orders), if time is left. */
 function slowViewsDue_() {
-  const at = Number(PropertiesService.getDocumentProperties().getProperty('SLOW_VIEWS_AT') || 0);
-  return Date.now() - at > 48 * 3600000 && (!DEADLINE_ || DEADLINE_ - Date.now() > 150000);
+  const at = Number(PropertiesService.getDocumentProperties().getProperty('SLOW_VIEWS_AT') || 0), now = new Date();
+  const due = !at || (dayKey_(new Date(at)) !== dayKey_(now) && Number(Utilities.formatDate(now, tz_(), 'H')) >= 1);
+  return due && (!DEADLINE_ || DEADLINE_ - Date.now() > 150000);
 }
 
 /* Simple trigger: changing the period cells refreshes that view only. */
 function onEdit(e) {
   try {
     const sh = e.range.getSheet(), n = sh.getName(), a1 = e.range.getA1Notation();
-    if (n === APP.T.PERF && (a1 === 'B2' || a1 === 'B3')) writePerf_();
+    if (n === APP.T.PERF && periodEdit_(sh, a1)) writePerf_();
     EXT.edit.forEach(f => f(n, a1, e));
   } catch (err) { console.log('onEdit: ' + err); }
 }
@@ -2232,7 +2267,7 @@ function writeProductsTab_() {
   const osh = ss_().getSheetByName(APP.T.ORDERS);
   if (osh) rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length).forEach(o => {
     const d = asKey_(o[2]);
-    if (!d) return;
+    if (!d || !orderKept_(o)) return; // like توب 100: cancelled and returned orders aren't sales
     const seen = new Set();
     lineItems_(o[6]).forEach(li => {
       const n = productNameOf_(li.title);
@@ -3880,7 +3915,8 @@ function writeActual_(data) {
  * best sellers (units sold), highest ROAS (spend on the product's ads vs its orders' sales, like the product table in Today,
  * for products with at least TOP.MIN_SPEND spend), most stock, selling without ads (no spend on its own ads and no share of
  * catalog ads), and dead stock (stock with the fewest sales). Units: the line items of store orders that weren't cancelled
- * or returned (19_order_status.gs). The lists sit side by side. Refreshed with the slow views and when B2 / B3 change.
+ * or returned (19_order_status.gs). The lists sit side by side. Rebuilt once a day with the slow views (the period in B4 moves
+ * with the days, 06_views.gs PERIOD), from 📦, and when B2 / B3 / B4 change.
  */
 const TOP = { N: 100, MIN_SPEND: 500 };
 
@@ -3895,8 +3931,8 @@ function writeTopTab_() {
   // Units sold, orders and last sale per product (every line item, not only the first one).
   const units = {}, ordersWith = {}, units7 = {}, last = {}, nameOf = {};
   rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length).forEach(o => {
-    const d = asKey_(o[2]), s = orderStatus_(o[0]);
-    if (!d || (s && (s.code === 'C' || s.code === 'R')) || o[15] === true || String(o[15]).toUpperCase() === 'TRUE') return;
+    const d = asKey_(o[2]);
+    if (!d || !orderKept_(o)) return;
     const seen = new Set();
     lineItems_(o[6]).forEach(li => {
       const n = nameOf[li.title] = nameOf[li.title] || productNameOf_(li.title);
@@ -3961,6 +3997,11 @@ function writeTopTab_() {
   for (let c = 1; c <= at.width; c++) sh.setColumnWidth(c, 95);
   at.cols.forEach((c, k) => { sh.setColumnWidth(c, 35); sh.setColumnWidth(c + 1, 260); if (k) sh.setColumnWidth(c - 1, 16); });
   sh.setFrozenRows(6);
+}
+/* An Orders Raw row that counts as sold: not cancelled in the source, not cancelled (C) or returned (R) in Shopify. */
+function orderKept_(o) {
+  const s = orderStatus_(o[0]);
+  return !((s && (s.code === 'C' || s.code === 'R')) || o[15] === true || String(o[15]).toUpperCase() === 'TRUE');
 }
 
 /* ======== 23_stock_snapshot.gs ======== */
@@ -4043,8 +4084,7 @@ function writeGovTab_() {
   sh.getRange('A1:A3').setValues([['المحافظات — اختار الفترة'], ['من'], ['إلى']]);
   sh.getRange('A1').setFontWeight('bold').setFontSize(13);
   sh.getRange('B2:B3').setNumberFormat('@').setBackground('#fff2cc');
-  if (!asKey_(sh.getRange('B2').getValue())) sh.getRange('B2').setValue(shiftKey_(today, -89));
-  const p = periodFromCells_(sh), by = {}, z = () => ({ day: 0, month: 0, orders: 0, C: 0, R: 0, D: 0, S: 0, P: 0, none: 0 });
+  const p = periodFromCells_(sh, PERIOD.MODES[2]), by = {}, z = () => ({ day: 0, month: 0, orders: 0, C: 0, R: 0, D: 0, S: 0, P: 0, none: 0 });
   const tot = z();
   funnelShop_(p.from < month0 ? p.from : month0, (o, d) => {
     const g = govOf_(o) || GOV.UNKNOWN, x = by[g] = by[g] || z();
@@ -11234,12 +11274,23 @@ function chanceLive_() {
   try { refreshActive_(); } catch (e) { setStatus_('ACTIVE', '✗ ' + errText_(e)); }
   try { refreshBalances_(); } catch (e) { setStatus_('BALANCE', '✗ ' + errText_(e)); }
 }
-function chanceViews_(slow) { try { ensureCostTab_(); } catch (e) { console.error('cost tab: ' + errText_(e)); } writeCatalogTab_(); writeGovTab_(); writeCampaignMap_(); if (slow) { writeProductsTab_(); writeAccountsBE_(); writeTopTab_(); } }
+/* slow (once a day, and 📦): the heavy period tabs, each on its own so one error doesn't stop the others; the result goes to Health. */
+function chanceViews_(slow) {
+  try { ensureCostTab_(); } catch (e) { console.error('cost tab: ' + errText_(e)); }
+  writeCatalogTab_(); writeGovTab_(); writeCampaignMap_();
+  if (!slow) return;
+  const bad = [];
+  [[X.PRODUCTS, () => writeProductsTab_()], [X.ACC_BE, () => writeAccountsBE_()], [X.TOP, () => writeTopTab_()]].forEach(x => {
+    try { x[1](); } catch (e) { bad.push(x[0] + ': ' + errText_(e)); console.error(x[0] + ': ' + errText_(e)); }
+  });
+  setStatus_('DAILY_TABS', bad.length ? '✗ ' + bad.join(' — ') : '✓ اتبنوا على الفترة اللي في B4 والستوك: ' + stockByName_().status);
+}
 function chanceEdit_(name, a1) {
-  if (name === X.PRODUCTS && (a1 === 'B2' || a1 === 'B3')) writeProductsTab_();
+  const sh = () => ss_().getSheetByName(name);
+  if (name === X.PRODUCTS && periodEdit_(sh(), a1)) writeProductsTab_();
   if (name === X.ACC_BE && a1 === 'B2') writeAccountsBE_();
-  if (name === X.TOP && (a1 === 'B2' || a1 === 'B3')) writeTopTab_();
-  if (name === X.GOV && (a1 === 'B2' || a1 === 'B3')) writeGovTab_();
+  if (name === X.TOP && periodEdit_(sh(), a1)) writeTopTab_();
+  if (name === X.GOV && periodEdit_(sh(), a1)) writeGovTab_();
 }
 function refreshProductsNow() {
   try {

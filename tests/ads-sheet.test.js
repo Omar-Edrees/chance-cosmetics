@@ -518,8 +518,17 @@ test('صرف حساب ناقص من الشيت (اتضاف بعد ما صرف): 
 });
 
 test('تاب المنتجات: الستوك من شوبيفاي، والقطع المباعة، والإعلان الشغال', () => {
-  const e = scenario();
-  const rows = block(e.ss.getSheetByName('المنتجات'), 'المنتجات من ');
+  const e = scenario(), sh = e.ss.getSheetByName('المنتجات');
+  // الفترة بتتحرك لوحدها: آخر 30 يوم لحد امبارح، فأوردرات النهارده مش فيها
+  assert.equal(sh.getRange('B4').getValue(), 'آخر 30 يوم (لحد امبارح)');
+  assert.deepEqual([sh.getRange('B2').getValue(), sh.getRange('B3').getValue()], [e.c.shiftKey_(e.today, -30), e.yest]);
+  const before = block(sh, 'المنتجات من ');
+  assert.deepEqual([before.find(r => r[1] === 'Lip Oil')[4], before.find(r => r[1] === 'Blush')[4]], [1, 0], 'أوردر #1004 بتاع امبارح بس');
+  // اختيار الشهر ده من القايمة (B4) بيبني التاب تاني على طول
+  sh.getRange('B4').setValue('الشهر ده (لحد النهارده)');
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B4' } });
+  assert.deepEqual([sh.getRange('B2').getValue(), sh.getRange('B3').getValue()], [e.today.slice(0, 8) + '01', e.today]);
+  const rows = block(sh, 'المنتجات من ');
   const lip = rows.find(r => r[1] === 'Lip Oil'), blush = rows.find(r => r[1] === 'Blush');
   const sameMonth = e.yest.slice(0, 7) === e.today.slice(0, 7);
   assert.equal(lip[0], '✅');
@@ -1111,8 +1120,13 @@ test('توب 100: الأكثر مبيعًا والأعلى ROAS والستوك �
   e.c.orderStatus_ = id => ({ 4: { code: 'C', revenue: null }, 6: { code: 'R', revenue: null } })[String(id).split('/').pop()] || null;
   e.c.setupAll();
   e.c.liveTick(); e.c.liveTick();
-  e.c.writeTopTab_();
   const sh = e.ss.getSheetByName('توب 100'), cols = (t, n) => sideBlock(sh, t).map(r => r.slice(0, n));
+  // التاب اتبنى لوحده في التحديث، على آخر 30 يوم لحد امبارح (الأوردرات كلها النهارده، فمفيش مبيعات لسه)
+  assert.equal(sh.getRange('B4').getValue(), 'آخر 30 يوم (لحد امبارح)');
+  assert.deepEqual([sh.getRange('B2').getValue(), sh.getRange('B3').getValue()], [e.c.shiftKey_(today, -30), e.c.shiftKey_(today, -1)]);
+  assert.deepEqual(sideBlock(sh, '1) الأكثر مبيعًا').map(r => r[1]), ['مفيش منتجات هنا في الفترة دي']);
+  sh.getRange('B4').setValue('الشهر ده (لحد النهارده)');
+  e.c.writeTopTab_();
   assert.equal(sh.getDataRange().getValues()[4].filter(x => /^\d\) /.test(String(x))).length, 5, 'الجداول الخمسة جنب بعض في صف 5');
   assert.deepEqual(cols('1) الأكثر مبيعًا', 5), [[1, 'Lip Oil', 3, 2, 40], [2, 'Blush', 3, 2, 5], [3, 'Mask', 1, 1, 9]], 'أوردر 4 اتلغى و 6 رجع');
   assert.deepEqual(cols('2) الأعلى Shopify ROAS', 8), [[1, 'Lip Oil', 600, 2, 1000, 1.67, 300, 40]], 'أوردرين Meta (أوردرات DIRECT كانت لمنتجات تانية)');
@@ -1124,11 +1138,53 @@ test('توب 100: الأكثر مبيعًا والأعلى ROAS والستوك �
   e.c.readStock_ = () => ({ byHandle: {}, rows: 0, error: 'مفيش إذن' });
   sh.getRange('B2').setValue(today);
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
+  assert.equal(sh.getRange('B4').getValue(), 'تواريخ ثابتة (اللي مكتوبة في من وإلى)', 'تاريخ مكتوب بالإيد = فترة ثابتة');
+  assert.deepEqual([sh.getRange('B2').getValue(), sh.getRange('B3').getValue()], [today, today]);
   assert.match(String(sh.getRange('D2').getValue()), /^✓ 4 منتج من فلو الستوك \(آخر قراية /);
   assert.deepEqual(cols('3) أعلى ستوك', 3), [[1, 'Serum', 70], [2, 'Lip Oil', 40], [3, 'Mask', 9], [4, 'Blush', 5]]);
   assert.match(String(sideBlock(sh, '1) الأكثر مبيعًا')[0]), /Lip Oil/);
+  const xp = e.ss.getSheetByName('المنتجات');
+  xp.getRange('B4').setValue('الشهر ده (لحد النهارده)');
   e.c.writeProductsTab_();
-  assert.equal(block(e.ss.getSheetByName('المنتجات'), 'المنتجات من ').find(r => r[1] === 'Lip Oil')[2], 40, 'وتاب المنتجات كمان');
+  const lip = block(xp, 'المنتجات من ').find(r => r[1] === 'Lip Oil'), blush = block(xp, 'المنتجات من ').find(r => r[1] === 'Blush');
+  assert.equal(lip[2], 40, 'وتاب المنتجات كمان');
+  assert.deepEqual([lip[4], blush[4]], [3, 3], 'وقطع تاب المنتجات زي توب 100: أوردر 4 (Blush x5) اتلغى مش محسوب');
+});
+
+test('الفترة بتتحرك لوحدها كل يوم، والتابات التقيلة بتتبني مرة في اليوم (بعد الساعة 1 بالليل) ونتيجتها في Health', () => {
+  const e = env(), c = e.c, d = '2026-12-09', pr = (m, day) => JSON.parse(JSON.stringify(c.periodRange_(m, day)));
+  assert.deepEqual(pr('آخر 7 أيام (لحد امبارح)', d), { from: '2026-12-02', to: '2026-12-08' });
+  assert.deepEqual(pr('آخر 30 يوم (لحد امبارح)', d), { from: '2026-11-09', to: '2026-12-08' });
+  assert.deepEqual(pr('آخر 90 يوم (لحد امبارح)', d), { from: '2026-09-10', to: '2026-12-08' });
+  assert.deepEqual(pr('الشهر ده (لحد النهارده)', d), { from: '2026-12-01', to: '2026-12-09' });
+  assert.deepEqual(pr('الشهر اللي فات', d), { from: '2026-11-01', to: '2026-11-30' });
+  assert.deepEqual(pr('الشهر اللي فات', '2026-03-01'), { from: '2026-02-01', to: '2026-02-28' });
+  assert.equal(pr('تواريخ ثابتة (اللي مكتوبة في من وإلى)', d), null);
+  // أول مرة: على طول. بعدها: مش تاني في نفس اليوم، وفي يوم جديد من الساعة 1
+  delete e.doc.SLOW_VIEWS_AT;
+  assert.equal(c.slowViewsDue_(), true);
+  e.doc.SLOW_VIEWS_AT = String(Date.now() - 60000);
+  assert.equal(c.slowViewsDue_(), c.dayKey_(c.makeDate(Date.now() - 60000)) !== c.todayKey_() && Number(c.Utilities.formatDate(new Date(), 'Africa/Cairo', 'H')) >= 1);
+  e.doc.SLOW_VIEWS_AT = String(Date.now() - 30 * 3600000);
+  assert.equal(c.slowViewsDue_(), Number(c.Utilities.formatDate(new Date(), 'Africa/Cairo', 'H')) >= 1, 'امبارح أو قبله: النهارده من الساعة 1');
+  // التحديث بيبنيهم، ونتيجتهم في Health
+  c.setupAll();
+  delete e.doc.SLOW_VIEWS_AT;
+  c.liveTick(); c.liveTick();
+  assert.match(c.getStatus_('DAILY_TABS'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  ✓ اتبنوا على الفترة اللي في B4/);
+  assert.match(e.ss.getSheetByName('Health').getDataRange().getValues().map(r => r.join(' ')).join('\n'), /التابات التقيلة .*كل يوم\) .*✓ اتبنوا/);
+  // فترة ثابتة (مكتوبة بالإيد) بتفضل زي ما هي، والمتحركة بتتكتب من جديد كل مرة
+  const top = e.ss.getSheetByName('توب 100');
+  top.getRange('B4').setValue('تواريخ ثابتة (اللي مكتوبة في من وإلى)'); top.getRange('B2:B3').setValues([['2026-10-01'], ['2026-10-29']]);
+  c.writeTopTab_();
+  assert.deepEqual([top.getRange('B2').getValue(), top.getRange('B3').getValue()], ['2026-10-01', '2026-10-29']);
+  top.getRange('B4').setValue('آخر 7 أيام (لحد امبارح)');
+  c.onEdit({ range: { getSheet: () => top, getA1Notation: () => 'B4' } });
+  assert.deepEqual([top.getRange('B2').getValue(), top.getRange('B3').getValue()], [c.shiftKey_(c.todayKey_(), -7), c.shiftKey_(c.todayKey_(), -1)]);
+  // خانة غلط في B4 بترجع للافتراضي
+  top.getRange('B4').setValue('أي كلام');
+  c.writeTopTab_();
+  assert.equal(top.getRange('B4').getValue(), 'آخر 30 يوم (لحد امبارح)');
 });
 
 test('الستوك الثابت من شوبيفاي: بيملا اللي فلو الستوك ماكتبهوش، والفلو بيكسب، والتحذير ظاهر', () => {
@@ -1166,10 +1222,11 @@ test('المحافظات: الأوردرات والإلغاء والتوصيل �
   e.c.liveTick();
   const sh = e.ss.getSheetByName('المحافظات'), rows = t => sideBlock(sh, t);
   assert.equal(sh.getDataRange().getValues()[4].filter(x => /^\d\) /.test(String(x))).length, 4, 'الجداول الأربعة جنب بعض في صف 5');
-  assert.equal(sh.getRange('B2').getValue(), e.c.shiftKey_(today, -89), 'الفترة: آخر 90 يوم');
-  assert.deepEqual(rows('1) الأوردرات').map(r => [r[0], r[1], r[5]]), [['الجيزة', 0, 4], ['القاهرة', 0, 2], ['مش معروفة', 1, 1], ['الإجمالي', 1, 7]],
-    'أوردر 7 من الأكاونت اللي مش معانا مش محسوب، وأوردر 9 الجديد مالوش محافظة');
-  assert.deepEqual(rows('2) نسبة الإلغاء').map(r => r.slice(0, 6)), [['الجيزة', 4, 1, 0.25, 0, 0], ['القاهرة', 2, 0, 0, 0, 0], ['مش معروفة', 1, 0, '', 0, 1], ['الإجمالي', 7, 1, 1 / 6, 0, 1]]);
+  assert.deepEqual([sh.getRange('B4').getValue(), sh.getRange('B2').getValue(), sh.getRange('B3').getValue()],
+    ['آخر 90 يوم (لحد امبارح)', e.c.shiftKey_(today, -90), e.c.shiftKey_(today, -1)], 'الفترة: آخر 90 يوم لحد امبارح، وبتتحرك لوحدها');
+  assert.deepEqual(rows('1) الأوردرات').map(r => [r[0], r[1], r[5]]), [['الجيزة', 0, 4], ['القاهرة', 0, 2], ['مش معروفة', 1, 0], ['الإجمالي', 1, 6]],
+    'أوردر 7 من الأكاونت اللي مش معانا مش محسوب، وأوردر 9 الجديد مالوش محافظة وبتاع النهارده (في عمود النهارده، مش في الفترة)');
+  assert.deepEqual(rows('2) نسبة الإلغاء').map(r => r.slice(0, 6)), [['الجيزة', 4, 1, 0.25, 0, 0], ['القاهرة', 2, 0, 0, 0, 0], ['مش معروفة', 0, 0, '', 0, 0], ['الإجمالي', 6, 1, 1 / 6, 0, 0]]);
   assert.deepEqual(rows('3) نسبة التوصيل').map(r => r.slice(0, 6)), [['الجيزة', 3, 2, 2 / 3, 0, 0.5], ['القاهرة', 2, 1, 1, 1, 0.5], ['مش معروفة', 0, 0, '', 0, ''], ['الإجمالي', 5, 3, 0.75, 1, 0.5]]);
   assert.deepEqual(rows('4) نسبة المرتجع').map(r => r.slice(0, 4)), [['الجيزة', 3, 1, 1 / 3], ['القاهرة', 2, 0, 0], ['مش معروفة', 0, 0, ''], ['الإجمالي', 5, 1, 0.25]]);
   // عمود المحافظة في شيت الأوردرات بيتقري لو الأوردر مش في الملف

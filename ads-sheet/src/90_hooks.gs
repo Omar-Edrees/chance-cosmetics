@@ -30,12 +30,23 @@ function chanceLive_() {
   try { refreshActive_(); } catch (e) { setStatus_('ACTIVE', '✗ ' + errText_(e)); }
   try { refreshBalances_(); } catch (e) { setStatus_('BALANCE', '✗ ' + errText_(e)); }
 }
-function chanceViews_(slow) { try { ensureCostTab_(); } catch (e) { console.error('cost tab: ' + errText_(e)); } writeCatalogTab_(); writeGovTab_(); writeCampaignMap_(); if (slow) { writeProductsTab_(); writeAccountsBE_(); writeTopTab_(); } }
+/* slow (once a day, and 📦): the heavy period tabs, each on its own so one error doesn't stop the others; the result goes to Health. */
+function chanceViews_(slow) {
+  try { ensureCostTab_(); } catch (e) { console.error('cost tab: ' + errText_(e)); }
+  writeCatalogTab_(); writeGovTab_(); writeCampaignMap_();
+  if (!slow) return;
+  const bad = [];
+  [[X.PRODUCTS, () => writeProductsTab_()], [X.ACC_BE, () => writeAccountsBE_()], [X.TOP, () => writeTopTab_()]].forEach(x => {
+    try { x[1](); } catch (e) { bad.push(x[0] + ': ' + errText_(e)); console.error(x[0] + ': ' + errText_(e)); }
+  });
+  setStatus_('DAILY_TABS', bad.length ? '✗ ' + bad.join(' — ') : '✓ اتبنوا على الفترة اللي في B4 والستوك: ' + stockByName_().status);
+}
 function chanceEdit_(name, a1) {
-  if (name === X.PRODUCTS && (a1 === 'B2' || a1 === 'B3')) writeProductsTab_();
+  const sh = () => ss_().getSheetByName(name);
+  if (name === X.PRODUCTS && periodEdit_(sh(), a1)) writeProductsTab_();
   if (name === X.ACC_BE && a1 === 'B2') writeAccountsBE_();
-  if (name === X.TOP && (a1 === 'B2' || a1 === 'B3')) writeTopTab_();
-  if (name === X.GOV && (a1 === 'B2' || a1 === 'B3')) writeGovTab_();
+  if (name === X.TOP && periodEdit_(sh(), a1)) writeTopTab_();
+  if (name === X.GOV && periodEdit_(sh(), a1)) writeGovTab_();
 }
 function refreshProductsNow() {
   try {

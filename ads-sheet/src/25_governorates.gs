@@ -36,8 +36,7 @@ function writeGovTab_() {
   sh.getRange('A1:A3').setValues([['المحافظات — اختار الفترة'], ['من'], ['إلى']]);
   sh.getRange('A1').setFontWeight('bold').setFontSize(13);
   sh.getRange('B2:B3').setNumberFormat('@').setBackground('#fff2cc');
-  if (!asKey_(sh.getRange('B2').getValue())) sh.getRange('B2').setValue(shiftKey_(today, -89));
-  const p = periodFromCells_(sh), by = {}, z = () => ({ day: 0, month: 0, orders: 0, C: 0, R: 0, D: 0, S: 0, P: 0, none: 0 });
+  const p = periodFromCells_(sh, PERIOD.MODES[2]), by = {}, z = () => ({ day: 0, month: 0, orders: 0, C: 0, R: 0, D: 0, S: 0, P: 0, none: 0 });
   const tot = z();
   funnelShop_(p.from < month0 ? p.from : month0, (o, d) => {
     const g = govOf_(o) || GOV.UNKNOWN, x = by[g] = by[g] || z();
