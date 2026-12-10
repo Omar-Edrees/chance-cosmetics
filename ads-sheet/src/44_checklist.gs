@@ -12,10 +12,11 @@
  *  - No Engaged View: no ACTIVE Meta ad set has an engaged-view window in its attribution (attribution_spec without
  *    ENGAGED_VIDEO_VIEW: "Engaged-view: None" in Ads Manager). An ad set with no attribution at all (messages, traffic) is fine.
  *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs, the messages campaigns too.
+ *  - Open Tasks: the tasks of the Actions tab that aren't done yet (checkTasks_), read live each time Today is drawn.
  */
 const CHECK = { KEY: 'CHECKLIST', EVERY_MS: 3 * 3600000, OK: '#b7e1cd', BAD: '#f4c7c3', WAIT: '#e5e7eb', COL: 7,
   FIELDS: 'id,name,campaign_id,campaign{name},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}',
-  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec', ROWS: 'CHECKLIST_ROWS' };
+  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec', ROWS: 'CHECKLIST_ROWS', TASKS: 'Open Tasks' };
 /* [key, title on the sheet, function → {bad: [names], total, unit}]. */
 const CHECK_ITEMS = [['utm', 'UTMs', () => checkUtm_()], ['audience', 'Exclude Refused', () => checkAudience_()],
   ['attribution', 'No Engaged View', () => checkAttribution_()]];
@@ -148,6 +149,21 @@ function refreshChecklist_(force) {
   setStatus_('CHECKLIST', health.join(' — '));
 }
 
+/*
+ * Open Tasks: the tasks in the tasks table of the Actions tab (G–U) that aren't خلصت (لسه or شغال فيها), read from the tab
+ * itself every time Today or Analysis is drawn (not with the 3-hour review): [{text, pri, status, added, camp, late}], the
+ * most urgent first, then the oldest. late = added more than ANA.LATE_DAYS days ago (red in Actions too).
+ */
+function checkTasks_() {
+  const sh = ss_().getSheetByName(ANA.TAB), props = PropertiesService.getDocumentProperties(), n = Number(props.getProperty(ANA.ROWS_KEY) || 0);
+  if (!sh || !(n > 0) || sh.getLastRow() < ANA.TOP + 2) return [];
+  const today = todayKey_(), late = shiftKey_(today, -ANA.LATE_DAYS), old = ['2', '3'].indexOf(props.getProperty(ANA.LAYOUT_KEY)) < 0;
+  return sh.getRange(ANA.TOP + 2, ANA.R, Math.min(n, sh.getLastRow() - ANA.TOP - 1), old ? 5 : ANA.TCOLS).getValues()
+    .filter(v => String(v[0]).trim()).map(v => anaTaskOf_(v, today)).filter(t => t.status !== ANA.STATUS[2])
+    .map(t => ({ text: t.text, pri: t.pri, status: t.status, added: t.added, camp: t.camp, late: t.added < late }))
+    .sort((a, b) => (a.pri - b.pri) || (a.added < b.added ? -1 : a.added > b.added ? 1 : 0));
+}
+
 /* The campaigns of the last review, per check: {key: [{camp, acc, why}]} (the tab Analysis shows them). */
 function checkRows_() { try { return JSON.parse(propGetBig_(CHECK.ROWS) || '{}') || {}; } catch (e) { return {}; } }
 /* The last review: {day, ms, at, items} or null. */
@@ -168,6 +184,13 @@ function todayChecklist_(g, r) {
     g.set(r + 1, C, !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط' : x.bad ? '❌ ' + x.bad + ' ' + x.unit : x.error ? '✗ ماتقراش' : '✅ تمام', Object.assign({ bg: bg }, mid));
     r += 2;
   });
+  // Open Tasks: live from the Actions tab, red with how many aren't done (and how many are late).
+  let open = null;
+  try { open = checkTasks_(); } catch (e) { console.error('open tasks: ' + errText_(e)); }
+  const lateN = open ? open.filter(t => t.late).length : 0, tbg = !open ? CHECK.WAIT : open.length ? CHECK.BAD : CHECK.OK;
+  g.set(r, C, CHECK.TASKS, Object.assign({ bg: tbg, b: 'bold' }, mid));
+  g.set(r + 1, C, !open ? '✗ ماتقراش' : open.length ? '❌ ' + open.length + ' تاسك' + (lateN ? ' (' + lateN + ' متأخر)' : '') : '✅ كله خلص', Object.assign({ bg: tbg }, mid));
+  r += 2;
   if (saved && saved.at) g.set(r, C, 'آخر مراجعة ' + String(saved.at).slice(-5), Object.assign({ fc: '#6b7280' }, mid));
   return r;
 }

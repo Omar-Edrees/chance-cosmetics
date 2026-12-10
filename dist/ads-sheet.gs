@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.101.0',
+  VERSION: '1.101.1',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -10628,9 +10628,11 @@ function anaDrawWatch_(g, r, list) {
 function anaDrawChecklist_(g, r) {
   const R = ANA.R, saved = checkSaved_(), rows = checkRows_();
   const items = CHECK_ITEMS.map(it => ({ key: it[0], title: it[1], x: saved && (saved.items || []).find(y => y.key === it[0]), rows: rows[it[0]] || [] }));
-  const n = items.reduce((s, it) => s + (it.x && !it.x.off ? it.x.bad || 0 : 0), 0);
-  r = anaHead_(g, r, '✅ التشيك ليست (' + n + ')', null, 'كل كامبين شغالة في Meta فيها مشكلة في التشيك ليست بتاع Today، بند بند، والعدد بالكامبين زي Today. ' +
-    'بتتراجع لوحدها أول تحديث في اليوم وكل 3 ساعات' + (saved && saved.at ? '، آخر مراجعة ' + saved.at : '، ولسه ماتراجعتش') + '.');
+  let open = null;
+  try { open = checkTasks_(); } catch (e) { open = null; }
+  const n = items.reduce((s, it) => s + (it.x && !it.x.off ? it.x.bad || 0 : 0), 0) + (open ? open.length : 0);
+  r = anaHead_(g, r, '✅ التشيك ليست (' + n + ')', null, 'كل كامبين شغالة في Meta فيها مشكلة في التشيك ليست بتاع Today، بند بند، والعدد بالكامبين زي Today، وفي الآخر التاسكات اللي ماخلصتش. ' +
+    'الكامبينات بتتراجع لوحدها أول تحديث في اليوم وكل 3 ساعات، والتاسكات مع كل تحديث' + (saved && saved.at ? '، آخر مراجعة ' + saved.at : '، ولسه ماتراجعتش') + '.');
   items.forEach(it => {
     const x = it.x, state = !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط: ' + x.off : x.error && !x.bad ? '✗ ماتقراش: ' + x.error
       : x.bad ? '❌ ' + x.bad + ' ' + x.unit + ' من ' + x.total + (x.error ? ' (من المراجعة اللي قبلها، آخر قراية فشلت)' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : '✅ مفيش ' + x.unit + ' شغالة';
@@ -10643,6 +10645,18 @@ function anaDrawChecklist_(g, r) {
       g.set(r, R + 11, y.why || '', Object.assign({ wr: true }, st));
       r++;
     });
+  });
+  // Open Tasks: every task of the Actions tab that isn't done, the most urgent first (red when it's late, like there).
+  const lateN = open ? open.filter(t => t.late).length : 0;
+  r = anaSub_(g, r, CHECK.TASKS + ' — ' + (!open ? '✗ ماتقراش' : open.length ? '❌ ' + open.length + ' تاسك لسه ماخلصتش' + (lateN ? '، منهم ' + lateN + ' متأخر' : '') + ' (جدول التاسكات في تاب ' + ANA.TAB + ')' : '✅ كل التاسكات خلصت'),
+    ['الأولوية', '', '', '', '', 'التاسك', '', '', '', '', '', 'الحالة والتفاصيل']);
+  if (!open || !open.length) return anaEmpty_(g, r, !open ? '—' : 'مفيش تاسكات لسه ✅');
+  open.forEach(t => {
+    const st = { va: 'middle' }, red = t.late ? { bg: ANA.LATE_BG, fc: '#ffffff' } : {};
+    g.set(r, R, ANA.PRI[t.pri] || '', Object.assign({ b: 'bold', al: 'center', bg: ANA.PRI_BG[t.pri] }, st)); g.merge(r, R, 1, 5);
+    g.set(r, R + 5, t.text, Object.assign({ b: 'bold', wr: true }, st, red)); g.merge(r, R + 5, 1, 6);
+    g.set(r, R + 11, [t.status, 'اتضافت ' + t.added + (t.late ? ' (متأخرة)' : '')].concat(t.camp ? [t.camp] : []).join('\n'), Object.assign({ wr: true }, st, red));
+    r++;
   });
   return r;
 }
@@ -11908,10 +11922,11 @@ function econStoreRoas_(aov) {
  *  - No Engaged View: no ACTIVE Meta ad set has an engaged-view window in its attribution (attribution_spec without
  *    ENGAGED_VIDEO_VIEW: "Engaged-view: None" in Ads Manager). An ad set with no attribution at all (messages, traffic) is fine.
  *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs, the messages campaigns too.
+ *  - Open Tasks: the tasks of the Actions tab that aren't done yet (checkTasks_), read live each time Today is drawn.
  */
 const CHECK = { KEY: 'CHECKLIST', EVERY_MS: 3 * 3600000, OK: '#b7e1cd', BAD: '#f4c7c3', WAIT: '#e5e7eb', COL: 7,
   FIELDS: 'id,name,campaign_id,campaign{name},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}',
-  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec', ROWS: 'CHECKLIST_ROWS' };
+  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec', ROWS: 'CHECKLIST_ROWS', TASKS: 'Open Tasks' };
 /* [key, title on the sheet, function → {bad: [names], total, unit}]. */
 const CHECK_ITEMS = [['utm', 'UTMs', () => checkUtm_()], ['audience', 'Exclude Refused', () => checkAudience_()],
   ['attribution', 'No Engaged View', () => checkAttribution_()]];
@@ -12044,6 +12059,21 @@ function refreshChecklist_(force) {
   setStatus_('CHECKLIST', health.join(' — '));
 }
 
+/*
+ * Open Tasks: the tasks in the tasks table of the Actions tab (G–U) that aren't خلصت (لسه or شغال فيها), read from the tab
+ * itself every time Today or Analysis is drawn (not with the 3-hour review): [{text, pri, status, added, camp, late}], the
+ * most urgent first, then the oldest. late = added more than ANA.LATE_DAYS days ago (red in Actions too).
+ */
+function checkTasks_() {
+  const sh = ss_().getSheetByName(ANA.TAB), props = PropertiesService.getDocumentProperties(), n = Number(props.getProperty(ANA.ROWS_KEY) || 0);
+  if (!sh || !(n > 0) || sh.getLastRow() < ANA.TOP + 2) return [];
+  const today = todayKey_(), late = shiftKey_(today, -ANA.LATE_DAYS), old = ['2', '3'].indexOf(props.getProperty(ANA.LAYOUT_KEY)) < 0;
+  return sh.getRange(ANA.TOP + 2, ANA.R, Math.min(n, sh.getLastRow() - ANA.TOP - 1), old ? 5 : ANA.TCOLS).getValues()
+    .filter(v => String(v[0]).trim()).map(v => anaTaskOf_(v, today)).filter(t => t.status !== ANA.STATUS[2])
+    .map(t => ({ text: t.text, pri: t.pri, status: t.status, added: t.added, camp: t.camp, late: t.added < late }))
+    .sort((a, b) => (a.pri - b.pri) || (a.added < b.added ? -1 : a.added > b.added ? 1 : 0));
+}
+
 /* The campaigns of the last review, per check: {key: [{camp, acc, why}]} (the tab Analysis shows them). */
 function checkRows_() { try { return JSON.parse(propGetBig_(CHECK.ROWS) || '{}') || {}; } catch (e) { return {}; } }
 /* The last review: {day, ms, at, items} or null. */
@@ -12064,6 +12094,13 @@ function todayChecklist_(g, r) {
     g.set(r + 1, C, !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط' : x.bad ? '❌ ' + x.bad + ' ' + x.unit : x.error ? '✗ ماتقراش' : '✅ تمام', Object.assign({ bg: bg }, mid));
     r += 2;
   });
+  // Open Tasks: live from the Actions tab, red with how many aren't done (and how many are late).
+  let open = null;
+  try { open = checkTasks_(); } catch (e) { console.error('open tasks: ' + errText_(e)); }
+  const lateN = open ? open.filter(t => t.late).length : 0, tbg = !open ? CHECK.WAIT : open.length ? CHECK.BAD : CHECK.OK;
+  g.set(r, C, CHECK.TASKS, Object.assign({ bg: tbg, b: 'bold' }, mid));
+  g.set(r + 1, C, !open ? '✗ ماتقراش' : open.length ? '❌ ' + open.length + ' تاسك' + (lateN ? ' (' + lateN + ' متأخر)' : '') : '✅ كله خلص', Object.assign({ bg: tbg }, mid));
+  r += 2;
   if (saved && saved.at) g.set(r, C, 'آخر مراجعة ' + String(saved.at).slice(-5), Object.assign({ fc: '#6b7280' }, mid));
   return r;
 }

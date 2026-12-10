@@ -4069,7 +4069,9 @@ test('Today: التشيك ليست فيها Exclude Refused (كل أد سيت ش
   assert.deepEqual([v[r + 2][6], v[r + 3][6], sh.attr(r + 3, 7).bg, v[r + 4][6], v[r + 5][6], sh.attr(r + 5, 7).bg],
     ['Exclude Refused', '✅ تمام', '#b7e1cd', 'No Engaged View', '✅ تمام', '#b7e1cd']);
   assert.match(e2.doc.STATUS_CHECKLIST, /Exclude Refused: ✅ 2 كامبين كلها تمام — No Engaged View: ✅ 2 كامبين كلها تمام$/);
-  assert.match(String(v[r + 6][6]), /^آخر مراجعة /);
+  // وفي الآخر التاسكات اللي ماخلصتش (مفيش تاسكات: أخضر)
+  assert.deepEqual([v[r + 6][6], v[r + 7][6], sh.attr(r + 8, 7).bg], ['Open Tasks', '✅ كله خلص', '#b7e1cd']);
+  assert.match(String(v[r + 8][6]), /^آخر مراجعة /);
 });
 
 test('Analysis: قسم ✅ التشيك ليست (بيتفتح ويتقفل) فيه كل كامبين فيها مشكلة تحت بندها، بحسابها وإيه الغلط', () => {
@@ -4084,7 +4086,7 @@ test('Analysis: قسم ✅ التشيك ليست (بيتفتح ويتقفل) ف�
   const top = v.findIndex(r => /^✅ التشيك ليست \(/.test(String(r[0])));
   assert.ok(top > 0, 'القسم موجود');
   assert.equal(v[top][0], '✅ التشيك ليست (2)');
-  assert.match(String(v[top + 2][0]), /أول تحديث في اليوم وكل 3 ساعات، آخر مراجعة /);
+  assert.match(String(v[top + 2][0]), /أول تحديث في اليوم وكل 3 ساعات، والتاسكات مع كل تحديث، آخر مراجعة /);
   // تحت + زي باقي الأقسام: مقفول
   assert.equal(an.getRowGroupDepth(top + 3), 1);
   assert.equal(an.getRowGroup(top + 3, 1).isCollapsed(), true);
@@ -4097,4 +4099,20 @@ test('Analysis: قسم ✅ التشيك ليست (بيتفتح ويتقفل) ف�
   assert.equal(an.attr(ex + 3, 14).wr, true, 'كل حاجة في سطر، والخانة بتلف');
   assert.equal(v[en][0], 'No Engaged View — ❌ 1 كامبين من 2');
   assert.deepEqual([v[en + 2][6], v[en + 2][13]], ['Camp K1', '1 أد سيت من 2 شغالين فيها Engaged-view\n• Set 2 (1 يوم)']);
+  assert.equal(v[bar(/^Open Tasks — /)][0], 'Open Tasks — ✅ كل التاسكات خلصت');
+  // التاسكات اللي ماخلصتش في جدول التاسكات بتاع Actions: بتتعد في Today وبتتكتب في Analysis، العاجل الأول، والمتأخرة حمرا
+  const today = e.c.todayKey_(), old = e.c.shiftKey_(today, -3), act = e.ss.getSheetByName('Actions');
+  act.getRange('G6:L8').setValues([['اعمل كرياتيف جديد', '🟠 مهم', 'لسه', today, '', 'Camp K1'], ['وقّف Camp K2', '🔴 عاجل', 'شغال فيها', old, '', ''],
+    ['تاسك خلصت', '🔴 عاجل', 'خلصت', old, '', '']]);
+  e.c.withLock_(() => e.c.writeAnalysisTab_());
+  e.c.writeToday_();
+  const tv = e.ss.getSheetByName('Today').getDataRange().getValues(), tr = tv.findIndex(x => x[6] === 'Open Tasks');
+  assert.equal(tv[tr + 1][6], '❌ 2 تاسك (1 متأخر)');
+  assert.equal(e.ss.getSheetByName('Today').attr(tr + 1, 7).bg, '#f4c7c3');
+  const v2 = an.getDataRange().getValues(), ot = v2.findIndex(r => /^Open Tasks — /.test(String(r[0])));
+  assert.equal(v2.find(r => /^✅ التشيك ليست \(/.test(String(r[0])))[0], '✅ التشيك ليست (4)', '2 كامبين و 2 تاسك');
+  assert.equal(v2[ot][0], 'Open Tasks — ❌ 2 تاسك لسه ماخلصتش، منهم 1 متأخر (جدول التاسكات في تاب Actions)');
+  assert.deepEqual(v2.slice(ot + 2, ot + 4).map(r => [r[0], r[6], r[13]]), [['🔴 عاجل', 'وقّف Camp K2', 'شغال فيها\nاتضافت ' + old + ' (متأخرة)'],
+    ['🟠 مهم', 'اعمل كرياتيف جديد', 'لسه\nاتضافت ' + today + '\nCamp K1']]);
+  assert.equal(an.attr(ot + 3, 7).bg, '#dc2626', 'المتأخرة حمرا زي Actions');
 });
