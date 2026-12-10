@@ -1170,18 +1170,27 @@ function writeMetaCamps_() {
     num(11, plat === 'META' ? fx(s.direct, 1) : '', '0.0');
     if (dupR !== null) num(12, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupBg(dupR) });
     else num(12, '', '@');
-    const roas = ratio(s.rev, s.spend), T = n.target && n.target.v;
+    // The break-even and what the period left after the ads, before the fixed costs. With Shopify orders in the period, from
+    // those orders themselves (each one's value, goods, rates): then Shopify ROAS ≥ تعادل ROAS ⇔ CPP ≤ تعادل CPP ⇔ كسبان ≥ 0,
+    // the three always agree (but on the be.min_roas floor). Without, the row's 17-day basket (mcTarget_, what the decision
+    // goes by). كسبان = what the period's orders leave − the spend with the tax. None on a messages row, or when the only
+    // target is the account's average (no costs).
+    const t17 = n.target || {}, be = !(n.verdict && n.verdict.code === '💬') && t17.real, N = s.econN || 0;
+    let tg = t17;
+    if (be && N > 0) {
+      tg = econTarget_(s.econC / N, s.econV / N, 'أوردرات الفترة دي نفسها (' + N + ' أوردر)');
+      tg.parts = { n: N, span: 'في الفترة دي', value: s.econV / N, goods: s.econG / N, pieces: s.econP / N, d: s.econD / N, r: s.econR / N,
+        dk: s.econK / N, rl: s.econL / N, judge: t17.v ? 'قرار الكامبين بيتاخد على سلة آخر 17 يوم: تعادل ROAS ' + round2_(t17.v) : '' };
+    }
+    const roas = ratio(s.rev, s.spend), T = tg.v, cpp = ratio(s.spend, s.utm);
+    x.note = tg.real ? econNote_(tg.parts, tg) : '';
     num(13, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
-    // The break-even (mcTarget_, the same for every period) and what the period left after the ads, before the fixed costs:
-    // Shopify orders × what an order leaves − the spend with the tax. None on a messages row, or when the only target is
-    // the account's average (no costs).
-    const tg = n.target || {}, be = !(n.verdict && n.verdict.code === '💬') && tg.real, cpp = ratio(s.spend, s.utm);
     const green = { bg: '#d9ead3' }, red = { bg: '#f4cccc' };
     // تعادل ROAS و تعادل CPP: عمودين أحمر على طول في كل صفوف الجدول (مش العناوين)، عشان يتشافوا من أول نظرة جنب الأرقام.
     num(14, be && T ? fx(T, 2) : be && tg.loss ? '∞' : '', '0.00', { bg: MCP.BE_BG });
     num(15, fx(cpp, 0), '#,##0', be && typeof cpp === 'number' ? (cpp <= tg.cpa ? green : red) : {});
     num(16, be ? fx(tg.cpa, 0) : '', '#,##0', { bg: MCP.BE_BG });
-    const profit = be && (s.spend > 0 || s.utm > 0) ? s.utm * tg.contrib - s.spend * (1 + taxRate_()) : null;
+    const profit = be && (s.spend > 0 || s.utm > 0) ? (N > 0 ? s.econC : 0) + (s.utm - N) * t17.contrib - s.spend * (1 + taxRate_()) : null;
     num(17, fx(profit, 0), '#,##0;-#,##0', typeof profit === 'number' ? Object.assign({ b: 'bold' }, profit >= 0 ? { fc: '#38761d' } : { fc: '#cc0000' }) : {});
     num(18, fx(ratio(s.rev, s.utm), 0), '#,##0');
     num(19, fx(ratio(s.utm, s.clicks), 4), '0.00%');
@@ -1192,19 +1201,25 @@ function writeMetaCamps_() {
     num(24, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
   };
   const warn = econWarn_();
-  const paint = (pi, put) => {
+  const paint = (pi, put, note) => {
     const per = pers[pi], pd = pdataOf(pi);
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
-      'تعادل ROAS و تعادل CPP: لكل صف لوحده، من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للأوردر، باكينج واحد مهما كان فيه كام قطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
-      'CPP = الصرف (من غير الضريبة) ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = أوردرات شوبيفاي (UTM) × اللي الأوردر بيسيبه قبل الإعلان − الصرف بالضريبة، قبل المصاريف الثابتة. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
+      'تعادل ROAS و تعادل CPP: لكل صف لوحده، من أوردرات شوبيفاي بتاعته في الفترة دي نفسها (عشان Shopify ROAS و CPP وكسبان / خسران يتفقوا دايمًا)، ولو مالوش أوردرات فيها من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للأوردر، باكينج واحد مهما كان فيه كام قطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
+      'CPP = الصرف (من غير الضريبة) ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = اللي أوردرات شوبيفاي (UTM) بتاعة الفترة بتسيبه قبل الإعلان (كل أوردر بقيمته وبضاعته) − الصرف بالضريبة، قبل المصاريف الثابتة. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', warn ? { fc: '#991b1b', bg: '#fde2e2', b: 'bold' } : { fc: '#374151' });
     pcards.forEach(c => cardCells(c, dups[pi], put));
-    prows.forEach(x => { const k = typeof x.fixed === 'number' && x.fixed >= 0 ? x.fixed : pi; rowCells(x, looks[k], k === pi ? pd : pdataOf(k), put); });
+    prows.forEach(x => {
+      const k = typeof x.fixed === 'number' && x.fixed >= 0 ? x.fixed : pi;
+      x.note = '';
+      rowCells(x, looks[k], k === pi ? pd : pdataOf(k), put);
+      if (note) note(x.r, x.note || '');
+    });
   };
-  paint(ci, (row, col, v, style) => g.set(row, col, v, style));
+  const drawNotes = new Map();
+  paint(ci, (row, col, v, style) => g.set(row, col, v, style), (row, text) => drawNotes.set(row, text));
   // Every period, ready to write: a line per row and period, its cells from the first column [value, format, background, color, bold].
   const cache = [];
   pers.forEach((p, pi) => {
@@ -1213,7 +1228,7 @@ function writeMetaCamps_() {
       const s = Object.assign({ bg: null, fc: '#000000', b: 'normal', nf: 'General' }, style || {});
       if (!byRow.has(row)) byRow.set(row, []);
       byRow.get(row).push([col, v === null || v === undefined ? '' : v, s.nf, s.bg, s.fc, s.b]);
-    });
+    }, (row, text) => cache.push([pi, row, 'note', text]));
     byRow.forEach((cells, row) => { cells.sort((a, b) => a[0] - b[0]); cache.push([pi, row, cells[0][0], JSON.stringify(cells.map(x => x.slice(1)))]); });
   });
 
@@ -1246,12 +1261,13 @@ function writeMetaCamps_() {
   propSetBig_(MCP.LINKS, JSON.stringify({ gid: sh.getSheetId(), rows: campRows }));
   try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
   const drew = writeGrid_(sh, g);
-  // The break-even's calculation, step by step, as a note on each row's تعادل ROAS cell (the same for every period).
+  // The break-even's calculation, step by step, as a note on each row's تعادل ROAS cell (of the period shown; the other
+  // periods' notes are in the cache, for B2).
   try {
     const last = prows.reduce((m, x) => Math.max(m, x.r), 0);
     if (last >= first) {
       const notes = Array.from({ length: last - first + 1 }, () => ['']);
-      prows.forEach(x => { if (x.n.target) notes[x.r - first][0] = econNote_(x.n.target.parts, x.n.target); });
+      drawNotes.forEach((text, row) => { if (row >= first && row <= last) notes[row - first][0] = text; });
       sh.getRange(first, 14, notes.length, 1).setNotes(notes);
     }
   } catch (e) { console.error('be notes: ' + errText_(e)); }
@@ -1307,7 +1323,8 @@ function mcApplyPeriod_() {
   try { meta = JSON.parse(props.getProperty(MCP.CACHE) || 'null'); grp = JSON.parse(props.getProperty(MC.GROUPS) || 'null'); } catch (e) { return false; }
   const pi = MCP.PERIODS.indexOf(mcChoice_());
   if (!sh || !csh || !meta || !grp || meta.sig !== grp.sig || meta.day !== todayKey_() || pi < 0 || csh.getLastRow() < 2) return false;
-  const rows = csh.getRange(2, 1, csh.getLastRow() - 1, MCP_CACHE_HEADERS.length).getValues().filter(x => x[0] !== '' && Number(x[0]) === pi)
+  const all = csh.getRange(2, 1, csh.getLastRow() - 1, MCP_CACHE_HEADERS.length).getValues().filter(x => x[0] !== '' && Number(x[0]) === pi);
+  const notes = all.filter(x => x[2] === 'note'), rows = all.filter(x => x[2] !== 'note')
     .map(x => ({ r: Number(x[1]), c: Number(x[2]), cells: JSON.parse(String(x[3])) })).sort((a, b) => a.r - b.r);
   if (!rows.length) return false;
   for (let i = 0; i < rows.length;) {
@@ -1317,6 +1334,15 @@ function mcApplyPeriod_() {
     sh.getRange(block[0].r, block[0].c, block.length, block[0].cells.length).setNumberFormats(pick(1)).setValues(pick(0))
       .setBackgrounds(pick(2)).setFontColors(pick(3)).setFontWeights(pick(4));
     i = k;
+  }
+  // The break-even's note of this period, on each row's تعادل ROAS cell.
+  if (notes.length) {
+    try {
+      const rs = notes.map(x => Number(x[1])), lo = Math.min.apply(null, rs), hi = Math.max.apply(null, rs);
+      const col = Array.from({ length: hi - lo + 1 }, () => ['']);
+      notes.forEach(x => { col[Number(x[1]) - lo][0] = String(x[3] || ''); });
+      sh.getRange(lo, 14, col.length, 1).setNotes(col);
+    } catch (e) { console.error('be notes: ' + errText_(e)); }
   }
   props.deleteProperty('GH_' + MC.TAB); // the next draw writes the whole page again
   return true;

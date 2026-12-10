@@ -109,7 +109,7 @@ function econNote_(x, tg) {
   const kept = x.value - x.goods - c.ship - c.other - c.pack, back = c.ret + c.other + c.pack;
   const lines = [
     'التعادل: ' + tg.src,
-    'متوسط الأوردر: ' + f(x.value) + ' (فيه شحن العميل)' + (x.n ? ' من ' + x.n + ' أوردر في آخر 17 يوم' : ''),
+    'متوسط الأوردر: ' + f(x.value) + ' (فيه شحن العميل)' + (x.n ? ' من ' + x.n + ' أوردر ' + (x.span || 'في آخر 17 يوم') : ''),
     '− البضاعة: ' + f(x.goods) + ' (' + f(x.pieces) + ' قطعة في المتوسط)',
     '− شحن بوسطة: ' + f(c.ship) + (c.other ? '\n− تكاليف تانية: ' + f(c.other) : ''),
     '− التغليف: ' + f(c.pack) + ' (باكينج واحد للأوردر)',
@@ -121,6 +121,7 @@ function econNote_(x, tg) {
       '\nتعادل CPP = ' + f(x.value) + ' ÷ ' + beFloor_() + ' = ' + f(tg.cpa)
       : 'تعادل CPP = ' + f(tg.contrib) + ' ÷ ' + round2_(1 + c.tax) + ' (ضريبة الإعلان) = ' + f(tg.cpa) + '\nتعادل ROAS = ' + f(x.value) + ' ÷ ' + f(tg.cpa) + ' = ' + round2_(tg.v)
   ];
+  if (x.judge) lines.push(x.judge);
   return lines.join('\n');
 }
 

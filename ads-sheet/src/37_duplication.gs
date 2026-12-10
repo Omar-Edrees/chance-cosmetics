@@ -23,7 +23,11 @@ const DUP = { TAB: 'Duplication', HIGH: 0.2 };
 function dupRate_(pixel, shop) { return pixel > 0 ? (pixel - shop) / pixel : null; }
 
 /* rev: the UTM orders' sales (Today's offers table, ROAS in Meta Campaigns); imp and clicks for CPM / CTR / conversion. */
-function dupZero_() { return { spend: 0, pixel: 0, utm: 0, direct: 0, rev: 0, imp: 0, clicks: 0 }; }
+/* econ*: the UTM orders' own economics (43_unit_econ.gs) summed, for Meta Campaigns' break-even and profit of the period. */
+function dupZero_() {
+  return { spend: 0, pixel: 0, utm: 0, direct: 0, rev: 0, imp: 0, clicks: 0,
+    econN: 0, econV: 0, econC: 0, econG: 0, econP: 0, econD: 0, econR: 0, econK: 0, econL: 0 };
+}
 
 /*
  * Both platforms for the period: {META, TIKTOK}, each {camps: [campaign nodes], all: sums, utmLost, directLost}.
@@ -75,6 +79,8 @@ function dupData_(from, to) {
   const directs = [];
   if (ss_().getSheetByName(APP.T.ORDERS)) {
     const known = metaIdsOf_();
+    let eok = false;
+    try { eok = econStore_().ok; } catch (e) { eok = false; }
     recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
       const d = asKey_(o[2]), p = o[3];
       if (!d || d < from || d > to) return;
@@ -83,7 +89,13 @@ function dupData_(from, to) {
       const k = p + '|', u = String(o[13] || '').trim(), a = String(o[14] || '') || (adRow.has(k + u) ? u : ''), s = String(o[17] || ''), c = String(o[16] || '');
       const byName = P[p].byName.get(norm_(o[12])) || P[p].byName.get(norm_(o[11]));
       const n = a && adRow.has(k + a) ? ad(p, a) : s && setRow.has(k + s) ? set(p, s) : c && campRow.has(k + c) ? camp(p, c) : byName ? camp(p, byName) : null;
-      if (n) { n.t.utm++; n.t.rev += num_(o[7]); } else P[p].utmLost++;
+      if (!n) { P[p].utmLost++; return; }
+      n.t.utm++; n.t.rev += num_(o[7]);
+      const x = eok ? econOrder_(o) : null;
+      if (x) {
+        const t = n.t;
+        t.econN++; t.econV += x.value; t.econC += x.contrib; t.econG += x.goods; t.econP += x.pieces; t.econD += x.d; t.econR += x.r; t.econK += x.dk; t.econL += x.rl;
+      }
     });
   }
   directs.forEach(x => {

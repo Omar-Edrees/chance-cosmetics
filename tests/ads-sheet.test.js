@@ -3683,7 +3683,8 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   // الحسبة خطوة بخطوة في ملاحظة على خانة تعادل ROAS
   const k1r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K1') + 1, k2r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K2') + 1;
   const n1 = sh.attr(k1r, 14).note, n2 = sh.attr(k2r, 14).note;
-  assert.match(n1, /متوسط الأوردر: 400 .* من 17 أوردر/);
+  assert.match(n1, /متوسط الأوردر: 400 .* من 13 أوردر في الفترة دي/, 'التعادل من أوردرات الفترة نفسها');
+  assert.match(n1, /قرار الكامبين بيتاخد على سلة آخر 17 يوم: تعادل ROAS 4/);
   assert.match(n1, /− البضاعة: 150 \(1 قطعة/);
   assert.match(n1, /− التغليف: 15\.4 \(باكينج واحد للأوردر\)/);
   assert.match(n1, /= لو اتسلم: 155\.6/);
@@ -3694,6 +3695,45 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   assert.match(n2, /القطعة لوحدها/);
   assert.match(n2, /تعادل CPP = 103\.6 ÷ 1\.14 \(ضريبة الإعلان\) = 90\.8\nتعادل ROAS = 385 ÷ 90\.8 = 4\.24/);
   assert.equal(sh.attr(4, 14).note || '', '', 'العنوان من غير ملاحظة');
+});
+
+test('Shopify ROAS و CPP وكسبان / خسران بيتفقوا دايمًا: التعادل من أوردرات الفترة نفسها، مش من سلة الـ 17 يوم', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
+  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T10:00:00+03:00',
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
+  const rows = [], orders = [];
+  let oid = 1;
+  // كل يوم صرف 150 وأوردر بـ 400 (قطعة)، وإمبارح الأوردر كان أكبر: 700 (قطعتين)
+  for (let n = 1; n <= 17; n++) {
+    rows.push(ad(n, 'K3', '1200000000311', 150));
+    orders.push(n === 1 ? flow(oid++, n, '1200000000311', 'Lip Oil x2', 700) : flow(oid++, n, '1200000000311', 'Lip Oil x1', 400));
+  }
+  const st = {};
+  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999', 'Lip Oil x1', 400)); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
+    activeAds: { [A1]: ['1200000000311'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
+  e.c.setupAll();
+  const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
+  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  const ct = e.ss.getSheetByName('تكلفة المنتجات');
+  ct.getRange(1, 1, 2, 9).setValues([
+    ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
+    ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
+  e.c.liveTick(); e.c.liveTick();
+  const sh = e.ss.getSheetByName('Meta Campaigns');
+  sh.getRange('B2').setValue('إمبارح');
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
+  const v = sh.getDataRange().getValues(), r = v.findIndex(x => String(x[4]).trim() === 'Lip Oil | K3'), K3 = v[r];
+  // إمبارح: صرف 150 وأوردر واحد بـ 700 → ROAS 4.67. الأوردر ده بيسيب 0.8 × (700 − 300 − 79 − 15.4) − 0.12 × (59 + 15.4) = 235.55
+  // تعادل ROAS = 700 × 1.14 ÷ 235.55 = 3.39 (أخضر)، تعادل CPP = 235.55 ÷ 1.14 = 207 و CPP 150 (أخضر)، والكسبان = 235.55 − 171 = 65
+  // (سلة الـ 17 يوم كانت هتقول تعادل 3.88 و CPP 108، فالرؤاس أخضر والـ CPP أحمر والخسارة −48: نفس المشكلة)
+  assert.deepEqual(K3.slice(12, 17), [4.67, 3.39, 150, 207, 65]);
+  assert.equal(sh.attr(r + 1, 13).bg, '#d9ead3', 'الرؤاس أخضر');
+  assert.equal(sh.attr(r + 1, 15).bg, '#d9ead3', 'الـ CPP أخضر');
+  assert.match(sh.attr(r + 1, 14).note, /من 1 أوردر في الفترة دي[\s\S]*قرار الكامبين بيتاخد على سلة آخر 17 يوم: تعادل ROAS 3\.88/);
 });
 
 test('تاب تكلفة المنتجات بيتملى مرة واحدة من شيت الحدود وبعدها ثابت، ولو مااتسحبش Meta Campaigns و Health بيقولوا إن التعادل ثابت وليه', () => {
