@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.2',
+  VERSION: '1.99.3',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -81,7 +81,7 @@ const SETTINGS_SPEC = [
   ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
   ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
-  ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتسحب منه لوحده كل يوم (تكلفة كل منتج وسعره ونسبة تسليمه)، فاضي = بتلصقه بإيدك'],
+  ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف كل قطعة بالجنيه: بيتحسب على كل قطعة بتتشحن (اللي اتسلمت واللي رجعت)'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
@@ -11290,7 +11290,7 @@ function msgTopic_(camp, set, ad) {
 const ECON = {
   TAB: 'تكلفة المنتجات', HIDDEN: 'ECON_TAB_HIDDEN', MIN_PRODUCT_ORDERS: 20, MIN_ROW_ORDERS: 3, MIN_KNOWN: 30,
   MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6, SYNC_DAY: 'COST_SYNC_DAY', MIN_SYNC: 20,
-  NOTE: 'الصق هنا تاب «تكلفة المنتجات» من شيت حدود الإعلانات زي ما هو (من الخانة A1)، لو الشيت ماقدرش يسحبه لوحده من costs.sheet_url. الشيت بيدوّر على صف العناوين لوحده ' +
+  NOTE: 'التاب ده بيتملى مرة واحدة لوحده من شيت حدود الإعلانات (costs.sheet_url) وبعدها بيفضل ثابت. لو مااتملاش، الصق هنا تاب «تكلفة المنتجات» من شيت الحدود زي ما هو (من الخانة A1). الشيت بيدوّر على صف العناوين لوحده ' +
     '(المنتج، سعر البيع للقطعة، تكلفة القطعة (COGS)، أوردرات نوفمبر، نسبة التسليم). التاب بيستخبى لوحده أول ما يلاقي الأرقام.'
 };
 let ECON_ = {};
@@ -11310,14 +11310,15 @@ function ensureCostTab_() {
 }
 
 /*
- * The cost tab copied from the limits sheet (costs.sheet_url) as values: once a day, and on 📦 (force). The local tab is
- * only a copy, so a paste by hand still works when the setting is empty or the limits sheet can't be opened. The local tab
- * stays as it was when the source has no header row, has fewer than ECON.MIN_SYNC products, or its search box has a word in
- * it (it then shows only what was searched).
+ * The cost tab is fixed: it's filled ONCE, while it has no costs, from the limits sheet (costs.sheet_url) as values, and
+ * after that nothing ever changes it (no sync, no update): the costs are what it has. Tried once a day (and on 📦) only
+ * while it's empty. Not filled when the source has no header row, has fewer than ECON.MIN_SYNC products, or its search box
+ * has a word in it (it then shows only what was searched). A paste by hand works the same way.
  */
 function syncCostTab_(force) {
   const url = cfgStr_('costs.sheet_url') || '', m = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/), id = m ? m[1] : (/^[a-zA-Z0-9_-]{20,}$/.test(url) ? url : '');
   if (!id) return;
+  if (econCosts_().count) return; // fixed: filled once, never again
   const props = PropertiesService.getDocumentProperties(), today = todayKey_();
   if (!force && props.getProperty(ECON.SYNC_DAY) === today) return;
   props.setProperty(ECON.SYNC_DAY, today);
@@ -11338,9 +11339,9 @@ function syncCostTab_(force) {
     sh.getRange(1, 1, v.length, W).setValues(v);
     ECON_ = {};
     const c = econCosts_();
-    setStatus_('COST_TAB', '✓ اتسحب من شيت الحدود: ' + c.count + ' منتج ليهم تكلفة' + (c.bad.length ? '، و ' + c.bad.length + ' تكلفتهم مش أقل من سعرهم (مش متاخدين)' : ''));
+    setStatus_('COST_TAB', '✓ اتملى مرة واحدة من شيت الحدود وثابت من ساعتها: ' + c.count + ' منتج ليهم تكلفة' + (c.bad.length ? '، و ' + c.bad.length + ' تكلفتهم مش أقل من سعرهم (مش متاخدين)' : ''));
   } catch (e) {
-    setStatus_('COST_TAB', '✗ ماقدرتش أسحب تاب «' + ECON.TAB + '» من شيت الحدود (costs.sheet_url): ' + errText_(e) +
+    setStatus_('COST_TAB', '✗ التاب لسه فاضي، وماقدرتش أملاه من شيت الحدود (costs.sheet_url): ' + errText_(e) +
       '. اتأكد إن الإيميل اللي شغال بيه الشيت يقدر يفتح شيت الحدود، أو الصق التاب بإيدك');
   }
 }

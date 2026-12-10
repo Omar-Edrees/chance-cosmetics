@@ -3637,7 +3637,7 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   e.c.setupAll();
   // تاب تكلفة المنتجات اتعمل فاضي ومكتوب فيه تلصق إيه
   const ct = e.ss.getSheetByName('تكلفة المنتجات');
-  assert.match(String(ct.getRange(1, 1).getValue()), /^الصق هنا تاب «تكلفة المنتجات»/);
+  assert.match(String(ct.getRange(1, 1).getValue()), /الصق هنا تاب «تكلفة المنتجات»/);
   // اللصق زي ما هو من شيت الحدود: صفين فوق، وبعدهم العناوين
   const paste = [['ابحث باسم المنتج (أو سيبها فاضية تشوف كله):', '', '', '', '', '', '', '', ''], ['مكسب القطعة = ...', '', '', '', '', '', '', '', ''],
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
@@ -3678,14 +3678,14 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   assert.deepEqual(set.slice(13, 17), [4, 100, 100, 5]);
 });
 
-test('تاب تكلفة المنتجات بيتسحب لوحده من شيت الحدود، ولو مااتسحبش Meta Campaigns و Health بيقولوا إن التعادل ثابت وليه', () => {
+test('تاب تكلفة المنتجات بيتملى مرة واحدة من شيت الحدود وبعدها ثابت، ولو مااتسحبش Meta Campaigns و Health بيقولوا إن التعادل ثابت وليه', () => {
   const e = env();
   e.c.setupAll();
   // من غير تكاليف: التعادل رقم واحد (be.roas)، والسبب مكتوب
   e.ss.getSheetByName('Settings').getDataRange().getValues().forEach((r, i) => { if (r[0] === 'be.roas') e.ss.getSheetByName('Settings').getRange(i + 1, 2).setValue('5.5'); });
   e.c.resetCaches_(); e.c.syncCostTab_(false);
   assert.match(e.c.econWarn_(), /رقم واحد لكل الصفوف \(be\.roas = 5\.5 من Settings\) لأن ناقص تاب تكلفة المنتجات/);
-  assert.match(e.c.econWarn_(), /ماقدرتش أسحب تاب «تكلفة المنتجات» من شيت الحدود/, 'شيت الحدود مش متفتح في التيست');
+  assert.match(e.c.econWarn_(), /التاب لسه فاضي، وماقدرتش أملاه من شيت الحدود/, 'شيت الحدود مش متفتح في التيست');
   // شيت الحدود: صف البحث، والملاحظة، والعناوين، و 25 منتج
   const id = '1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0', limits = new FakeSpreadsheet('limits', id), orig = e.c.SpreadsheetApp.openById;
   const head = ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'];
@@ -3700,10 +3700,12 @@ test('تاب تكلفة المنتجات بيتسحب لوحده من شيت ا�
   assert.equal(e.c.econCosts_().count, 0);
   src.getRange(1, 2).setValue('');
   e.c.syncCostTab_(true);
-  assert.match(e.c.getStatus_('COST_TAB'), /✓ اتسحب من شيت الحدود: 25 منتج/);
+  assert.match(e.c.getStatus_('COST_TAB'), /✓ اتملى مرة واحدة من شيت الحدود وثابت من ساعتها: 25 منتج/);
   assert.equal(e.c.econCosts_().count, 25);
-  // مرة في اليوم بس من غير force
+  // ثابت: بعد ما اتملى مابيتغيرش أبدًا، حتى لو شيت الحدود اتغير وحتى مع 📦 (force) وفي يوم جديد
   src.getRange(4, 1).setValue('Renamed');
-  e.c.syncCostTab_(false);
+  e.c.resetCaches_(); e.c.syncCostTab_(true);
+  e.doc.COST_SYNC_DAY = '2000-01-01'; e.c.resetCaches_(); e.c.syncCostTab_(false);
   assert.equal(e.ss.getSheetByName('تكلفة المنتجات').getRange(4, 1).getValue(), 'Product 1');
+  assert.doesNotMatch(e.c.econWarn_(), /ناقص تاب/);
 });
