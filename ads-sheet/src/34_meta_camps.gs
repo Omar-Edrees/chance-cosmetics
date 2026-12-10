@@ -707,6 +707,7 @@ const MCP = {
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
+  BE_BG: '#ea9999', // تعادل ROAS و تعادل CPP: أحمر في كل صفوف الجدول
   TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, METRIC_COL: 25, TASK_COL: 28, ID_COL: 29,
   WIDTHS: [120, 30, 60, 60, 300, 140, 85, 80, 70, 80, 80, 85, 75, 70, 70, 70, 95, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
   STATUS: 'MCAMP_STATUS', TOGGLES: 'MCAMP_TOGGLES', TT_STATE: 'MCAMP_TT_STATE',
@@ -1174,9 +1175,10 @@ function writeMetaCamps_() {
     // the account's average (no costs).
     const tg = n.target || {}, be = !(n.verdict && n.verdict.code === '💬') && tg.real, cpp = ratio(s.spend, s.utm);
     const green = { bg: '#d9ead3' }, red = { bg: '#f4cccc' };
-    num(14, be && T ? fx(T, 2) : be && tg.loss ? '∞' : '', '0.00');
+    // تعادل ROAS و تعادل CPP: عمودين أحمر على طول في كل صفوف الجدول (مش العناوين)، عشان يتشافوا من أول نظرة جنب الأرقام.
+    num(14, be && T ? fx(T, 2) : be && tg.loss ? '∞' : '', '0.00', { bg: MCP.BE_BG });
     num(15, fx(cpp, 0), '#,##0', be && typeof cpp === 'number' ? (cpp <= tg.cpa ? green : red) : {});
-    num(16, be ? fx(tg.cpa, 0) : '', '#,##0');
+    num(16, be ? fx(tg.cpa, 0) : '', '#,##0', { bg: MCP.BE_BG });
     const profit = be && (s.spend > 0 || s.utm > 0) ? s.utm * tg.contrib - s.spend * (1 + taxRate_()) : null;
     num(17, fx(profit, 0), '#,##0;-#,##0', typeof profit === 'number' ? Object.assign({ b: 'bold' }, profit >= 0 ? { fc: '#38761d' } : { fc: '#cc0000' }) : {});
     num(18, fx(ratio(s.rev, s.utm), 0), '#,##0');
