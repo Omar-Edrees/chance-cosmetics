@@ -14,7 +14,7 @@ function productNameOf_(title) {
 /* A product's break-even ROAS for a cell (never under be.min_roas), '' when there are no costs or it loses with no ads. */
 function beRoasCell_(p) { const v = beRoasOf_(p); return v === null ? '' : round2_(v); }
 const XP_HEADERS = ['شغال', 'المنتج', 'الستوك', 'الستوك يكفي كام يوم', 'قطع اتباعت', 'أوردرات فيها المنتج', 'الصرف',
-  'منه مش متأكد', 'أوردرات (المنتج أول قطعة)', 'تكلفة الأوردر + الضريبة', 'المبيعات', 'Shopify ROAS', 'AOV',
+  'منه مش متأكد', 'أوردرات (المنتج أول قطعة)', 'تكلفة الأوردر (CPP)', 'المبيعات', 'Shopify ROAS', 'AOV',
   'نقطة التعادل', 'تعادل ROAS', 'الإشارة', 'إعلانات Meta شغالة', 'ملاحظة'];
 
 function writeProductsTab_() {

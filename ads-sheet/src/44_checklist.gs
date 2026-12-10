@@ -2,7 +2,8 @@
  * Today's CHECKLIST: column G, next to the balances (the left tables under OFFERS & NEW TESTING are A:F there). A cell per
  * check: green when all is right, red with the number of problems on the row under it. Checked on its own by
  * refreshChecklist_ (EXT.live) the first update of each day and every CHECK.EVERY_MS after, kept in CHECKLIST; which ones
- * are wrong goes to Health. Read-only on Meta. More checks are added to CHECK_ITEMS as the owner asks for them.
+ * are wrong goes to Health, and every failing campaign with its account and what's wrong to CHECKLIST_ROWS (the tab Analysis
+ * shows them under its ✅ التشيك ليست part). Read-only on Meta. More checks are added to CHECK_ITEMS as the owner asks for them.
  *  - UTMs: every ACTIVE Meta ad (messages campaigns too) has the URL parameters of checklist.utm (each name with its value,
  *    in any order) in its URL parameters (url_tags) or its link. Counted by campaign: a campaign with one ad without them is
  *    one problem.
@@ -11,10 +12,11 @@
  *  - No Engaged View: no ACTIVE Meta ad set has an engaged-view window in its attribution (attribution_spec without
  *    ENGAGED_VIDEO_VIEW: "Engaged-view: None" in Ads Manager). An ad set with no attribution at all (messages, traffic) is fine.
  *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs, the messages campaigns too.
+ *  - Open Tasks: the tasks of the Actions tab that aren't done yet (checkTasks_), read live each time Today is drawn.
  */
 const CHECK = { KEY: 'CHECKLIST', EVERY_MS: 3 * 3600000, OK: '#b7e1cd', BAD: '#f4c7c3', WAIT: '#e5e7eb', COL: 7,
   FIELDS: 'id,name,campaign_id,campaign{name},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}',
-  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec' };
+  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec', ROWS: 'CHECKLIST_ROWS', TASKS: 'Open Tasks' };
 /* [key, title on the sheet, function → {bad: [names], total, unit}]. */
 const CHECK_ITEMS = [['utm', 'UTMs', () => checkUtm_()], ['audience', 'Exclude Refused', () => checkAudience_()],
   ['attribution', 'No Engaged View', () => checkAttribution_()]];
@@ -40,21 +42,35 @@ function adUrlTexts_(ad) {
   ((c.asset_feed_spec || {}).link_urls || []).forEach(l => { out.push(l.url_tags); out.push(l.website_url); });
   return out.filter(Boolean);
 }
-/* The UTMs check: {bad: [campaign names], total: campaigns checked, unit}, from the ACTIVE ads of every Meta account. */
+/*
+ * The UTMs check: {bad: [campaign names], rows: [{camp, acc, why}], total: campaigns checked, unit}, from the ACTIVE ads of
+ * every Meta account. why: how many of its running ads miss them, and which names are missing or wrong (one a line).
+ */
 function checkUtm_() {
-  const want = utmPairs_(cfgStr_('checklist.utm')), keys = Object.keys(want), camps = {}, bad = {};
-  if (!keys.length) return { bad: [], total: 0, unit: 'كامبين', off: 'checklist.utm فاضي في Settings' };
+  const want = utmPairs_(cfgStr_('checklist.utm')), keys = Object.keys(want), camps = {}, order = [];
+  if (!keys.length) return { bad: [], rows: [], total: 0, unit: 'كامبين', off: 'checklist.utm فاضي في Settings' };
+  const same = (a, b) => String(a || '').replace(/\s+/g, '').toLowerCase() === String(b || '').replace(/\s+/g, '').toLowerCase();
   accounts_('META').forEach(acc => {
     metaAll_('act_' + acc.id + '/ads', { fields: CHECK.FIELDS, effective_status: JSON.stringify(['ACTIVE']), limit: 200 }).forEach(ad => {
       const id = String(ad.campaign_id || ''), name = (ad.campaign || {}).name || id;
       if (!id) return;
-      camps[id] = name;
+      const c = camps[id] = camps[id] || { camp: name, acc: acc.name || acc.id, n: 0, bad: 0, miss: {} };
+      c.n++;
       const have = {};
       adUrlTexts_(ad).forEach(t => { const p = utmPairs_(t); Object.keys(p).forEach(k => { if (!(k in have) && p[k] !== '') have[k] = p[k]; }); });
-      if (keys.some(k => String(have[k] || '').replace(/\s+/g, '').toLowerCase() !== want[k].replace(/\s+/g, '').toLowerCase())) bad[id] = name;
+      const wrong = keys.filter(k => !same(have[k], want[k]));
+      if (!wrong.length) return;
+      if (!c.bad) order.push(id); // in the order they're found
+      c.bad++;
+      wrong.forEach(k => { c.miss[k] = k in have ? 'غلط' : 'ناقص'; });
     });
   });
-  return { bad: Object.keys(bad).map(id => bad[id]), total: Object.keys(camps).length, unit: 'كامبين' };
+  const rows = order.map(id => {
+    const c = camps[id];
+    return { camp: c.camp, acc: c.acc, why: [c.bad + ' ' + (c.bad === 1 ? 'إعلان' : 'إعلانات') + ' من ' + c.n + ' شغالين']
+      .concat(Object.keys(c.miss).map(k => k + ' ' + c.miss[k])).join('\n') };
+  });
+  return { bad: rows.map(x => x.camp), rows: rows, total: Object.keys(camps).length, unit: 'كامبين' };
 }
 
 /* Every ACTIVE ad set of every Meta account, with its targeting and attribution: read once for the checks of one run. */
@@ -64,32 +80,45 @@ function checkSets_() {
   try {
     const out = [];
     accounts_('META').forEach(acc => metaAll_('act_' + acc.id + '/adsets', { fields: CHECK.SET_FIELDS, effective_status: JSON.stringify(['ACTIVE']), limit: 100 })
-      .forEach(x => out.push(x)));
+      .forEach(x => { x.acc = acc.name || acc.id; out.push(x); }));
     CHECK_SETS_ = out;
   } catch (e) { CHECK_SETS_ = { error: e }; throw e; }
   return CHECK_SETS_;
 }
-/* The ad sets → {bad: [campaign names], total: campaigns, unit}: a campaign with one ad set that fails ok(set) is one problem. */
-function checkByCampaign_(ok) {
-  const camps = {}, bad = {};
+/*
+ * The ad sets → {bad: [campaign names], rows: [{camp, acc, why}], total: campaigns, unit}: a campaign with one ad set that
+ * fails ok(set) is one problem. why: how many of its running ad sets fail, then detail(set) of each (one a line, at most 5).
+ */
+function checkByCampaign_(ok, word, detail) {
+  const camps = {}, order = [];
   checkSets_().forEach(x => {
     const id = String(x.campaign_id || ''), name = (x.campaign || {}).name || id;
     if (!id) return;
-    camps[id] = name;
-    if (!ok(x)) bad[id] = name;
+    const c = camps[id] = camps[id] || { camp: name, acc: x.acc || '', n: 0, bad: [] };
+    c.n++;
+    if (ok(x)) return;
+    if (!c.bad.length) order.push(id);
+    c.bad.push(x);
   });
-  return { bad: Object.keys(bad).map(id => bad[id]), total: Object.keys(camps).length, unit: 'كامبين', none: 'أد سيتس شغالة' };
+  const rows = order.map(id => {
+    const c = camps[id], k = c.bad.length;
+    return { camp: c.camp, acc: c.acc, why: [k + ' أد ' + (k === 1 ? 'سيت' : 'سيتس') + ' من ' + c.n + ' شغالين ' + word]
+      .concat(c.bad.slice(0, 5).map(x => '• ' + (x.name || x.id) + (detail ? detail(x) : '')), k > 5 ? ['و ' + (k - 5) + ' كمان'] : []).join('\n') };
+  });
+  return { bad: rows.map(x => x.camp), rows: rows, total: Object.keys(camps).length, unit: 'كامبين', none: 'أد سيتس شغالة' };
 }
 /* Exclude Refused: the audience of checklist.exclude_audience (a part of its name, any case, or its ID) is excluded. */
 function checkAudience_() {
   const want = String(cfgStr_('checklist.exclude_audience') || '').trim().toLowerCase();
-  if (!want) return { bad: [], total: 0, unit: 'كامبين', off: 'checklist.exclude_audience فاضي في Settings' };
+  if (!want) return { bad: [], rows: [], total: 0, unit: 'كامبين', off: 'checklist.exclude_audience فاضي في Settings' };
   return checkByCampaign_(x => ((x.targeting || {}).excluded_custom_audiences || [])
-    .some(a => String(a.id || '') === want || String(a.name || '').toLowerCase().indexOf(want) >= 0));
+    .some(a => String(a.id || '') === want || String(a.name || '').toLowerCase().indexOf(want) >= 0), 'مش عاملة Exclude للريفيوزد');
 }
 /* No Engaged View: the attribution has no engaged-view window (Engaged-view: None). */
 function checkAttribution_() {
-  return checkByCampaign_(x => !(x.attribution_spec || []).some(a => /ENGAGED/i.test(String(a.event_type || '')) && Number(a.window_days || 0) > 0));
+  const engaged = x => (x.attribution_spec || []).filter(a => /ENGAGED/i.test(String(a.event_type || '')) && Number(a.window_days || 0) > 0);
+  return checkByCampaign_(x => !engaged(x).length, 'فيها Engaged-view',
+    x => ' (' + engaged(x).map(a => Number(a.window_days) + (Number(a.window_days) === 1 ? ' يوم' : ' أيام')).join('، ') + ')');
 }
 
 /* EXT.live: the checks, the first update of the day and every CHECK.EVERY_MS after (force: now). */
@@ -99,23 +128,46 @@ function refreshChecklist_(force) {
   try { old = JSON.parse(props.getProperty(CHECK.KEY) || 'null'); } catch (e) { old = null; }
   if (!force && old && old.day === todayKey_() && Date.now() - (old.ms || 0) < CHECK.EVERY_MS) return;
   if (!force && DEADLINE_ && DEADLINE_ - Date.now() < 60000) return;
-  const out = { day: todayKey_(), ms: Date.now(), at: nowText_(), items: [] }, health = [];
+  const out = { day: todayKey_(), ms: Date.now(), at: nowText_(), items: [] }, health = [], oldRows = checkRows_(), rows = {};
   CHECK_SETS_ = null;
   CHECK_ITEMS.forEach(it => {
     try {
       const x = it[2]();
       out.items.push({ key: it[0], title: it[1], bad: x.bad.length, total: x.total, unit: x.unit, off: x.off || '' });
+      rows[it[0]] = x.rows || [];
       health.push(it[1] + ': ' + (x.off ? x.off : x.bad.length ? '❌ ' + x.bad.length + ' ' + x.unit + ' من ' + x.total + ' — ' + x.bad.slice(0, 15).join('، ') +
         (x.bad.length > 15 ? ' و ' + (x.bad.length - 15) + ' كمان' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : 'مفيش ' + (x.none || x.unit + ' شغالة')));
     } catch (e) {
       const prev = old && (old.items || []).find(y => y.key === it[0]);
       out.items.push(Object.assign({ key: it[0], title: it[1], bad: 0, total: 0, unit: '' }, prev || {}, { error: errText_(e) }));
+      rows[it[0]] = oldRows[it[0]] || []; // the last campaigns it found stay, with the error
       health.push(it[1] + ': ✗ ' + errText_(e));
     }
   });
   props.setProperty(CHECK.KEY, JSON.stringify(out));
+  propSetBig_(CHECK.ROWS, JSON.stringify(rows));
   setStatus_('CHECKLIST', health.join(' — '));
 }
+
+/*
+ * Open Tasks: the tasks in the tasks table of the Actions tab (G–U) that aren't خلصت (لسه or شغال فيها), read from the tab
+ * itself every time Today or Analysis is drawn (not with the 3-hour review): [{text, pri, status, added, camp, late}], the
+ * most urgent first, then the oldest. late = added more than ANA.LATE_DAYS days ago (red in Actions too).
+ */
+function checkTasks_() {
+  const sh = ss_().getSheetByName(ANA.TAB), props = PropertiesService.getDocumentProperties(), n = Number(props.getProperty(ANA.ROWS_KEY) || 0);
+  if (!sh || !(n > 0) || sh.getLastRow() < ANA.TOP + 2) return [];
+  const today = todayKey_(), late = shiftKey_(today, -ANA.LATE_DAYS), old = ['2', '3'].indexOf(props.getProperty(ANA.LAYOUT_KEY)) < 0;
+  return sh.getRange(ANA.TOP + 2, ANA.R, Math.min(n, sh.getLastRow() - ANA.TOP - 1), old ? 5 : ANA.TCOLS).getValues()
+    .filter(v => String(v[0]).trim()).map(v => anaTaskOf_(v, today)).filter(t => t.status !== ANA.STATUS[2])
+    .map(t => ({ text: t.text, pri: t.pri, status: t.status, added: t.added, camp: t.camp, late: t.added < late }))
+    .sort((a, b) => (a.pri - b.pri) || (a.added < b.added ? -1 : a.added > b.added ? 1 : 0));
+}
+
+/* The campaigns of the last review, per check: {key: [{camp, acc, why}]} (the tab Analysis shows them). */
+function checkRows_() { try { return JSON.parse(propGetBig_(CHECK.ROWS) || '{}') || {}; } catch (e) { return {}; } }
+/* The last review: {day, ms, at, items} or null. */
+function checkSaved_() { try { return JSON.parse(PropertiesService.getDocumentProperties().getProperty(CHECK.KEY) || 'null'); } catch (e) { return null; } }
 
 /* Today: the checklist in column G from row r (the row the balances start on). Returns the last row used. */
 function todayChecklist_(g, r) {
@@ -132,6 +184,13 @@ function todayChecklist_(g, r) {
     g.set(r + 1, C, !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط' : x.bad ? '❌ ' + x.bad + ' ' + x.unit : x.error ? '✗ ماتقراش' : '✅ تمام', Object.assign({ bg: bg }, mid));
     r += 2;
   });
+  // Open Tasks: live from the Actions tab, red with how many aren't done (and how many are late).
+  let open = null;
+  try { open = checkTasks_(); } catch (e) { console.error('open tasks: ' + errText_(e)); }
+  const lateN = open ? open.filter(t => t.late).length : 0, tbg = !open ? CHECK.WAIT : open.length ? CHECK.BAD : CHECK.OK;
+  g.set(r, C, CHECK.TASKS, Object.assign({ bg: tbg, b: 'bold' }, mid));
+  g.set(r + 1, C, !open ? '✗ ماتقراش' : open.length ? '❌ ' + open.length + ' تاسك' + (lateN ? ' (' + lateN + ' متأخر)' : '') : '✅ كله خلص', Object.assign({ bg: tbg }, mid));
+  r += 2;
   if (saved && saved.at) g.set(r, C, 'آخر مراجعة ' + String(saved.at).slice(-5), Object.assign({ fc: '#6b7280' }, mid));
   return r;
 }

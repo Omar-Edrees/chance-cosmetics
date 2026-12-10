@@ -639,6 +639,7 @@ function anaDrawAnalysis_(sh, F, P, M, ctx, errors) {
     r++;
   };
   sec('watch', q => anaDrawWatch_(dg, q, M.watch));
+  sec('check', q => anaDrawChecklist_(dg, q));
   sec('roas', q => anaDrawRoas_(dg, q, F, P.acc, ctx));
   sec('win', q => anaDrawWindows_(dg, q, F, P.win));
   sec('bench', q => anaDrawBench_(dg, q, P.bench));
@@ -725,6 +726,46 @@ function anaDrawWatch_(g, r, list) {
     g.set(r, R, f.area, { b: 'bold', fc: ANA.GREY });
     g.set(r, R + 5, anaDo_(f), {});
     g.set(r, R + 11, anaWhy_(f), {});
+    r++;
+  });
+  return r;
+}
+
+/*
+ * Today's CHECKLIST, campaign by campaign (44_checklist.gs): under each check (UTMs, Exclude Refused, No Engaged View) every
+ * running Meta campaign that fails it, its account, and what's wrong (one thing a line), from the last review.
+ */
+function anaDrawChecklist_(g, r) {
+  const R = ANA.R, saved = checkSaved_(), rows = checkRows_();
+  const items = CHECK_ITEMS.map(it => ({ key: it[0], title: it[1], x: saved && (saved.items || []).find(y => y.key === it[0]), rows: rows[it[0]] || [] }));
+  let open = null;
+  try { open = checkTasks_(); } catch (e) { open = null; }
+  const n = items.reduce((s, it) => s + (it.x && !it.x.off ? it.x.bad || 0 : 0), 0) + (open ? open.length : 0);
+  r = anaHead_(g, r, '✅ التشيك ليست (' + n + ')', null, 'كل كامبين شغالة في Meta فيها مشكلة في التشيك ليست بتاع Today، بند بند، والعدد بالكامبين زي Today، وفي الآخر التاسكات اللي ماخلصتش. ' +
+    'الكامبينات بتتراجع لوحدها أول تحديث في اليوم وكل 3 ساعات، والتاسكات مع كل تحديث' + (saved && saved.at ? '، آخر مراجعة ' + saved.at : '، ولسه ماتراجعتش') + '.');
+  items.forEach(it => {
+    const x = it.x, state = !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط: ' + x.off : x.error && !x.bad ? '✗ ماتقراش: ' + x.error
+      : x.bad ? '❌ ' + x.bad + ' ' + x.unit + ' من ' + x.total + (x.error ? ' (من المراجعة اللي قبلها، آخر قراية فشلت)' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : '✅ مفيش ' + x.unit + ' شغالة';
+    r = anaSub_(g, r, it.title + ' — ' + state, ['الحساب', '', '', '', '', 'الكامبين', '', '', '', '', '', 'إيه الغلط']);
+    if (!x || x.off || !it.rows.length) { r = anaEmpty_(g, r, !x || x.off || (x.error && !x.bad) ? '—' : 'كله تمام ✅'); return; }
+    it.rows.forEach(y => {
+      const st = { va: 'middle' };
+      g.set(r, R, y.acc || '', Object.assign({ fc: ANA.GREY }, st)); g.merge(r, R, 1, 5);
+      g.set(r, R + 5, y.camp, Object.assign({ b: 'bold', wr: true }, st)); g.merge(r, R + 5, 1, 6);
+      g.set(r, R + 11, y.why || '', Object.assign({ wr: true }, st));
+      r++;
+    });
+  });
+  // Open Tasks: every task of the Actions tab that isn't done, the most urgent first (red when it's late, like there).
+  const lateN = open ? open.filter(t => t.late).length : 0;
+  r = anaSub_(g, r, CHECK.TASKS + ' — ' + (!open ? '✗ ماتقراش' : open.length ? '❌ ' + open.length + ' تاسك لسه ماخلصتش' + (lateN ? '، منهم ' + lateN + ' متأخر' : '') + ' (جدول التاسكات في تاب ' + ANA.TAB + ')' : '✅ كل التاسكات خلصت'),
+    ['الأولوية', '', '', '', '', 'التاسك', '', '', '', '', '', 'الحالة والتفاصيل']);
+  if (!open || !open.length) return anaEmpty_(g, r, !open ? '—' : 'مفيش تاسكات لسه ✅');
+  open.forEach(t => {
+    const st = { va: 'middle' }, red = t.late ? { bg: ANA.LATE_BG, fc: '#ffffff' } : {};
+    g.set(r, R, ANA.PRI[t.pri] || '', Object.assign({ b: 'bold', al: 'center', bg: ANA.PRI_BG[t.pri] }, st)); g.merge(r, R, 1, 5);
+    g.set(r, R + 5, t.text, Object.assign({ b: 'bold', wr: true }, st, red)); g.merge(r, R + 5, 1, 6);
+    g.set(r, R + 11, [t.status, 'اتضافت ' + t.added + (t.late ? ' (متأخرة)' : '')].concat(t.camp ? [t.camp] : []).join('\n'), Object.assign({ wr: true }, st, red));
     r++;
   });
   return r;

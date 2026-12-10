@@ -7,9 +7,10 @@ const DAILY_HEADERS = ['Date', 'Platform', 'Product', 'Spend', 'Spend not exact'
   'Pixel purchases', 'Orders', 'Cancelled', 'Revenue'];
 const BENCH_HEADERS = ['Metric', 'Platform', 'Low (weak)', 'Typical', 'Good (strong)', 'Better', 'Source', 'Source date', 'Confidence', 'Note'];
 const TESTS_HEADERS = ['Test ID', 'Product', 'Angle', 'Hook', 'Format', 'Creator', 'Landing page', 'Budget', 'Structure',
-  'Kill rule', 'Scale rule', 'Status', 'Spend', 'Pixel purchases', 'Orders', 'CPA + tax', 'Signal', 'Notes'];
+  'Kill rule', 'Scale rule', 'Status', 'Spend', 'Pixel purchases', 'Orders', 'CPA', 'Signal', 'Notes'];
 const INTRA_HEADERS = ['Date', 'Slot', 'Platform', 'Spend', 'Orders', 'CPP', 'Revenue'];
 
+/* The tax on the ad spend (costs.ad_tax_pct): 0 since 1.101.0, so every number is on the spend as Ads Manager shows it. */
 function taxRate_() { return cfgNum_('costs.ad_tax_pct') || 0; }
 
 /*
@@ -130,7 +131,7 @@ function productTable_(sum) {
   });
   return rows;
 }
-const PRODUCT_TABLE_HEADERS = ['المنتج', 'الصرف', 'منه مش متأكد', 'الأوردرات', 'ملغي', 'تكلفة الأوردر + الضريبة',
+const PRODUCT_TABLE_HEADERS = ['المنتج', 'الصرف', 'منه مش متأكد', 'الأوردرات', 'ملغي', 'تكلفة الأوردر (CPP)',
   'نقطة التعادل', 'الإشارة', 'ملاحظة'];
 
 /*
@@ -262,7 +263,7 @@ function writePerf_() {
   const byPlat = Object.keys(sum.byPlatform).sort().map(k => { const t = sum.byPlatform[k]; return [k, round2_(t.spend), t.orders, cpp_(t), t.pixel]; });
   writeBlocks_(sh, 5, [
     { title: 'المنتجات من ' + p.from + ' لـ ' + p.to, headers: PRODUCT_TABLE_HEADERS, rows: productTable_(sum) },
-    { title: 'المنصات', headers: ['المنصة', 'الصرف', 'الأوردرات', 'تكلفة الأوردر + الضريبة', 'مشتريات البيكسل'], rows: byPlat },
+    { title: 'المنصات', headers: ['المنصة', 'الصرف', 'الأوردرات', 'تكلفة الأوردر (CPP)', 'مشتريات البيكسل'], rows: byPlat },
     { title: 'فحص الأرقام', headers: ['البند', 'القيمة', 'من', 'الحالة'], rows: checksRows_(p.from, p.to) }
   ], 9);
 }
@@ -318,6 +319,7 @@ function intraSlot_(v) {
 function writeTests_() {
   const sh = ensureTab_(APP.T.TESTS, TESTS_HEADERS);
   if (sh.getLastRow() < 2) return;
+  if (String(sh.getRange(1, 16).getValue()) !== TESTS_HEADERS[15]) sh.getRange(1, 16).setValue(TESTS_HEADERS[15]); // was "CPA + tax"
   const tests = sh.getRange(2, 1, sh.getLastRow() - 1, TESTS_HEADERS.length).getValues();
   const ads = rawRows_(APP.T.ADS, ADS_HEADERS.length).map(a => ({ text: norm_([a[5], a[7], a[9]].join(' ')), id: String(a[8]), spend: num_(a[10]), pixel: num_(a[13]) }));
   const orders = ss_().getSheetByName(APP.T.ORDERS) ? rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length) : [];
