@@ -4,6 +4,7 @@ const path = require('path');
 
 const PROJECTS = [
   { name: 'ads-sheet', dir: 'ads-sheet/src', baseline: 'baseline/ads-sheet_v1.3.0.gs' },
+  { name: 'msg-sheet', dir: 'msg-sheet/src' },
 ];
 
 const root = path.join(__dirname, '..');
