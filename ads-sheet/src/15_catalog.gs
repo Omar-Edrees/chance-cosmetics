@@ -103,8 +103,11 @@ function catalogAdIds_() {
   const sh = ss_().getSheetByName(APP.T.CATALOG), ids = new Set();
   if (!sh) return ids;
   const idx = adMapIndex_(), notOwn = [APP.CATALOG, APP.MULTI, APP.UNMAPPED, APP.UNKNOWN_PRODUCT, APP.META_NO_AD, ''];
+  const rows = rawRows_(APP.T.CATALOG, CATALOG_HEADERS.length), memo = IDX_.cat; // once a run, like adMapIndex_
+  if (memo && memo.rows === rows && memo.idx === idx) return memo.ids;
+  IDX_.cat = { rows: rows, idx: idx, ids: ids };
   const prods = new Set(products_().map(p => p.name));
-  rawRows_(APP.T.CATALOG, CATALOG_HEADERS.length).forEach(r => {
+  rows.forEach(r => {
     if (!r[3]) return;
     const m = idx.get(adKey_(r[1], String(r[3]), '', '', ''));
     // Its own product page, or a name you gave its campaign / the ad: not catalog. A page named in the pages table isn't
