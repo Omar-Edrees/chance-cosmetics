@@ -3677,3 +3677,33 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   const set = v.find(r => /Set K1/.test(String(r[4])));
   assert.deepEqual(set.slice(13, 17), [4, 100, 100, 5]);
 });
+
+test('تاب تكلفة المنتجات بيتسحب لوحده من شيت الحدود، ولو مااتسحبش Meta Campaigns و Health بيقولوا إن التعادل ثابت وليه', () => {
+  const e = env();
+  e.c.setupAll();
+  // من غير تكاليف: التعادل رقم واحد (be.roas)، والسبب مكتوب
+  e.ss.getSheetByName('Settings').getDataRange().getValues().forEach((r, i) => { if (r[0] === 'be.roas') e.ss.getSheetByName('Settings').getRange(i + 1, 2).setValue('5.5'); });
+  e.c.resetCaches_(); e.c.syncCostTab_(false);
+  assert.match(e.c.econWarn_(), /رقم واحد لكل الصفوف \(be\.roas = 5\.5 من Settings\) لأن ناقص تاب تكلفة المنتجات/);
+  assert.match(e.c.econWarn_(), /ماقدرتش أسحب تاب «تكلفة المنتجات» من شيت الحدود/, 'شيت الحدود مش متفتح في التيست');
+  // شيت الحدود: صف البحث، والملاحظة، والعناوين، و 25 منتج
+  const id = '1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0', limits = new FakeSpreadsheet('limits', id), orig = e.c.SpreadsheetApp.openById;
+  const head = ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'];
+  const rows = [['ابحث باسم المنتج (أو سيبها فاضية تشوف كله):', '', '', '', '', '', '', '', ''], ['مكسب القطعة = ...', '', '', '', '', '', '', '', ''], head];
+  for (let i = 1; i <= 25; i++) rows.push(['Product ' + i, 300, 150, 150, 0.5, 30, 0.8, 90, 'أوردرات نوفمبر']);
+  const src = limits.addSheet('تكلفة المنتجات', rows);
+  e.c.SpreadsheetApp.openById = x => (x === id ? limits : orig(x));
+  // خانة البحث فيها كلمة: مابيسحبش (التاب مش عارض كل المنتجات)
+  src.getRange(1, 2).setValue('باودر');
+  e.c.syncCostTab_(true);
+  assert.match(e.c.getStatus_('COST_TAB'), /خانة البحث .* فيها كلمة/);
+  assert.equal(e.c.econCosts_().count, 0);
+  src.getRange(1, 2).setValue('');
+  e.c.syncCostTab_(true);
+  assert.match(e.c.getStatus_('COST_TAB'), /✓ اتسحب من شيت الحدود: 25 منتج/);
+  assert.equal(e.c.econCosts_().count, 25);
+  // مرة في اليوم بس من غير force
+  src.getRange(4, 1).setValue('Renamed');
+  e.c.syncCostTab_(false);
+  assert.equal(e.ss.getSheetByName('تكلفة المنتجات').getRange(4, 1).getValue(), 'Product 1');
+});

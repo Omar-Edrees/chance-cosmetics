@@ -22,8 +22,8 @@
  */
 const ECON = {
   TAB: 'تكلفة المنتجات', HIDDEN: 'ECON_TAB_HIDDEN', MIN_PRODUCT_ORDERS: 20, MIN_ROW_ORDERS: 3, MIN_KNOWN: 30,
-  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6,
-  NOTE: 'الصق هنا تاب «تكلفة المنتجات» من شيت حدود الإعلانات زي ما هو (من الخانة A1). الشيت بيدوّر على صف العناوين لوحده ' +
+  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6, SYNC_DAY: 'COST_SYNC_DAY', MIN_SYNC: 20,
+  NOTE: 'الصق هنا تاب «تكلفة المنتجات» من شيت حدود الإعلانات زي ما هو (من الخانة A1)، لو الشيت ماقدرش يسحبه لوحده من costs.sheet_url. الشيت بيدوّر على صف العناوين لوحده ' +
     '(المنتج، سعر البيع للقطعة، تكلفة القطعة (COGS)، أوردرات نوفمبر، نسبة التسليم). التاب بيستخبى لوحده أول ما يلاقي الأرقام.'
 };
 let ECON_ = {};
@@ -40,6 +40,61 @@ function ensureCostTab_() {
   if (props.getProperty(ECON.HIDDEN) || !econCosts_().count) return;
   try { sh.hideSheet(); } catch (e) { /* مش مهم */ }
   props.setProperty(ECON.HIDDEN, '1');
+}
+
+/*
+ * The cost tab copied from the limits sheet (costs.sheet_url) as values: once a day, and on 📦 (force). The local tab is
+ * only a copy, so a paste by hand still works when the setting is empty or the limits sheet can't be opened. The local tab
+ * stays as it was when the source has no header row, has fewer than ECON.MIN_SYNC products, or its search box has a word in
+ * it (it then shows only what was searched).
+ */
+function syncCostTab_(force) {
+  const url = cfgStr_('costs.sheet_url') || '', m = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/), id = m ? m[1] : (/^[a-zA-Z0-9_-]{20,}$/.test(url) ? url : '');
+  if (!id) return;
+  const props = PropertiesService.getDocumentProperties(), today = todayKey_();
+  if (!force && props.getProperty(ECON.SYNC_DAY) === today) return;
+  props.setProperty(ECON.SYNC_DAY, today);
+  try {
+    const src = SpreadsheetApp.openById(id).getSheetByName(ECON.TAB);
+    if (!src) throw new Error('مفيش تاب «' + ECON.TAB + '» في شيت الحدود');
+    const v = src.getDataRange().getValues(), clean = x => String(x === null || x === undefined ? '' : x).trim();
+    const hi = v.findIndex(r => r.some(x => clean(x) === 'المنتج'));
+    if (hi < 0) throw new Error('مالقيتش صف العناوين (المنتج) في تاب «' + ECON.TAB + '» بتاع شيت الحدود');
+    const search = v.slice(0, hi).find(r => /ابحث/.test(clean(r[0])));
+    if (search && search.slice(1).some(x => clean(x))) throw new Error('خانة البحث في تاب «' + ECON.TAB + '» بتاع شيت الحدود فيها كلمة، فمش عارض كل المنتجات: فضّيها');
+    const n = v.slice(hi + 1).filter(r => clean(r[0])).length;
+    if (n < ECON.MIN_SYNC) throw new Error('تاب «' + ECON.TAB + '» بتاع شيت الحدود فيه ' + n + ' منتج بس');
+    const sh = ss_().getSheetByName(ECON.TAB) || ss_().insertSheet(ECON.TAB), W = v[0].length;
+    if (sh.getMaxRows() < v.length) sh.insertRowsAfter(sh.getMaxRows(), v.length - sh.getMaxRows());
+    if (sh.getMaxColumns() < W) sh.insertColumnsAfter(sh.getMaxColumns(), W - sh.getMaxColumns());
+    sh.getDataRange().clearContent();
+    sh.getRange(1, 1, v.length, W).setValues(v);
+    ECON_ = {};
+    const c = econCosts_();
+    setStatus_('COST_TAB', '✓ اتسحب من شيت الحدود: ' + c.count + ' منتج ليهم تكلفة' + (c.bad.length ? '، و ' + c.bad.length + ' تكلفتهم مش أقل من سعرهم (مش متاخدين)' : ''));
+  } catch (e) {
+    setStatus_('COST_TAB', '✗ ماقدرتش أسحب تاب «' + ECON.TAB + '» من شيت الحدود (costs.sheet_url): ' + errText_(e) +
+      '. اتأكد إن الإيميل اللي شغال بيه الشيت يقدر يفتح شيت الحدود، أو الصق التاب بإيدك');
+  }
+}
+
+/*
+ * '' when every row has its own break-even; else why it's one number for every row (the manual be.roas), for Meta
+ * Campaigns' row 3 and Health.
+ */
+function econWarn_() {
+  let st;
+  try { st = econStore_(); } catch (e) { return '⚠️ التعادل مش محسوب من التكاليف: ' + errText_(e); }
+  if (st.ok) return '';
+  const manual = cfgNum_('be.roas'), sync = getStatus_('COST_TAB');
+  return '⚠️ التعادل دلوقتي رقم واحد لكل الصفوف' + (manual ? ' (be.roas = ' + manual + ' من Settings)' : '') + ' لأن ' + st.why.replace(/^ناقص: /, 'ناقص ') +
+    '، فمكسب كل منتج والتغليف مش داخلين فيه' + (/✗/.test(sync) ? '. ' + sync.replace(/^.*?✗ /, '') : '') + '.';
+}
+/* Health: where the costs come from and whether the break-even is per row. */
+function costTabHealth_() {
+  const w = econWarn_(), sync = getStatus_('COST_TAB');
+  if (w) return w;
+  return '✓ التعادل بيتحسب لكل صف (' + econCosts_().count + ' منتج ليهم تكلفة، والتغليف ' + packPiece_() + ' للقطعة)' + (/✓/.test(sync) ? ' — ' + sync.replace(/^.*?✓ /, '') : '');
 }
 
 /* A number of the pasted tab: 0.72, "72%" or 72 (a rate over 1 is a percent). '' / text → null. */

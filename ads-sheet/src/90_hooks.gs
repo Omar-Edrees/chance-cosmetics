@@ -22,6 +22,7 @@ function chanceSetup_() {
 }
 function chanceLive_() {
   STOCK_ = null;
+  try { syncCostTab_(false); } catch (e) { setStatus_('COST_TAB', '✗ ' + errText_(e)); }
   const props = PropertiesService.getDocumentProperties(), today = todayKey_();
   if (props.getProperty('STOCK_DAY') !== today) { // stock → Products: once a day
     props.setProperty('STOCK_DAY', today);
@@ -50,7 +51,7 @@ function chanceEdit_(name, a1) {
 }
 function refreshProductsNow() {
   try {
-    resetCaches_(); syncShopifyStock_(true); chanceLive_();
+    resetCaches_(); syncShopifyStock_(true); syncCostTab_(true); chanceLive_();
     withLock_(() => { rebuildViews_({ full: true, slow: true }); });
     alert_('اتحدثت المنتجات والستوك ✅\nالستوك: ' + stockByName_().status + '\nالإعلانات الشغالة: ' + getStatus_('ACTIVE'));
     ss_().setActiveSheet(tab_(X.PRODUCTS));

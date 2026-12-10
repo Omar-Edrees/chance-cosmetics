@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.1',
+  VERSION: '1.99.2',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -81,6 +81,7 @@ const SETTINGS_SPEC = [
   ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
   ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
+  ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتسحب منه لوحده كل يوم (تكلفة كل منتج وسعره ونسبة تسليمه)، فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف كل قطعة بالجنيه: بيتحسب على كل قطعة بتتشحن (اللي اتسلمت واللي رجعت)'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
@@ -1663,7 +1664,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['التابات التقيلة (Product Performance والمنتجات وتوب 100 وتعادل الحسابات، كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['التابات التقيلة (Product Performance والمنتجات وتوب 100 وتعادل الحسابات، كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
 }
 
@@ -8197,15 +8198,16 @@ function writeMetaCamps_() {
     num(23, m ? fx(ratio(m.v3, m.imp), 4) : '', '0.0%');
     num(24, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
   };
+  const warn = econWarn_();
   const paint = (pi, put) => {
     const per = pers[pi], pd = pdataOf(pi);
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
-    put(3, 1, 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
+    put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
       'تعادل ROAS و تعادل CPP: لكل صف لوحده، من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للقطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
       'CPP = الصرف (من غير الضريبة) ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = أوردرات شوبيفاي (UTM) × اللي الأوردر بيسيبه قبل الإعلان − الصرف بالضريبة، قبل المصاريف الثابتة. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
-      'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', { fc: '#374151' });
+      'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', warn ? { fc: '#991b1b', bg: '#fde2e2', b: 'bold' } : { fc: '#374151' });
     pcards.forEach(c => cardCells(c, dups[pi], put));
     prows.forEach(x => { const k = typeof x.fixed === 'number' && x.fixed >= 0 ? x.fixed : pi; rowCells(x, looks[k], k === pi ? pd : pdataOf(k), put); });
   };
@@ -11287,8 +11289,8 @@ function msgTopic_(camp, set, ad) {
  */
 const ECON = {
   TAB: 'تكلفة المنتجات', HIDDEN: 'ECON_TAB_HIDDEN', MIN_PRODUCT_ORDERS: 20, MIN_ROW_ORDERS: 3, MIN_KNOWN: 30,
-  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6,
-  NOTE: 'الصق هنا تاب «تكلفة المنتجات» من شيت حدود الإعلانات زي ما هو (من الخانة A1). الشيت بيدوّر على صف العناوين لوحده ' +
+  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6, SYNC_DAY: 'COST_SYNC_DAY', MIN_SYNC: 20,
+  NOTE: 'الصق هنا تاب «تكلفة المنتجات» من شيت حدود الإعلانات زي ما هو (من الخانة A1)، لو الشيت ماقدرش يسحبه لوحده من costs.sheet_url. الشيت بيدوّر على صف العناوين لوحده ' +
     '(المنتج، سعر البيع للقطعة، تكلفة القطعة (COGS)، أوردرات نوفمبر، نسبة التسليم). التاب بيستخبى لوحده أول ما يلاقي الأرقام.'
 };
 let ECON_ = {};
@@ -11305,6 +11307,61 @@ function ensureCostTab_() {
   if (props.getProperty(ECON.HIDDEN) || !econCosts_().count) return;
   try { sh.hideSheet(); } catch (e) { /* مش مهم */ }
   props.setProperty(ECON.HIDDEN, '1');
+}
+
+/*
+ * The cost tab copied from the limits sheet (costs.sheet_url) as values: once a day, and on 📦 (force). The local tab is
+ * only a copy, so a paste by hand still works when the setting is empty or the limits sheet can't be opened. The local tab
+ * stays as it was when the source has no header row, has fewer than ECON.MIN_SYNC products, or its search box has a word in
+ * it (it then shows only what was searched).
+ */
+function syncCostTab_(force) {
+  const url = cfgStr_('costs.sheet_url') || '', m = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/), id = m ? m[1] : (/^[a-zA-Z0-9_-]{20,}$/.test(url) ? url : '');
+  if (!id) return;
+  const props = PropertiesService.getDocumentProperties(), today = todayKey_();
+  if (!force && props.getProperty(ECON.SYNC_DAY) === today) return;
+  props.setProperty(ECON.SYNC_DAY, today);
+  try {
+    const src = SpreadsheetApp.openById(id).getSheetByName(ECON.TAB);
+    if (!src) throw new Error('مفيش تاب «' + ECON.TAB + '» في شيت الحدود');
+    const v = src.getDataRange().getValues(), clean = x => String(x === null || x === undefined ? '' : x).trim();
+    const hi = v.findIndex(r => r.some(x => clean(x) === 'المنتج'));
+    if (hi < 0) throw new Error('مالقيتش صف العناوين (المنتج) في تاب «' + ECON.TAB + '» بتاع شيت الحدود');
+    const search = v.slice(0, hi).find(r => /ابحث/.test(clean(r[0])));
+    if (search && search.slice(1).some(x => clean(x))) throw new Error('خانة البحث في تاب «' + ECON.TAB + '» بتاع شيت الحدود فيها كلمة، فمش عارض كل المنتجات: فضّيها');
+    const n = v.slice(hi + 1).filter(r => clean(r[0])).length;
+    if (n < ECON.MIN_SYNC) throw new Error('تاب «' + ECON.TAB + '» بتاع شيت الحدود فيه ' + n + ' منتج بس');
+    const sh = ss_().getSheetByName(ECON.TAB) || ss_().insertSheet(ECON.TAB), W = v[0].length;
+    if (sh.getMaxRows() < v.length) sh.insertRowsAfter(sh.getMaxRows(), v.length - sh.getMaxRows());
+    if (sh.getMaxColumns() < W) sh.insertColumnsAfter(sh.getMaxColumns(), W - sh.getMaxColumns());
+    sh.getDataRange().clearContent();
+    sh.getRange(1, 1, v.length, W).setValues(v);
+    ECON_ = {};
+    const c = econCosts_();
+    setStatus_('COST_TAB', '✓ اتسحب من شيت الحدود: ' + c.count + ' منتج ليهم تكلفة' + (c.bad.length ? '، و ' + c.bad.length + ' تكلفتهم مش أقل من سعرهم (مش متاخدين)' : ''));
+  } catch (e) {
+    setStatus_('COST_TAB', '✗ ماقدرتش أسحب تاب «' + ECON.TAB + '» من شيت الحدود (costs.sheet_url): ' + errText_(e) +
+      '. اتأكد إن الإيميل اللي شغال بيه الشيت يقدر يفتح شيت الحدود، أو الصق التاب بإيدك');
+  }
+}
+
+/*
+ * '' when every row has its own break-even; else why it's one number for every row (the manual be.roas), for Meta
+ * Campaigns' row 3 and Health.
+ */
+function econWarn_() {
+  let st;
+  try { st = econStore_(); } catch (e) { return '⚠️ التعادل مش محسوب من التكاليف: ' + errText_(e); }
+  if (st.ok) return '';
+  const manual = cfgNum_('be.roas'), sync = getStatus_('COST_TAB');
+  return '⚠️ التعادل دلوقتي رقم واحد لكل الصفوف' + (manual ? ' (be.roas = ' + manual + ' من Settings)' : '') + ' لأن ' + st.why.replace(/^ناقص: /, 'ناقص ') +
+    '، فمكسب كل منتج والتغليف مش داخلين فيه' + (/✗/.test(sync) ? '. ' + sync.replace(/^.*?✗ /, '') : '') + '.';
+}
+/* Health: where the costs come from and whether the break-even is per row. */
+function costTabHealth_() {
+  const w = econWarn_(), sync = getStatus_('COST_TAB');
+  if (w) return w;
+  return '✓ التعادل بيتحسب لكل صف (' + econCosts_().count + ' منتج ليهم تكلفة، والتغليف ' + packPiece_() + ' للقطعة)' + (/✓/.test(sync) ? ' — ' + sync.replace(/^.*?✓ /, '') : '');
 }
 
 /* A number of the pasted tab: 0.72, "72%" or 72 (a rate over 1 is a percent). '' / text → null. */
@@ -11604,6 +11661,7 @@ function chanceSetup_() {
 }
 function chanceLive_() {
   STOCK_ = null;
+  try { syncCostTab_(false); } catch (e) { setStatus_('COST_TAB', '✗ ' + errText_(e)); }
   const props = PropertiesService.getDocumentProperties(), today = todayKey_();
   if (props.getProperty('STOCK_DAY') !== today) { // stock → Products: once a day
     props.setProperty('STOCK_DAY', today);
@@ -11632,7 +11690,7 @@ function chanceEdit_(name, a1) {
 }
 function refreshProductsNow() {
   try {
-    resetCaches_(); syncShopifyStock_(true); chanceLive_();
+    resetCaches_(); syncShopifyStock_(true); syncCostTab_(true); chanceLive_();
     withLock_(() => { rebuildViews_({ full: true, slow: true }); });
     alert_('اتحدثت المنتجات والستوك ✅\nالستوك: ' + stockByName_().status + '\nالإعلانات الشغالة: ' + getStatus_('ACTIVE'));
     ss_().setActiveSheet(tab_(X.PRODUCTS));
