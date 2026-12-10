@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.3',
+  VERSION: '1.99.4',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -82,7 +82,7 @@ const SETTINGS_SPEC = [
   ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
-  ['costs.packaging_piece', '15.4', 'تغليف كل قطعة بالجنيه: بيتحسب على كل قطعة بتتشحن (اللي اتسلمت واللي رجعت)'],
+  ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة (بيتحسب على اللي اتسلم واللي رجع)'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -195,7 +195,7 @@ function breakEvenRaw_(p) {
   if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
     return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
   const x = econProduct_(p);
-  return x ? { contrib: x.contrib, value: x.value, econ: true, est: x.est } : null;
+  return x ? { contrib: x.contrib, value: x.value, econ: true, est: x.est, parts: x.parts } : null;
 }
 /* The lowest break-even ROAS there may be (be.min_roas, 4 at Chance); 0 = none. */
 function beFloor_() { const v = cfgNum_('be.min_roas'); return v > 0 ? v : 0; }
@@ -2351,7 +2351,7 @@ function beRoas_(aov) {
  */
 function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
-  const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_() * storePieces_();
+  const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_(); // one packing per order
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {
     const e = econStoreRoas_(aov);
@@ -2362,10 +2362,6 @@ function beRoasRaw_(aov) {
   const profit = c * (d * aov * (1 - cogs) - ship - other);
   if (profit <= 0) return { v: null, src: 'خسران حتى من غير إعلانات بالتكاليف دي' };
   return { v: round2_(aov * (1 + taxRate_()) / profit), src: 'محسوبة من التكاليف ومتوسط الأوردر' };
-}
-/* Pieces in an order on average (the last 30 days' orders), 1 when not known. */
-function storePieces_() {
-  try { const st = econStore_(); return st.ok && st.basket.n ? st.basket.pieces / st.basket.n : 1; } catch (e) { return 1; }
 }
 
 function writeAccountsBE_() {
@@ -7471,7 +7467,7 @@ function mcTree_() {
       if (n) in_.forEach(k => {
         const t = n.w[k];
         t.orders++; t.revenue += num_(o[7]);
-        if (x) { t.econN = (t.econN || 0) + 1; t.econV = (t.econV || 0) + x.value; t.econC = (t.econC || 0) + x.contrib; }
+        if (x) { t.econN = (t.econN || 0) + 1; t.econV = (t.econV || 0) + x.value; t.econC = (t.econC || 0) + x.contrib; t.econG = (t.econG || 0) + x.goods; t.econP = (t.econP || 0) + x.pieces; t.econD = (t.econD || 0) + x.d; t.econR = (t.econR || 0) + x.r; t.econK = (t.econK || 0) + x.dk; t.econL = (t.econL || 0) + x.rl; }
       });
     });
   });
@@ -7582,9 +7578,11 @@ function fetchMcCatalogKinds_(campIds) {
  */
 function mcTarget_(n, prods, ref) {
   const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), tax = 1 + taxRate_();
-  if (all.econN >= ECON.MIN_ROW_ORDERS) return econTarget_(all.econC / all.econN, all.econV / all.econN, 'سلة أوردراتها الفعلية (' + all.econN + ' أوردر)');
+  const N = all.econN;
+  if (N >= ECON.MIN_ROW_ORDERS) return Object.assign(econTarget_(all.econC / N, all.econV / N, 'سلة أوردراتها الفعلية (' + N + ' أوردر)'),
+    { parts: { n: N, value: all.econV / N, goods: all.econG / N, pieces: all.econP / N, d: all.econD / N, r: all.econR / N, dk: all.econK / N, rl: all.econL / N } });
   const e = breakEvenRaw_(p);
-  if (e && e.econ) return econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : ''));
+  if (e && e.econ) return Object.assign(econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : '') + ' (القطعة لوحدها)'), { parts: e.parts });
   const aov = all.orders > 0 ? all.revenue / all.orders : p && p.price ? p.price : ref.aov;
   if (e && e.contrib > 0 && aov) return econTarget_(e.contrib, aov, 'تعادل ' + n.product);
   const b = beRoasRaw_(aov || 0);
@@ -8204,7 +8202,7 @@ function writeMetaCamps_() {
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
-      'تعادل ROAS و تعادل CPP: لكل صف لوحده، من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للقطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
+      'تعادل ROAS و تعادل CPP: لكل صف لوحده، من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للأوردر، باكينج واحد مهما كان فيه كام قطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
       'CPP = الصرف (من غير الضريبة) ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = أوردرات شوبيفاي (UTM) × اللي الأوردر بيسيبه قبل الإعلان − الصرف بالضريبة، قبل المصاريف الثابتة. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', warn ? { fc: '#991b1b', bg: '#fde2e2', b: 'bold' } : { fc: '#374151' });
@@ -8253,6 +8251,15 @@ function writeMetaCamps_() {
   propSetBig_(MCP.LINKS, JSON.stringify({ gid: sh.getSheetId(), rows: campRows }));
   try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
   const drew = writeGrid_(sh, g);
+  // The break-even's calculation, step by step, as a note on each row's تعادل ROAS cell (the same for every period).
+  try {
+    const last = prows.reduce((m, x) => Math.max(m, x.r), 0);
+    if (last >= first) {
+      const notes = Array.from({ length: last - first + 1 }, () => ['']);
+      prows.forEach(x => { if (x.n.target) notes[x.r - first][0] = econNote_(x.n.target.parts, x.n.target); });
+      sh.getRange(first, 14, notes.length, 1).setNotes(notes);
+    }
+  } catch (e) { console.error('be notes: ' + errText_(e)); }
   sh.getRange('B2').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MCP.PERIODS, true).setAllowInvalid(false).build());
   const csh = ensureTab_(MCP.CTAB, MCP_CACHE_HEADERS);
   writeRows_(csh, cache, MCP_CACHE_HEADERS.length, [4]);
@@ -11275,8 +11282,8 @@ function msgTopic_(camp, set, ad) {
  *   returned). The rest is cancelled before shipping: it costs the ads only. A returned piece is sold again: no loss on it.
  *   shipping = what Bosta takes for a shipment (costs.shipping, collection inside it), return_less = a returned order costs a
  *   shipment less this (costs.return_less), other = anything else per shipment (costs.other, 0 at Chance), pack = the
- *   packaging of every piece shipped (costs.packaging_piece, 15.4 a piece at Chance) × the order's pieces: a returned order's
- *   packaging is lost too.
+ *   packaging of the order (costs.packaging_piece, 15.4 at Chance): ONE packing per order however many pieces are in it,
+ *   and a returned order's packaging is lost too.
  *   The order value is what the customer pays, her shipping fee in it (Shopify's total).
  * Break-even cost per order with the ad tax = that; on Ads Manager's spend (no tax) ÷ (1 + costs.ad_tax_pct).
  * Break-even ROAS (on the spend without the tax, like Shopify ROAS) = order value × (1 + tax) ÷ that.
@@ -11362,7 +11369,32 @@ function econWarn_() {
 function costTabHealth_() {
   const w = econWarn_(), sync = getStatus_('COST_TAB');
   if (w) return w;
-  return '✓ التعادل بيتحسب لكل صف (' + econCosts_().count + ' منتج ليهم تكلفة، والتغليف ' + packPiece_() + ' للقطعة)' + (/✓/.test(sync) ? ' — ' + sync.replace(/^.*?✓ /, '') : '');
+  return '✓ التعادل بيتحسب لكل صف (' + econCosts_().count + ' منتج ليهم تكلفة، والتغليف ' + packPiece_() + ' للأوردر)' + (/✓/.test(sync) ? ' — ' + sync.replace(/^.*?✓ /, '') : '');
+}
+
+/*
+ * The calculation of a break-even, step by step, for the note on Meta Campaigns' تعادل ROAS cell. x = {n (orders, 0 = the
+ * product alone), value, goods, pieces, d, r} (averages per placed order), tg = the row's target.
+ */
+function econNote_(x, tg) {
+  if (!x || !tg || !(x.value > 0)) return tg && tg.src ? 'التعادل: ' + tg.src : '';
+  const c = econCfg_(), f = v => (Math.round(v * 10) / 10).toLocaleString('en-US'), pct = v => Math.round(v * 1000) / 10 + '%';
+  const kept = x.value - x.goods - c.ship - c.other - c.pack, back = c.ship - c.back + c.other + c.pack;
+  const lines = [
+    'التعادل: ' + tg.src,
+    'متوسط الأوردر: ' + f(x.value) + ' (فيه شحن العميل)' + (x.n ? ' من ' + x.n + ' أوردر في آخر 17 يوم' : ''),
+    '− البضاعة: ' + f(x.goods) + ' (' + f(x.pieces) + ' قطعة في المتوسط)',
+    '− شحن بوسطة: ' + f(c.ship) + (c.other ? '\n− تكاليف تانية: ' + f(c.other) : ''),
+    '− التغليف: ' + f(c.pack) + ' (باكينج واحد للأوردر)',
+    '= لو اتسلم: ' + f(kept),
+    '× نسبة التسليم ' + pct(x.d) + ' = ' + f(x.dk !== undefined ? x.dk : x.d * kept),
+    '− اللي بيرجع بعد الشحن ' + pct(x.r) + ' × (' + f(c.ship) + ' − ' + f(c.back) + (c.other ? ' + ' + f(c.other) : '') + ' + ' + f(c.pack) + ') = ' + f(x.rl !== undefined ? x.rl : x.r * back),
+    '= الأوردر بيسيب قبل الإعلان: ' + f(tg.contrib),
+    tg.floor ? 'تعادل ROAS = ' + f(x.value) + ' × ' + round2_(1 + c.tax) + ' ÷ ' + f(tg.contrib) + ' = ' + round2_(tg.raw) + '، أقل من ' + beFloor_() + ' فبقى ' + beFloor_() +
+      '\nتعادل CPP = ' + f(x.value) + ' ÷ ' + beFloor_() + ' = ' + f(tg.cpa)
+      : 'تعادل CPP = ' + f(tg.contrib) + ' ÷ ' + round2_(1 + c.tax) + ' (ضريبة الإعلان) = ' + f(tg.cpa) + '\nتعادل ROAS = ' + f(x.value) + ' ÷ ' + f(tg.cpa) + ' = ' + round2_(tg.v)
+  ];
+  return lines.join('\n');
 }
 
 /* A number of the pasted tab: 0.72, "72%" or 72 (a rate over 1 is a percent). '' / text → null. */
@@ -11424,7 +11456,7 @@ function econCfg_() {
   const back = cfgNum_('costs.return_less');
   return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
 }
-/* The packaging of one piece (costs.packaging_piece), 0 when empty. */
+/* The packaging of one order (costs.packaging_piece): one packing per order however many pieces, 0 when empty. */
 function packPiece_() { const v = cfgNum_('costs.packaging_piece'); return v > 0 ? v : 0; }
 
 /*
@@ -11482,10 +11514,10 @@ function econStore_() {
 
 /*
  * What a placed order leaves before ads: d × (value − goods − ship − other − pack) − r × (ship − back + other + pack),
- * pack = the packaging of its pieces (1 piece when not given).
+ * pack = one packing for the whole order, however many pieces are in it.
  */
-function econContrib_(value, goods, d, st, pieces) {
-  const c = econCfg_(), r = (1 - d) * st.share, pk = c.pack * (pieces > 0 ? pieces : 1);
+function econContrib_(value, goods, d, st) {
+  const c = econCfg_(), r = (1 - d) * st.share, pk = c.pack;
   return d * (value - goods - c.ship - c.other - pk) - r * (c.ship - c.back + c.other + pk);
 }
 
@@ -11505,7 +11537,9 @@ function econOrder_(o) {
   if (unknown || !items.length) goods += Math.max(0, value - st.fee - knownPrice) * st.ratio;
   const d = main && main.delivery !== null && main.orders >= ECON.MIN_PRODUCT_ORDERS ? main.delivery : st.d;
   pieces = pieces || 1;
-  return { value: value, goods: goods, d: d, pieces: pieces, contrib: econContrib_(value, goods, d, st, pieces) };
+  const c = econCfg_(), r = (1 - d) * st.share;
+  return { value: value, goods: goods, d: d, r: r, pieces: pieces, contrib: econContrib_(value, goods, d, st),
+    dk: d * (value - goods - c.ship - c.other - c.pack), rl: r * (c.ship - c.back + c.other + c.pack) };
 }
 
 /* A product alone (no orders to go by): {value, contrib, est} or null. p = a Products row or a name. */
@@ -11517,7 +11551,7 @@ function econProduct_(p) {
   const price = it ? it.price : typeof p === 'object' ? p.price : null;
   if (cost === null || !(price > 0) || cost >= price) return null;
   const value = price + st.fee, d = it && it.delivery !== null && it.orders >= ECON.MIN_PRODUCT_ORDERS ? it.delivery : st.d;
-  return { value: value, contrib: econContrib_(value, cost, d, st, 1), est: !it || it.est };
+  return { value: value, contrib: econContrib_(value, cost, d, st), est: !it || it.est, parts: { n: 0, value: value, goods: cost, pieces: 1, d: d, r: (1 - d) * st.share } };
 }
 
 /*
@@ -11538,7 +11572,7 @@ function econTarget_(contrib, aov, src) {
 function econStoreRoas_(aov) {
   const st = econStore_();
   if (!st.ok || !(aov > 0) || !(st.basket.value > 0)) return null;
-  const c = econContrib_(aov, aov * st.basket.goods / st.basket.value, st.d, st, st.basket.n ? st.basket.pieces / st.basket.n : 1);
+  const c = econContrib_(aov, aov * st.basket.goods / st.basket.value, st.d, st);
   return c > 0 ? aov * (1 + taxRate_()) / c : null;
 }
 

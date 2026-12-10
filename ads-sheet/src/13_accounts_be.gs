@@ -10,7 +10,7 @@ function beRoas_(aov) {
  */
 function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
-  const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_() * storePieces_();
+  const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_(); // one packing per order
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {
     const e = econStoreRoas_(aov);
@@ -21,10 +21,6 @@ function beRoasRaw_(aov) {
   const profit = c * (d * aov * (1 - cogs) - ship - other);
   if (profit <= 0) return { v: null, src: 'خسران حتى من غير إعلانات بالتكاليف دي' };
   return { v: round2_(aov * (1 + taxRate_()) / profit), src: 'محسوبة من التكاليف ومتوسط الأوردر' };
-}
-/* Pieces in an order on average (the last 30 days' orders), 1 when not known. */
-function storePieces_() {
-  try { const st = econStore_(); return st.ok && st.basket.n ? st.basket.pieces / st.basket.n : 1; } catch (e) { return 1; }
 }
 
 function writeAccountsBE_() {

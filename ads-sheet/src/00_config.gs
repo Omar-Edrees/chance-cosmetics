@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.3',
+  VERSION: '1.99.4',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -76,7 +76,7 @@ const SETTINGS_SPEC = [
   ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
-  ['costs.packaging_piece', '15.4', 'تغليف كل قطعة بالجنيه: بيتحسب على كل قطعة بتتشحن (اللي اتسلمت واللي رجعت)'],
+  ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة (بيتحسب على اللي اتسلم واللي رجع)'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -189,7 +189,7 @@ function breakEvenRaw_(p) {
   if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
     return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
   const x = econProduct_(p);
-  return x ? { contrib: x.contrib, value: x.value, econ: true, est: x.est } : null;
+  return x ? { contrib: x.contrib, value: x.value, econ: true, est: x.est, parts: x.parts } : null;
 }
 /* The lowest break-even ROAS there may be (be.min_roas, 4 at Chance); 0 = none. */
 function beFloor_() { const v = cfgNum_('be.min_roas'); return v > 0 ? v : 0; }

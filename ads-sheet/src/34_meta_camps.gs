@@ -462,7 +462,7 @@ function mcTree_() {
       if (n) in_.forEach(k => {
         const t = n.w[k];
         t.orders++; t.revenue += num_(o[7]);
-        if (x) { t.econN = (t.econN || 0) + 1; t.econV = (t.econV || 0) + x.value; t.econC = (t.econC || 0) + x.contrib; }
+        if (x) { t.econN = (t.econN || 0) + 1; t.econV = (t.econV || 0) + x.value; t.econC = (t.econC || 0) + x.contrib; t.econG = (t.econG || 0) + x.goods; t.econP = (t.econP || 0) + x.pieces; t.econD = (t.econD || 0) + x.d; t.econR = (t.econR || 0) + x.r; t.econK = (t.econK || 0) + x.dk; t.econL = (t.econL || 0) + x.rl; }
       });
     });
   });
@@ -573,9 +573,11 @@ function fetchMcCatalogKinds_(campIds) {
  */
 function mcTarget_(n, prods, ref) {
   const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), tax = 1 + taxRate_();
-  if (all.econN >= ECON.MIN_ROW_ORDERS) return econTarget_(all.econC / all.econN, all.econV / all.econN, 'سلة أوردراتها الفعلية (' + all.econN + ' أوردر)');
+  const N = all.econN;
+  if (N >= ECON.MIN_ROW_ORDERS) return Object.assign(econTarget_(all.econC / N, all.econV / N, 'سلة أوردراتها الفعلية (' + N + ' أوردر)'),
+    { parts: { n: N, value: all.econV / N, goods: all.econG / N, pieces: all.econP / N, d: all.econD / N, r: all.econR / N, dk: all.econK / N, rl: all.econL / N } });
   const e = breakEvenRaw_(p);
-  if (e && e.econ) return econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : ''));
+  if (e && e.econ) return Object.assign(econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : '') + ' (القطعة لوحدها)'), { parts: e.parts });
   const aov = all.orders > 0 ? all.revenue / all.orders : p && p.price ? p.price : ref.aov;
   if (e && e.contrib > 0 && aov) return econTarget_(e.contrib, aov, 'تعادل ' + n.product);
   const b = beRoasRaw_(aov || 0);
@@ -1195,7 +1197,7 @@ function writeMetaCamps_() {
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
-      'تعادل ROAS و تعادل CPP: لكل صف لوحده، من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للقطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
+      'تعادل ROAS و تعادل CPP: لكل صف لوحده، من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للأوردر، باكينج واحد مهما كان فيه كام قطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
       'CPP = الصرف (من غير الضريبة) ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = أوردرات شوبيفاي (UTM) × اللي الأوردر بيسيبه قبل الإعلان − الصرف بالضريبة، قبل المصاريف الثابتة. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', warn ? { fc: '#991b1b', bg: '#fde2e2', b: 'bold' } : { fc: '#374151' });
@@ -1244,6 +1246,15 @@ function writeMetaCamps_() {
   propSetBig_(MCP.LINKS, JSON.stringify({ gid: sh.getSheetId(), rows: campRows }));
   try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
   const drew = writeGrid_(sh, g);
+  // The break-even's calculation, step by step, as a note on each row's تعادل ROAS cell (the same for every period).
+  try {
+    const last = prows.reduce((m, x) => Math.max(m, x.r), 0);
+    if (last >= first) {
+      const notes = Array.from({ length: last - first + 1 }, () => ['']);
+      prows.forEach(x => { if (x.n.target) notes[x.r - first][0] = econNote_(x.n.target.parts, x.n.target); });
+      sh.getRange(first, 14, notes.length, 1).setNotes(notes);
+    }
+  } catch (e) { console.error('be notes: ' + errText_(e)); }
   sh.getRange('B2').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MCP.PERIODS, true).setAllowInvalid(false).build());
   const csh = ensureTab_(MCP.CTAB, MCP_CACHE_HEADERS);
   writeRows_(csh, cache, MCP_CACHE_HEADERS.length, [4]);
