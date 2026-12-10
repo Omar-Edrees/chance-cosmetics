@@ -12,7 +12,7 @@
  *   packaging of the order (costs.packaging_piece, 15.4 at Chance): ONE packing per order however many pieces are in it,
  *   and a returned order's packaging is lost too.
  *   The order value is what the customer pays, her shipping fee in it (Shopify's total).
- * Break-even cost per order with the ad tax = that; on Ads Manager's spend (no tax) ÷ (1 + costs.ad_tax_pct).
+ * Break-even cost per order = that, on Ads Manager's spend (costs.ad_tax_pct = 0 since 1.101.0; with a tax: ÷ (1 + it)).
  * Break-even ROAS (on the spend without the tax, like Shopify ROAS) = order value × (1 + tax) ÷ that.
  *
  * Goods: each piece's cost from the hidden tab "تكلفة المنتجات" (the tab of the same name in the limits sheet, pasted as it
@@ -23,7 +23,7 @@
  */
 const ECON = {
   TAB: 'تكلفة المنتجات', HIDDEN: 'ECON_TAB_HIDDEN', MIN_PRODUCT_ORDERS: 20, MIN_ROW_ORDERS: 3, MIN_KNOWN: 30,
-  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6, SYNC_DAY: 'COST_SYNC_DAY', MIN_SYNC: 20,
+  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, BE_DAYS: 90, BE_MIN: 10, BE_KEY: 'BE_BASKET', SHIP_FEE: 85, ITEM_RATIO: 0.6, SYNC_DAY: 'COST_SYNC_DAY', MIN_SYNC: 20,
   NOTE: 'التاب ده بيتملى مرة واحدة لوحده من شيت حدود الإعلانات (costs.sheet_url) وبعدها بيفضل ثابت. لو مااتملاش، الصق هنا تاب «تكلفة المنتجات» من شيت الحدود زي ما هو (من الخانة A1). الشيت بيدوّر على صف العناوين لوحده ' +
     '(المنتج، سعر البيع للقطعة، تكلفة القطعة (COGS)، أوردرات نوفمبر، نسبة التسليم). التاب بيستخبى لوحده أول ما يلاقي الأرقام.'
 };
@@ -117,9 +117,9 @@ function econNote_(x, tg) {
     '× نسبة التسليم ' + pct(x.d) + ' = ' + f(x.dk !== undefined ? x.dk : x.d * kept),
     '− اللي بيرجع بعد الشحن ' + pct(x.r) + ' × (شحن المرتجع ' + f(c.ret) + (c.other ? ' + ' + f(c.other) : '') + ' + التغليف ' + f(c.pack) + ') = ' + f(x.rl !== undefined ? x.rl : x.r * back),
     '= الأوردر بيسيب قبل الإعلان: ' + f(tg.contrib),
-    tg.floor ? 'تعادل ROAS = ' + f(x.value) + ' × ' + round2_(1 + c.tax) + ' ÷ ' + f(tg.contrib) + ' = ' + round2_(tg.raw) + '، أقل من ' + beFloor_() + ' فبقى ' + beFloor_() +
+    tg.floor ? 'تعادل ROAS = ' + f(x.value) + (c.tax ? ' × ' + round2_(1 + c.tax) : '') + ' ÷ ' + f(tg.contrib) + ' = ' + round2_(tg.raw) + '، أقل من ' + beFloor_() + ' فبقى ' + beFloor_() +
       '\nتعادل CPP = ' + f(x.value) + ' ÷ ' + beFloor_() + ' = ' + f(tg.cpa)
-      : 'تعادل CPP = ' + f(tg.contrib) + ' ÷ ' + round2_(1 + c.tax) + ' (ضريبة الإعلان) = ' + f(tg.cpa) + '\nتعادل ROAS = ' + f(x.value) + ' ÷ ' + f(tg.cpa) + ' = ' + round2_(tg.v)
+      : (c.tax ? 'تعادل CPP = ' + f(tg.contrib) + ' ÷ ' + round2_(1 + c.tax) + ' (ضريبة الإعلان) = ' + f(tg.cpa) : 'تعادل CPP = اللي الأوردر بيسيبه = ' + f(tg.cpa)) + '\nتعادل ROAS = ' + f(x.value) + ' ÷ ' + f(tg.cpa) + ' = ' + round2_(tg.v)
   ];
   if (x.judge) lines.push(x.judge);
   return lines.join('\n');
@@ -306,6 +306,54 @@ function econTarget_(contrib, aov, src) {
   const v = aov * tax / contrib;
   if (F > 0 && v < F) return { v: F, raw: v, aov: aov, cpa: aov / F, contrib: contrib, real: true, src: src + '، أقل من ' + F + ' فبقت ' + F, floor: true };
   return { v: v, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
+}
+
+/*
+ * The fixed break-even of Meta Campaigns: every store order of the last ECON.BE_DAYS full days (90, to yesterday), its
+ * economics (econOrder_: value, goods, rates) summed per product (Orders Raw's main product, every channel), for the
+ * orders of catalog ads, and for the whole store: {day, from, to, by: {norm(product): sums}, cat: sums, all: sums},
+ * sums = {n, v (value), c (what it leaves before ads), g (goods), p (pieces), d, r, k, l}. Worked out once a day (and
+ * again when the costs or Settings change), kept in BE_BASKET: the break-even doesn't move with the period in B2 or from
+ * one update to the next. null when the store's numbers aren't there (econStore_).
+ */
+function econBasket_() {
+  if (ECON_.be90 !== undefined) return ECON_.be90;
+  ECON_.be90 = null;
+  const st = econStore_();
+  if (!st.ok) return null;
+  const day = todayKey_(), sig = sha_(JSON.stringify([econCfg_(), econCosts_().count, ECON.BE_DAYS, APP.VERSION]));
+  let saved = null;
+  try { saved = JSON.parse(propGetBig_(ECON.BE_KEY) || 'null'); } catch (e) { saved = null; }
+  if (saved && saved.day === day && saved.sig === sig) return (ECON_.be90 = saved);
+  const from = shiftKey_(day, -ECON.BE_DAYS), to = shiftKey_(day, -1), catAds = catalogAdIds_();
+  const out = { day: day, sig: sig, from: from, to: to, by: {}, cat: null, all: null };
+  const add = (o, x) => {
+    if (!o) o = { n: 0, v: 0, c: 0, g: 0, p: 0, d: 0, r: 0, k: 0, l: 0 };
+    o.n++; o.v += x.value; o.c += x.contrib; o.g += x.goods; o.p += x.pieces; o.d += x.d; o.r += x.r; o.k += x.dk; o.l += x.rl;
+    return o;
+  };
+  if (ss_().getSheetByName(APP.T.ORDERS)) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
+    const d = asKey_(o[2]);
+    if (!d || d < from || d > to) return;
+    const x = econOrder_(o);
+    if (!x) return;
+    out.all = add(out.all, x);
+    const k = norm_(o[5]);
+    if (k) out.by[k] = add(out.by[k], x);
+    if (o[3] === 'META' && o[14] && catAds.has('META|' + String(o[14]))) out.cat = add(out.cat, x);
+  });
+  const r2 = o => { if (o) Object.keys(o).forEach(k => { o[k] = Math.round(o[k] * 100) / 100; }); return o; };
+  Object.keys(out.by).forEach(k => { if (out.by[k].n < ECON.BE_MIN) delete out.by[k]; else r2(out.by[k]); }); // too few to say: the product alone
+  r2(out.cat); r2(out.all);
+  try { propSetBig_(ECON.BE_KEY, JSON.stringify(out)); } catch (e) { console.error('BE_BASKET: ' + errText_(e)); }
+  return (ECON_.be90 = out);
+}
+/* A break-even from summed orders (econBasket_): econTarget_ with its averages for the note; null under ECON.BE_MIN. */
+function econBasketTarget_(b, src, span) {
+  if (!b || !(b.n >= ECON.BE_MIN)) return null;
+  const N = b.n;
+  return Object.assign(econTarget_(b.c / N, b.v / N, src + ' (' + N + ' أوردر)'),
+    { parts: { n: N, span: span, value: b.v / N, goods: b.g / N, pieces: b.p / N, d: b.d / N, r: b.r / N, dk: b.k / N, rl: b.l / N } });
 }
 
 /* The store's break-even ROAS for an order value: its goods share, rates and shipping (beRoas_'s fallback), or null. */

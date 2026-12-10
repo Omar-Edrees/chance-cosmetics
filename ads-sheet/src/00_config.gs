@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.100.0',
+  VERSION: '1.101.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -72,7 +72,7 @@ const SETTINGS_SPEC = [
   ['tiktok.col.spend', 'Cost', ''], ['tiktok.col.impressions', 'Impressions', ''],
   ['tiktok.col.clicks', 'Clicks (destination)', ''], ['tiktok.col.purchases', 'Complete payment', ''],
   ['tiktok.col.landing', 'Landing page URL', ''],
-  ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
+  ['costs.ad_tax_pct', '0', 'ضريبة على صرف الإعلانات: 0 = مفيش (الشيت كله من غير ضريبة من 1.101.0)، ولو رجعت اكتب النسبة (0.14 = 14%)'],
   ['costs.shipping', '76.4', 'اللي بوسطة بتاخده على الأوردر اللي اتسلم (التحصيل جواه)، متوسط نوفمبر 2026 من تقرير الحسابات (205,323 ÷ 2,688)'],
   ['costs.return_shipping', '53.7', 'شحن الأوردر اللي رجع (رفض استلام أو مرتجع) بالجنيه، والبضاعة بترجع تتباع. متوسط نوفمبر 2026 من تقرير الحسابات (11,766 ÷ 219)'],
   ['costs.return_less', '20', 'قديم: مش بيتاخد طول ما costs.return_shipping فيه رقم (كان: المرتجع بيكلّف شحنة ناقص المبلغ ده)'],
@@ -99,7 +99,7 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'نقطة التعادل ROAS (على الصرف من غير الضريبة): بتتحسب لوحدها لكل كامبين وأد سيت وإعلان ومنتج من التكاليف، والرقم ده بيتاخد بس لو مفيش تكاليف خالص'],
+  ['be.roas', '', 'نقطة التعادل ROAS (على صرف الإعلانات): بتتحسب لوحدها لكل كامبين وأد سيت وإعلان ومنتج من التكاليف، والرقم ده بيتاخد بس لو مفيش تكاليف خالص'],
   ['be.min_roas', '4', 'أقل رؤاس تعادل: أي تعادل محسوب أقل من كده بيبقى الرقم ده (4 = رؤاس 4، مش جنيه)'],
   ['costs.cogs_pct', '', 'تكلفة البضاعة كنسبة من سعر البيع (0.35 = 35%)']
 ];

@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.100.0',
+  VERSION: '1.101.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -78,7 +78,7 @@ const SETTINGS_SPEC = [
   ['tiktok.col.spend', 'Cost', ''], ['tiktok.col.impressions', 'Impressions', ''],
   ['tiktok.col.clicks', 'Clicks (destination)', ''], ['tiktok.col.purchases', 'Complete payment', ''],
   ['tiktok.col.landing', 'Landing page URL', ''],
-  ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
+  ['costs.ad_tax_pct', '0', 'ضريبة على صرف الإعلانات: 0 = مفيش (الشيت كله من غير ضريبة من 1.101.0)، ولو رجعت اكتب النسبة (0.14 = 14%)'],
   ['costs.shipping', '76.4', 'اللي بوسطة بتاخده على الأوردر اللي اتسلم (التحصيل جواه)، متوسط نوفمبر 2026 من تقرير الحسابات (205,323 ÷ 2,688)'],
   ['costs.return_shipping', '53.7', 'شحن الأوردر اللي رجع (رفض استلام أو مرتجع) بالجنيه، والبضاعة بترجع تتباع. متوسط نوفمبر 2026 من تقرير الحسابات (11,766 ÷ 219)'],
   ['costs.return_less', '20', 'قديم: مش بيتاخد طول ما costs.return_shipping فيه رقم (كان: المرتجع بيكلّف شحنة ناقص المبلغ ده)'],
@@ -105,7 +105,7 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'نقطة التعادل ROAS (على الصرف من غير الضريبة): بتتحسب لوحدها لكل كامبين وأد سيت وإعلان ومنتج من التكاليف، والرقم ده بيتاخد بس لو مفيش تكاليف خالص'],
+  ['be.roas', '', 'نقطة التعادل ROAS (على صرف الإعلانات): بتتحسب لوحدها لكل كامبين وأد سيت وإعلان ومنتج من التكاليف، والرقم ده بيتاخد بس لو مفيش تكاليف خالص'],
   ['be.min_roas', '4', 'أقل رؤاس تعادل: أي تعادل محسوب أقل من كده بيبقى الرقم ده (4 = رؤاس 4، مش جنيه)'],
   ['costs.cogs_pct', '', 'تكلفة البضاعة كنسبة من سعر البيع (0.35 = 35%)']
 ];
@@ -1435,9 +1435,10 @@ const DAILY_HEADERS = ['Date', 'Platform', 'Product', 'Spend', 'Spend not exact'
   'Pixel purchases', 'Orders', 'Cancelled', 'Revenue'];
 const BENCH_HEADERS = ['Metric', 'Platform', 'Low (weak)', 'Typical', 'Good (strong)', 'Better', 'Source', 'Source date', 'Confidence', 'Note'];
 const TESTS_HEADERS = ['Test ID', 'Product', 'Angle', 'Hook', 'Format', 'Creator', 'Landing page', 'Budget', 'Structure',
-  'Kill rule', 'Scale rule', 'Status', 'Spend', 'Pixel purchases', 'Orders', 'CPA + tax', 'Signal', 'Notes'];
+  'Kill rule', 'Scale rule', 'Status', 'Spend', 'Pixel purchases', 'Orders', 'CPA', 'Signal', 'Notes'];
 const INTRA_HEADERS = ['Date', 'Slot', 'Platform', 'Spend', 'Orders', 'CPP', 'Revenue'];
 
+/* The tax on the ad spend (costs.ad_tax_pct): 0 since 1.101.0, so every number is on the spend as Ads Manager shows it. */
 function taxRate_() { return cfgNum_('costs.ad_tax_pct') || 0; }
 
 /*
@@ -1558,7 +1559,7 @@ function productTable_(sum) {
   });
   return rows;
 }
-const PRODUCT_TABLE_HEADERS = ['المنتج', 'الصرف', 'منه مش متأكد', 'الأوردرات', 'ملغي', 'تكلفة الأوردر + الضريبة',
+const PRODUCT_TABLE_HEADERS = ['المنتج', 'الصرف', 'منه مش متأكد', 'الأوردرات', 'ملغي', 'تكلفة الأوردر (CPP)',
   'نقطة التعادل', 'الإشارة', 'ملاحظة'];
 
 /*
@@ -1690,7 +1691,7 @@ function writePerf_() {
   const byPlat = Object.keys(sum.byPlatform).sort().map(k => { const t = sum.byPlatform[k]; return [k, round2_(t.spend), t.orders, cpp_(t), t.pixel]; });
   writeBlocks_(sh, 5, [
     { title: 'المنتجات من ' + p.from + ' لـ ' + p.to, headers: PRODUCT_TABLE_HEADERS, rows: productTable_(sum) },
-    { title: 'المنصات', headers: ['المنصة', 'الصرف', 'الأوردرات', 'تكلفة الأوردر + الضريبة', 'مشتريات البيكسل'], rows: byPlat },
+    { title: 'المنصات', headers: ['المنصة', 'الصرف', 'الأوردرات', 'تكلفة الأوردر (CPP)', 'مشتريات البيكسل'], rows: byPlat },
     { title: 'فحص الأرقام', headers: ['البند', 'القيمة', 'من', 'الحالة'], rows: checksRows_(p.from, p.to) }
   ], 9);
 }
@@ -1746,6 +1747,7 @@ function intraSlot_(v) {
 function writeTests_() {
   const sh = ensureTab_(APP.T.TESTS, TESTS_HEADERS);
   if (sh.getLastRow() < 2) return;
+  if (String(sh.getRange(1, 16).getValue()) !== TESTS_HEADERS[15]) sh.getRange(1, 16).setValue(TESTS_HEADERS[15]); // was "CPA + tax"
   const tests = sh.getRange(2, 1, sh.getLastRow() - 1, TESTS_HEADERS.length).getValues();
   const ads = rawRows_(APP.T.ADS, ADS_HEADERS.length).map(a => ({ text: norm_([a[5], a[7], a[9]].join(' ')), id: String(a[8]), spend: num_(a[10]), pixel: num_(a[13]) }));
   const orders = ss_().getSheetByName(APP.T.ORDERS) ? rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length) : [];
@@ -1818,7 +1820,7 @@ function settingsAddMissing_() {
  * Values an older version wrote that the owner changed since: [key, old value, new value]. Only a cell that still has the
  * old value changes (one written by hand stays as it is), with its description.
  */
-const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', '79', '76.4']];
+const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', '79', '76.4'], ['costs.ad_tax_pct', '0.14', '0']];
 function settingsMigrate_(st) {
   const last = st.getLastRow();
   if (last < 2) return;
@@ -2335,7 +2337,7 @@ function productNameOf_(title) {
 /* A product's break-even ROAS for a cell (never under be.min_roas), '' when there are no costs or it loses with no ads. */
 function beRoasCell_(p) { const v = beRoasOf_(p); return v === null ? '' : round2_(v); }
 const XP_HEADERS = ['شغال', 'المنتج', 'الستوك', 'الستوك يكفي كام يوم', 'قطع اتباعت', 'أوردرات فيها المنتج', 'الصرف',
-  'منه مش متأكد', 'أوردرات (المنتج أول قطعة)', 'تكلفة الأوردر + الضريبة', 'المبيعات', 'Shopify ROAS', 'AOV',
+  'منه مش متأكد', 'أوردرات (المنتج أول قطعة)', 'تكلفة الأوردر (CPP)', 'المبيعات', 'Shopify ROAS', 'AOV',
   'نقطة التعادل', 'تعادل ROAS', 'الإشارة', 'إعلانات Meta شغالة', 'ملاحظة'];
 
 function writeProductsTab_() {
@@ -2491,8 +2493,8 @@ function writeAccountsBE_() {
     return [label, round2_(t.spend), round2_(t.spend * (1 + tax)), t.pixel, pr, t.orders, round2_(t.revenue), rr,
       t.orders ? round2_(t.revenue / t.orders) : '', t.orders ? round2_(t.spend * (1 + tax) / t.orders) : '', be.v === null ? '' : be.v, status];
   };
-  const H = ['اليوم', 'الصرف', 'الصرف + الضريبة', 'مشتريات البيكسل', 'Meta ROAS', 'أوردرات الموقع (UTM)', 'مبيعات (UTM)',
-    'Shopify ROAS', 'AOV', 'تكلفة الأوردر + الضريبة', 'نقطة التعادل ROAS', 'الحالة'];
+  const H = ['اليوم', 'الصرف', tax ? 'الصرف + الضريبة' : 'الصرف (مفيش ضريبة)', 'مشتريات البيكسل', 'Meta ROAS', 'أوردرات الموقع (UTM)', 'مبيعات (UTM)',
+    'Shopify ROAS', 'AOV', tax ? 'تكلفة الأوردر + الضريبة' : 'تكلفة الأوردر (CPP)', 'نقطة التعادل ROAS', 'الحالة'];
   const list = Array.from(accs.values()).sort((a, b) => tot(b.key, 1, days).spend - tot(a.key, 1, days).spend);
   const summary = list.map(a => {
     const t = tot(a.key, 1, days);
@@ -7082,7 +7084,7 @@ function todayCampaignWarning_(g, r) {
  * Each row: a decision (🔴 stop, 🟠 dropped, 🔁 bring it back, 🟢 scale, 🟡 keep, ⏳ too early, ⏸ off), the metric that
  * dropped (the one of CPM, CTR, conversion (orders ÷ link clicks) and order value that moved ROAS down the most:
  * ROAS = 1000 ÷ CPM × CTR × conversion × order value), and what to do about it.
- * Break-even ROAS: each row its own (mcTarget_): the basket its orders bought, else its product, else the store's costs;
+ * Break-even ROAS: fixed per product (mcTarget_): its store orders of the last 90 days (once a day), else the product alone, else the store's 90 days;
  * never under be.min_roas (4). Else the account's 14-day ROAS.
  * On top, one line per ad account (and all of them), Meta then TikTok: the period's duplication (the platform's orders
  * against Shopify's), then ROAS of the decision's days against the 7 and the 14, the campaigns that pulled
@@ -7678,23 +7680,31 @@ function fetchMcCatalogKinds_(campIds) {
 }
 
 /*
- * Break-even of a row: {v: ROAS, aov, cpa (cost per Shopify order on the spend without tax), contrib (what an order
- * leaves before ads, with the tax), real, loss, src}. ref = the account's 14-day stats (the last fallback).
- * From the first that's there (43_unit_econ.gs):
- *  1) the row's own orders of the decision's days + the 14 before (MIN_ROW_ORDERS or more): the basket they really bought (a catalog too).
+ * Break-even of a row: {v: ROAS, aov, cpa (cost per Shopify order on the ad spend), contrib (what an order leaves before
+ * ads), real, loss, src}. ref = the account's 14-day stats (the last fallback). FIXED: it never depends on the period in B2
+ * or on the row's own few orders, only on its product's last 90 days (econBasket_, worked out once a day), so a product's
+ * break-even is the same on every row and every day of the week. From the first that's there (43_unit_econ.gs):
+ *  1) its product's store orders of the last 90 full days (ECON.BE_MIN or more, every channel): their average order value,
+ *     goods and delivery; a catalog row: the orders of catalog ads.
  *  2) its product alone (تاب تكلفة المنتجات, or the Products tab's own numbers).
- *  3) the store's: the costs in Settings, else the last 30 days' orders, and be.roas only when there are no costs at all.
+ *  3) the whole store's orders of the last 90 days (a page with many products, unmapped).
+ *  4) the store's costs in Settings, and be.roas only when there are no costs at all.
  * Never a ROAS under be.min_roas (4 at Chance): econTarget_ raises it to that.
- *  4) the account's 14-day ROAS: not a break-even (real false), only so the decision has something to go by.
+ *  5) the account's 14-day ROAS: not a break-even (real false), only so the decision has something to go by.
  */
 function mcTarget_(n, prods, ref) {
   const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), tax = 1 + taxRate_();
-  const N = all.econN;
-  if (N >= ECON.MIN_ROW_ORDERS) return Object.assign(econTarget_(all.econC / N, all.econV / N, 'سلة أوردراتها الفعلية (' + N + ' أوردر)'),
-    { parts: { n: N, span: 'في آخر ' + dayWord_(mcSpan_()), value: all.econV / N, goods: all.econG / N, pieces: all.econP / N, d: all.econD / N, r: all.econR / N, dk: all.econK / N, rl: all.econL / N } });
+  const B = econBasket_(), span = 'في آخر ' + ECON.BE_DAYS + ' يوم';
+  if (B) {
+    const t = n.product === APP.CATALOG ? econBasketTarget_(B.cat, 'أوردرات إعلانات الكتالوج في آخر ' + ECON.BE_DAYS + ' يوم', span)
+      : n.product ? econBasketTarget_(B.by[norm_(n.product)], 'أوردرات ' + n.product + ' في آخر ' + ECON.BE_DAYS + ' يوم', span) : null;
+    if (t) return t;
+  }
   const e = breakEvenRaw_(p);
   if (e && e.econ) return Object.assign(econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : '') + ' (القطعة لوحدها)'), { parts: e.parts });
-  const aov = all.orders > 0 ? all.revenue / all.orders : p && p.price ? p.price : ref.aov;
+  const st = B ? econBasketTarget_(B.all, 'أوردرات المتجر كله في آخر ' + ECON.BE_DAYS + ' يوم', span) : null;
+  if (st) return st;
+  const aov = p && p.price ? p.price : all.orders > 0 ? all.revenue / all.orders : ref.aov;
   if (e && e.contrib > 0 && aov) return econTarget_(e.contrib, aov, 'تعادل ' + n.product);
   const b = beRoasRaw_(aov || 0);
   const F = beFloor_();
@@ -7790,18 +7800,14 @@ function mcJudge_(n, tgt, accBase, stock) {
 function mcGoodMin_() { return Math.max(MC.MIN_ORDERS, cfgNum_('rules.winner_min_orders') || 5); }
 
 /*
- * The break-even a row shows for a period (s = its sums there, dupData_): {tg, be, N}. With Shopify orders in the period,
- * from those orders themselves (each one's value, goods, rates), so Shopify ROAS ≥ تعادل ROAS ⇔ CPP ≤ تعادل CPP ⇔ كسبان ≥ 0
- * (but on the be.min_roas floor); without, the row's 21-day basket (mcTarget_, what the decision goes by). be = false on a
- * messages row, or when the only target is the account's average (no costs).
+ * The break-even a row shows for a period (s = its sums there, dupData_): {tg, be, N}. Always the row's fixed one
+ * (mcTarget_: its product's last 90 days), the same whatever the period: only the numbers next to it change. be = false on
+ * a messages row, or when the only target is the account's average (no costs). N = the period's orders with their
+ * economics (for كسبان / خسران).
  */
 function mcShownTarget_(n, s) {
-  const t17 = n.target || {}, be = !(n.verdict && n.verdict.code === '💬') && !!t17.real, N = (s && s.econN) || 0;
-  if (!be || !(N > 0)) return { tg: t17, be: be, N: N };
-  const tg = econTarget_(s.econC / N, s.econV / N, 'أوردرات الفترة دي نفسها (' + N + ' أوردر)');
-  tg.parts = { n: N, span: 'في الفترة دي', value: s.econV / N, goods: s.econG / N, pieces: s.econP / N, d: s.econD / N, r: s.econR / N,
-    dk: s.econK / N, rl: s.econL / N, judge: t17.v ? 'قرار الكامبين بيتاخد على سلة آخر ' + dayWord_(mcSpan_()) + ': تعادل ROAS ' + round2_(t17.v) : '' };
-  return { tg: tg, be: be, N: N };
+  const t = n.target || {}, be = !(n.verdict && n.verdict.code === '💬') && !!t.real;
+  return { tg: t, be: be, N: (s && s.econN) || 0 };
 }
 
 /*
@@ -8393,8 +8399,8 @@ function writeMetaCamps_() {
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
-      'تعادل ROAS و تعادل CPP: لكل صف لوحده، من أوردرات شوبيفاي (UTM) بتاعته في الفترة دي نفسها (عشان Shopify ROAS و CPP يتفقوا دايمًا)، ولو مالوش أوردرات فيها من سلة أوردرات الصف الفعلية في آخر ' + dayWord_(mcSpan_()) + ' (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للأوردر، باكينج واحد مهما كان فيه كام قطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
-      'CPP = الصرف (من غير الضريبة) ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، الـ UTM والتقديري (كل أوردر بقيمته وبضاعته، والتقديري بنصيب الصف منه) − الصرف بالضريبة، قبل المصاريف الثابتة، وبرتقاني لو كسبان بالتقديري بس. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
+      'تعادل ROAS و تعادل CPP ثابتين: مابيتغيروش مع الفترة اللي في B2، بيتحسبوا مرة في اليوم على منتج الصف من أوردرات المتجر بتاعته في آخر ' + ECON.BE_DAYS + ' يوم (' + ECON.BE_MIN + ' أوردرات أو أكتر: متوسط الأوردر والبضاعة ونسبة التسليم؛ الكتالوج من أوردرات إعلانات الكتالوج)، وإلا من تكلفة المنتج لوحده (تاب ' + ECON.TAB + ')، وإلا أوردرات المتجر كله في آخر ' + ECON.BE_DAYS + ' يوم: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للأوردر، باكينج واحد مهما كان فيه كام قطعة) والمرتجع ونسبة التسليم' + (taxRate_() ? ' والضريبة' : '') + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
+      'CPP = الصرف' + (taxRate_() ? ' (من غير الضريبة)' : '') + ' ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه فعلًا قبل الإعلان، الـ UTM والتقديري (كل أوردر بقيمته وبضاعته، والتقديري بنصيب الصف منه) − الصرف' + (taxRate_() ? ' بالضريبة' : '') + '، قبل المصاريف الثابتة، وبرتقاني لو كسبان بالتقديري بس. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', warn ? { fc: '#991b1b', bg: '#fde2e2', b: 'bold' } : { fc: '#374151' });
     pcards.forEach(c => cardCells(c, dups[pi], put));
@@ -10523,6 +10529,7 @@ function anaDrawAnalysis_(sh, F, P, M, ctx, errors) {
     r++;
   };
   sec('watch', q => anaDrawWatch_(dg, q, M.watch));
+  sec('check', q => anaDrawChecklist_(dg, q));
   sec('roas', q => anaDrawRoas_(dg, q, F, P.acc, ctx));
   sec('win', q => anaDrawWindows_(dg, q, F, P.win));
   sec('bench', q => anaDrawBench_(dg, q, P.bench));
@@ -10610,6 +10617,32 @@ function anaDrawWatch_(g, r, list) {
     g.set(r, R + 5, anaDo_(f), {});
     g.set(r, R + 11, anaWhy_(f), {});
     r++;
+  });
+  return r;
+}
+
+/*
+ * Today's CHECKLIST, campaign by campaign (44_checklist.gs): under each check (UTMs, Exclude Refused, No Engaged View) every
+ * running Meta campaign that fails it, its account, and what's wrong (one thing a line), from the last review.
+ */
+function anaDrawChecklist_(g, r) {
+  const R = ANA.R, saved = checkSaved_(), rows = checkRows_();
+  const items = CHECK_ITEMS.map(it => ({ key: it[0], title: it[1], x: saved && (saved.items || []).find(y => y.key === it[0]), rows: rows[it[0]] || [] }));
+  const n = items.reduce((s, it) => s + (it.x && !it.x.off ? it.x.bad || 0 : 0), 0);
+  r = anaHead_(g, r, '✅ التشيك ليست (' + n + ')', null, 'كل كامبين شغالة في Meta فيها مشكلة في التشيك ليست بتاع Today، بند بند، والعدد بالكامبين زي Today. ' +
+    'بتتراجع لوحدها أول تحديث في اليوم وكل 3 ساعات' + (saved && saved.at ? '، آخر مراجعة ' + saved.at : '، ولسه ماتراجعتش') + '.');
+  items.forEach(it => {
+    const x = it.x, state = !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط: ' + x.off : x.error && !x.bad ? '✗ ماتقراش: ' + x.error
+      : x.bad ? '❌ ' + x.bad + ' ' + x.unit + ' من ' + x.total + (x.error ? ' (من المراجعة اللي قبلها، آخر قراية فشلت)' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : '✅ مفيش ' + x.unit + ' شغالة';
+    r = anaSub_(g, r, it.title + ' — ' + state, ['الحساب', '', '', '', '', 'الكامبين', '', '', '', '', '', 'إيه الغلط']);
+    if (!x || x.off || !it.rows.length) { r = anaEmpty_(g, r, !x || x.off || (x.error && !x.bad) ? '—' : 'كله تمام ✅'); return; }
+    it.rows.forEach(y => {
+      const st = { va: 'middle' };
+      g.set(r, R, y.acc || '', Object.assign({ fc: ANA.GREY }, st)); g.merge(r, R, 1, 5);
+      g.set(r, R + 5, y.camp, Object.assign({ b: 'bold', wr: true }, st)); g.merge(r, R + 5, 1, 6);
+      g.set(r, R + 11, y.why || '', Object.assign({ wr: true }, st));
+      r++;
+    });
   });
   return r;
 }
@@ -11508,7 +11541,7 @@ function msgTopic_(camp, set, ad) {
  *   packaging of the order (costs.packaging_piece, 15.4 at Chance): ONE packing per order however many pieces are in it,
  *   and a returned order's packaging is lost too.
  *   The order value is what the customer pays, her shipping fee in it (Shopify's total).
- * Break-even cost per order with the ad tax = that; on Ads Manager's spend (no tax) ÷ (1 + costs.ad_tax_pct).
+ * Break-even cost per order = that, on Ads Manager's spend (costs.ad_tax_pct = 0 since 1.101.0; with a tax: ÷ (1 + it)).
  * Break-even ROAS (on the spend without the tax, like Shopify ROAS) = order value × (1 + tax) ÷ that.
  *
  * Goods: each piece's cost from the hidden tab "تكلفة المنتجات" (the tab of the same name in the limits sheet, pasted as it
@@ -11519,7 +11552,7 @@ function msgTopic_(camp, set, ad) {
  */
 const ECON = {
   TAB: 'تكلفة المنتجات', HIDDEN: 'ECON_TAB_HIDDEN', MIN_PRODUCT_ORDERS: 20, MIN_ROW_ORDERS: 3, MIN_KNOWN: 30,
-  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, SHIP_FEE: 85, ITEM_RATIO: 0.6, SYNC_DAY: 'COST_SYNC_DAY', MIN_SYNC: 20,
+  MATURE_DAYS: 14, RATE_DAYS: 45, BASKET_DAYS: 30, BE_DAYS: 90, BE_MIN: 10, BE_KEY: 'BE_BASKET', SHIP_FEE: 85, ITEM_RATIO: 0.6, SYNC_DAY: 'COST_SYNC_DAY', MIN_SYNC: 20,
   NOTE: 'التاب ده بيتملى مرة واحدة لوحده من شيت حدود الإعلانات (costs.sheet_url) وبعدها بيفضل ثابت. لو مااتملاش، الصق هنا تاب «تكلفة المنتجات» من شيت الحدود زي ما هو (من الخانة A1). الشيت بيدوّر على صف العناوين لوحده ' +
     '(المنتج، سعر البيع للقطعة، تكلفة القطعة (COGS)، أوردرات نوفمبر، نسبة التسليم). التاب بيستخبى لوحده أول ما يلاقي الأرقام.'
 };
@@ -11613,9 +11646,9 @@ function econNote_(x, tg) {
     '× نسبة التسليم ' + pct(x.d) + ' = ' + f(x.dk !== undefined ? x.dk : x.d * kept),
     '− اللي بيرجع بعد الشحن ' + pct(x.r) + ' × (شحن المرتجع ' + f(c.ret) + (c.other ? ' + ' + f(c.other) : '') + ' + التغليف ' + f(c.pack) + ') = ' + f(x.rl !== undefined ? x.rl : x.r * back),
     '= الأوردر بيسيب قبل الإعلان: ' + f(tg.contrib),
-    tg.floor ? 'تعادل ROAS = ' + f(x.value) + ' × ' + round2_(1 + c.tax) + ' ÷ ' + f(tg.contrib) + ' = ' + round2_(tg.raw) + '، أقل من ' + beFloor_() + ' فبقى ' + beFloor_() +
+    tg.floor ? 'تعادل ROAS = ' + f(x.value) + (c.tax ? ' × ' + round2_(1 + c.tax) : '') + ' ÷ ' + f(tg.contrib) + ' = ' + round2_(tg.raw) + '، أقل من ' + beFloor_() + ' فبقى ' + beFloor_() +
       '\nتعادل CPP = ' + f(x.value) + ' ÷ ' + beFloor_() + ' = ' + f(tg.cpa)
-      : 'تعادل CPP = ' + f(tg.contrib) + ' ÷ ' + round2_(1 + c.tax) + ' (ضريبة الإعلان) = ' + f(tg.cpa) + '\nتعادل ROAS = ' + f(x.value) + ' ÷ ' + f(tg.cpa) + ' = ' + round2_(tg.v)
+      : (c.tax ? 'تعادل CPP = ' + f(tg.contrib) + ' ÷ ' + round2_(1 + c.tax) + ' (ضريبة الإعلان) = ' + f(tg.cpa) : 'تعادل CPP = اللي الأوردر بيسيبه = ' + f(tg.cpa)) + '\nتعادل ROAS = ' + f(x.value) + ' ÷ ' + f(tg.cpa) + ' = ' + round2_(tg.v)
   ];
   if (x.judge) lines.push(x.judge);
   return lines.join('\n');
@@ -11804,6 +11837,54 @@ function econTarget_(contrib, aov, src) {
   return { v: v, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
 }
 
+/*
+ * The fixed break-even of Meta Campaigns: every store order of the last ECON.BE_DAYS full days (90, to yesterday), its
+ * economics (econOrder_: value, goods, rates) summed per product (Orders Raw's main product, every channel), for the
+ * orders of catalog ads, and for the whole store: {day, from, to, by: {norm(product): sums}, cat: sums, all: sums},
+ * sums = {n, v (value), c (what it leaves before ads), g (goods), p (pieces), d, r, k, l}. Worked out once a day (and
+ * again when the costs or Settings change), kept in BE_BASKET: the break-even doesn't move with the period in B2 or from
+ * one update to the next. null when the store's numbers aren't there (econStore_).
+ */
+function econBasket_() {
+  if (ECON_.be90 !== undefined) return ECON_.be90;
+  ECON_.be90 = null;
+  const st = econStore_();
+  if (!st.ok) return null;
+  const day = todayKey_(), sig = sha_(JSON.stringify([econCfg_(), econCosts_().count, ECON.BE_DAYS, APP.VERSION]));
+  let saved = null;
+  try { saved = JSON.parse(propGetBig_(ECON.BE_KEY) || 'null'); } catch (e) { saved = null; }
+  if (saved && saved.day === day && saved.sig === sig) return (ECON_.be90 = saved);
+  const from = shiftKey_(day, -ECON.BE_DAYS), to = shiftKey_(day, -1), catAds = catalogAdIds_();
+  const out = { day: day, sig: sig, from: from, to: to, by: {}, cat: null, all: null };
+  const add = (o, x) => {
+    if (!o) o = { n: 0, v: 0, c: 0, g: 0, p: 0, d: 0, r: 0, k: 0, l: 0 };
+    o.n++; o.v += x.value; o.c += x.contrib; o.g += x.goods; o.p += x.pieces; o.d += x.d; o.r += x.r; o.k += x.dk; o.l += x.rl;
+    return o;
+  };
+  if (ss_().getSheetByName(APP.T.ORDERS)) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
+    const d = asKey_(o[2]);
+    if (!d || d < from || d > to) return;
+    const x = econOrder_(o);
+    if (!x) return;
+    out.all = add(out.all, x);
+    const k = norm_(o[5]);
+    if (k) out.by[k] = add(out.by[k], x);
+    if (o[3] === 'META' && o[14] && catAds.has('META|' + String(o[14]))) out.cat = add(out.cat, x);
+  });
+  const r2 = o => { if (o) Object.keys(o).forEach(k => { o[k] = Math.round(o[k] * 100) / 100; }); return o; };
+  Object.keys(out.by).forEach(k => { if (out.by[k].n < ECON.BE_MIN) delete out.by[k]; else r2(out.by[k]); }); // too few to say: the product alone
+  r2(out.cat); r2(out.all);
+  try { propSetBig_(ECON.BE_KEY, JSON.stringify(out)); } catch (e) { console.error('BE_BASKET: ' + errText_(e)); }
+  return (ECON_.be90 = out);
+}
+/* A break-even from summed orders (econBasket_): econTarget_ with its averages for the note; null under ECON.BE_MIN. */
+function econBasketTarget_(b, src, span) {
+  if (!b || !(b.n >= ECON.BE_MIN)) return null;
+  const N = b.n;
+  return Object.assign(econTarget_(b.c / N, b.v / N, src + ' (' + N + ' أوردر)'),
+    { parts: { n: N, span: span, value: b.v / N, goods: b.g / N, pieces: b.p / N, d: b.d / N, r: b.r / N, dk: b.k / N, rl: b.l / N } });
+}
+
 /* The store's break-even ROAS for an order value: its goods share, rates and shipping (beRoas_'s fallback), or null. */
 function econStoreRoas_(aov) {
   const st = econStore_();
@@ -11817,7 +11898,8 @@ function econStoreRoas_(aov) {
  * Today's CHECKLIST: column G, next to the balances (the left tables under OFFERS & NEW TESTING are A:F there). A cell per
  * check: green when all is right, red with the number of problems on the row under it. Checked on its own by
  * refreshChecklist_ (EXT.live) the first update of each day and every CHECK.EVERY_MS after, kept in CHECKLIST; which ones
- * are wrong goes to Health. Read-only on Meta. More checks are added to CHECK_ITEMS as the owner asks for them.
+ * are wrong goes to Health, and every failing campaign with its account and what's wrong to CHECKLIST_ROWS (the tab Analysis
+ * shows them under its ✅ التشيك ليست part). Read-only on Meta. More checks are added to CHECK_ITEMS as the owner asks for them.
  *  - UTMs: every ACTIVE Meta ad (messages campaigns too) has the URL parameters of checklist.utm (each name with its value,
  *    in any order) in its URL parameters (url_tags) or its link. Counted by campaign: a campaign with one ad without them is
  *    one problem.
@@ -11829,7 +11911,7 @@ function econStoreRoas_(aov) {
  */
 const CHECK = { KEY: 'CHECKLIST', EVERY_MS: 3 * 3600000, OK: '#b7e1cd', BAD: '#f4c7c3', WAIT: '#e5e7eb', COL: 7,
   FIELDS: 'id,name,campaign_id,campaign{name},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}',
-  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec' };
+  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec', ROWS: 'CHECKLIST_ROWS' };
 /* [key, title on the sheet, function → {bad: [names], total, unit}]. */
 const CHECK_ITEMS = [['utm', 'UTMs', () => checkUtm_()], ['audience', 'Exclude Refused', () => checkAudience_()],
   ['attribution', 'No Engaged View', () => checkAttribution_()]];
@@ -11855,21 +11937,35 @@ function adUrlTexts_(ad) {
   ((c.asset_feed_spec || {}).link_urls || []).forEach(l => { out.push(l.url_tags); out.push(l.website_url); });
   return out.filter(Boolean);
 }
-/* The UTMs check: {bad: [campaign names], total: campaigns checked, unit}, from the ACTIVE ads of every Meta account. */
+/*
+ * The UTMs check: {bad: [campaign names], rows: [{camp, acc, why}], total: campaigns checked, unit}, from the ACTIVE ads of
+ * every Meta account. why: how many of its running ads miss them, and which names are missing or wrong (one a line).
+ */
 function checkUtm_() {
-  const want = utmPairs_(cfgStr_('checklist.utm')), keys = Object.keys(want), camps = {}, bad = {};
-  if (!keys.length) return { bad: [], total: 0, unit: 'كامبين', off: 'checklist.utm فاضي في Settings' };
+  const want = utmPairs_(cfgStr_('checklist.utm')), keys = Object.keys(want), camps = {}, order = [];
+  if (!keys.length) return { bad: [], rows: [], total: 0, unit: 'كامبين', off: 'checklist.utm فاضي في Settings' };
+  const same = (a, b) => String(a || '').replace(/\s+/g, '').toLowerCase() === String(b || '').replace(/\s+/g, '').toLowerCase();
   accounts_('META').forEach(acc => {
     metaAll_('act_' + acc.id + '/ads', { fields: CHECK.FIELDS, effective_status: JSON.stringify(['ACTIVE']), limit: 200 }).forEach(ad => {
       const id = String(ad.campaign_id || ''), name = (ad.campaign || {}).name || id;
       if (!id) return;
-      camps[id] = name;
+      const c = camps[id] = camps[id] || { camp: name, acc: acc.name || acc.id, n: 0, bad: 0, miss: {} };
+      c.n++;
       const have = {};
       adUrlTexts_(ad).forEach(t => { const p = utmPairs_(t); Object.keys(p).forEach(k => { if (!(k in have) && p[k] !== '') have[k] = p[k]; }); });
-      if (keys.some(k => String(have[k] || '').replace(/\s+/g, '').toLowerCase() !== want[k].replace(/\s+/g, '').toLowerCase())) bad[id] = name;
+      const wrong = keys.filter(k => !same(have[k], want[k]));
+      if (!wrong.length) return;
+      if (!c.bad) order.push(id); // in the order they're found
+      c.bad++;
+      wrong.forEach(k => { c.miss[k] = k in have ? 'غلط' : 'ناقص'; });
     });
   });
-  return { bad: Object.keys(bad).map(id => bad[id]), total: Object.keys(camps).length, unit: 'كامبين' };
+  const rows = order.map(id => {
+    const c = camps[id];
+    return { camp: c.camp, acc: c.acc, why: [c.bad + ' ' + (c.bad === 1 ? 'إعلان' : 'إعلانات') + ' من ' + c.n + ' شغالين']
+      .concat(Object.keys(c.miss).map(k => k + ' ' + c.miss[k])).join('\n') };
+  });
+  return { bad: rows.map(x => x.camp), rows: rows, total: Object.keys(camps).length, unit: 'كامبين' };
 }
 
 /* Every ACTIVE ad set of every Meta account, with its targeting and attribution: read once for the checks of one run. */
@@ -11879,32 +11975,45 @@ function checkSets_() {
   try {
     const out = [];
     accounts_('META').forEach(acc => metaAll_('act_' + acc.id + '/adsets', { fields: CHECK.SET_FIELDS, effective_status: JSON.stringify(['ACTIVE']), limit: 100 })
-      .forEach(x => out.push(x)));
+      .forEach(x => { x.acc = acc.name || acc.id; out.push(x); }));
     CHECK_SETS_ = out;
   } catch (e) { CHECK_SETS_ = { error: e }; throw e; }
   return CHECK_SETS_;
 }
-/* The ad sets → {bad: [campaign names], total: campaigns, unit}: a campaign with one ad set that fails ok(set) is one problem. */
-function checkByCampaign_(ok) {
-  const camps = {}, bad = {};
+/*
+ * The ad sets → {bad: [campaign names], rows: [{camp, acc, why}], total: campaigns, unit}: a campaign with one ad set that
+ * fails ok(set) is one problem. why: how many of its running ad sets fail, then detail(set) of each (one a line, at most 5).
+ */
+function checkByCampaign_(ok, word, detail) {
+  const camps = {}, order = [];
   checkSets_().forEach(x => {
     const id = String(x.campaign_id || ''), name = (x.campaign || {}).name || id;
     if (!id) return;
-    camps[id] = name;
-    if (!ok(x)) bad[id] = name;
+    const c = camps[id] = camps[id] || { camp: name, acc: x.acc || '', n: 0, bad: [] };
+    c.n++;
+    if (ok(x)) return;
+    if (!c.bad.length) order.push(id);
+    c.bad.push(x);
   });
-  return { bad: Object.keys(bad).map(id => bad[id]), total: Object.keys(camps).length, unit: 'كامبين', none: 'أد سيتس شغالة' };
+  const rows = order.map(id => {
+    const c = camps[id], k = c.bad.length;
+    return { camp: c.camp, acc: c.acc, why: [k + ' أد ' + (k === 1 ? 'سيت' : 'سيتس') + ' من ' + c.n + ' شغالين ' + word]
+      .concat(c.bad.slice(0, 5).map(x => '• ' + (x.name || x.id) + (detail ? detail(x) : '')), k > 5 ? ['و ' + (k - 5) + ' كمان'] : []).join('\n') };
+  });
+  return { bad: rows.map(x => x.camp), rows: rows, total: Object.keys(camps).length, unit: 'كامبين', none: 'أد سيتس شغالة' };
 }
 /* Exclude Refused: the audience of checklist.exclude_audience (a part of its name, any case, or its ID) is excluded. */
 function checkAudience_() {
   const want = String(cfgStr_('checklist.exclude_audience') || '').trim().toLowerCase();
-  if (!want) return { bad: [], total: 0, unit: 'كامبين', off: 'checklist.exclude_audience فاضي في Settings' };
+  if (!want) return { bad: [], rows: [], total: 0, unit: 'كامبين', off: 'checklist.exclude_audience فاضي في Settings' };
   return checkByCampaign_(x => ((x.targeting || {}).excluded_custom_audiences || [])
-    .some(a => String(a.id || '') === want || String(a.name || '').toLowerCase().indexOf(want) >= 0));
+    .some(a => String(a.id || '') === want || String(a.name || '').toLowerCase().indexOf(want) >= 0), 'مش عاملة Exclude للريفيوزد');
 }
 /* No Engaged View: the attribution has no engaged-view window (Engaged-view: None). */
 function checkAttribution_() {
-  return checkByCampaign_(x => !(x.attribution_spec || []).some(a => /ENGAGED/i.test(String(a.event_type || '')) && Number(a.window_days || 0) > 0));
+  const engaged = x => (x.attribution_spec || []).filter(a => /ENGAGED/i.test(String(a.event_type || '')) && Number(a.window_days || 0) > 0);
+  return checkByCampaign_(x => !engaged(x).length, 'فيها Engaged-view',
+    x => ' (' + engaged(x).map(a => Number(a.window_days) + (Number(a.window_days) === 1 ? ' يوم' : ' أيام')).join('، ') + ')');
 }
 
 /* EXT.live: the checks, the first update of the day and every CHECK.EVERY_MS after (force: now). */
@@ -11914,23 +12023,31 @@ function refreshChecklist_(force) {
   try { old = JSON.parse(props.getProperty(CHECK.KEY) || 'null'); } catch (e) { old = null; }
   if (!force && old && old.day === todayKey_() && Date.now() - (old.ms || 0) < CHECK.EVERY_MS) return;
   if (!force && DEADLINE_ && DEADLINE_ - Date.now() < 60000) return;
-  const out = { day: todayKey_(), ms: Date.now(), at: nowText_(), items: [] }, health = [];
+  const out = { day: todayKey_(), ms: Date.now(), at: nowText_(), items: [] }, health = [], oldRows = checkRows_(), rows = {};
   CHECK_SETS_ = null;
   CHECK_ITEMS.forEach(it => {
     try {
       const x = it[2]();
       out.items.push({ key: it[0], title: it[1], bad: x.bad.length, total: x.total, unit: x.unit, off: x.off || '' });
+      rows[it[0]] = x.rows || [];
       health.push(it[1] + ': ' + (x.off ? x.off : x.bad.length ? '❌ ' + x.bad.length + ' ' + x.unit + ' من ' + x.total + ' — ' + x.bad.slice(0, 15).join('، ') +
         (x.bad.length > 15 ? ' و ' + (x.bad.length - 15) + ' كمان' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : 'مفيش ' + (x.none || x.unit + ' شغالة')));
     } catch (e) {
       const prev = old && (old.items || []).find(y => y.key === it[0]);
       out.items.push(Object.assign({ key: it[0], title: it[1], bad: 0, total: 0, unit: '' }, prev || {}, { error: errText_(e) }));
+      rows[it[0]] = oldRows[it[0]] || []; // the last campaigns it found stay, with the error
       health.push(it[1] + ': ✗ ' + errText_(e));
     }
   });
   props.setProperty(CHECK.KEY, JSON.stringify(out));
+  propSetBig_(CHECK.ROWS, JSON.stringify(rows));
   setStatus_('CHECKLIST', health.join(' — '));
 }
+
+/* The campaigns of the last review, per check: {key: [{camp, acc, why}]} (the tab Analysis shows them). */
+function checkRows_() { try { return JSON.parse(propGetBig_(CHECK.ROWS) || '{}') || {}; } catch (e) { return {}; } }
+/* The last review: {day, ms, at, items} or null. */
+function checkSaved_() { try { return JSON.parse(PropertiesService.getDocumentProperties().getProperty(CHECK.KEY) || 'null'); } catch (e) { return null; } }
 
 /* Today: the checklist in column G from row r (the row the balances start on). Returns the last row used. */
 function todayChecklist_(g, r) {
