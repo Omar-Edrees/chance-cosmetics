@@ -3653,30 +3653,30 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   const store = e.c.econStore_();
   assert.deepEqual([store.ok, store.known, store.d, store.share], [true, 40, 0.75, 0.6]);
   // أوردر Lip Oil بـ 400: التسليم من المنتج (25 أوردر) 80%، والمرتجع (1 − 0.8) × 0.6 = 12%
-  // والتغليف 15.4 للأوردر (بيضيع مع المرتجع كمان): 0.8 × (400 − 150 − 79 − 15.4) − 0.12 × (79 − 10 + 15.4) = 114.35 قبل الإعلان
+  // والتغليف 15.4 للأوردر (بيضيع مع المرتجع كمان)، والمرتجع شحنة ناقص 20: 0.8 × (400 − 150 − 79 − 15.4) − 0.12 × (79 − 20 + 15.4) = 115.55 قبل الإعلان
   const one = e.c.econOrder_(['gid://shopify/Order/1', '', '', 'META', '', 'Lip Oil', 'Lip Oil x1', 400]);
-  assert.equal(Math.round(one.contrib * 100) / 100, 114.35);
+  assert.equal(Math.round(one.contrib * 100) / 100, 115.55);
   assert.equal(one.pieces, 1);
   // قطعتين: باكينج واحد للأوردر كله (مش 2)
   const two = e.c.econOrder_(['gid://shopify/Order/2', '', '', 'META', '', 'Lip Oil', 'Lip Oil x2', 700]);
   assert.equal(two.pieces, 2);
-  assert.equal(Math.round(two.contrib * 100) / 100, Math.round((0.8 * (700 - 300 - 79 - 15.4) - 0.12 * (79 - 10 + 15.4)) * 100) / 100);
+  assert.equal(Math.round(two.contrib * 100) / 100, Math.round((0.8 * (700 - 300 - 79 - 15.4) - 0.12 * (79 - 20 + 15.4)) * 100) / 100);
   // المنتج لوحده: السعر + شحن العميل (85 لو مفيش أوردرات شوبيفاي) = 385
-  assert.equal(Math.round(e.c.breakEven_(e.c.products_().find(p => p.name === 'Lip Oil')) * 100) / 100, 102.35);
+  assert.equal(Math.round(e.c.breakEven_(e.c.products_().find(p => p.name === 'Lip Oil')) * 100) / 100, 103.55);
   const sh = e.ss.getSheetByName('Meta Campaigns');
   sh.getRange('B2').setValue('آخر 14 يوم');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   const v = sh.getDataRange().getValues(), row = name => v.find(r => String(r[4]).trim() === name);
   const K1 = row('Lip Oil | K1'), K2 = row('Lip Oil | K2');
-  // K1: من سلتها الفعلية (17 أوردر): 400 × 1.14 ÷ 114.35 = 3.99، أقل من 4 فبقى 4 (be.min_roas)، وتعادل CPP = 400 ÷ 4
-  // 13 يوم: صرف 1300 و 13 أوردر → CPP = 100، والكسبان (باللي الأوردر بيسيبه فعلًا) = 13 × 114.35 − 1300 × 1.14 = 4.58
-  assert.deepEqual(K1.slice(12, 17), [4, 4, 100, 100, 5]);
+  // K1: من سلتها الفعلية (17 أوردر): 400 × 1.14 ÷ 115.55 = 3.95، أقل من 4 فبقى 4 (be.min_roas)، وتعادل CPP = 400 ÷ 4
+  // 13 يوم: صرف 1300 و 13 أوردر → CPP = 100، والكسبان (باللي الأوردر بيسيبه فعلًا) = 13 × 115.55 − 1300 × 1.14 = 20.15
+  assert.deepEqual(K1.slice(12, 17), [4, 4, 100, 100, 20]);
   assert.deepEqual([K1[5], K2[5]], ['Lip Oil', 'Lip Oil'], 'المنتج من اسم الكامبين');
-  // K2: من غير أوردرات، التعادل من المنتج لوحده: 385 × 1.14 ÷ 102.35 (فوق 4 فبرقمه)، و CPP فاضي، والخسارة = الصرف بالضريبة
-  assert.deepEqual(K2.slice(12, 17), [0, 4.29, '', 90, -741]);
+  // K2: من غير أوردرات، التعادل من المنتج لوحده: 385 × 1.14 ÷ 103.55 (فوق 4 فبرقمه)، و CPP فاضي، والخسارة = الصرف بالضريبة
+  assert.deepEqual(K2.slice(12, 17), [0, 4.24, '', 91, -741]);
   // الأد سيت والإعلان نفس السلة
   const set = v.find(r => /Set K1/.test(String(r[4])));
-  assert.deepEqual(set.slice(13, 17), [4, 100, 100, 5]);
+  assert.deepEqual(set.slice(13, 17), [4, 100, 100, 20]);
   // الحسبة خطوة بخطوة في ملاحظة على خانة تعادل ROAS
   const k1r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K1') + 1, k2r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K2') + 1;
   const n1 = sh.attr(k1r, 14).note, n2 = sh.attr(k2r, 14).note;
@@ -3685,11 +3685,11 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   assert.match(n1, /− التغليف: 15\.4 \(باكينج واحد للأوردر\)/);
   assert.match(n1, /= لو اتسلم: 155\.6/);
   assert.match(n1, /× نسبة التسليم 80% = 124\.5/);
-  assert.match(n1, /− اللي بيرجع بعد الشحن 12% × \(79 − 10 \+ 15\.4\) = 10\.1/);
-  assert.match(n1, /= الأوردر بيسيب قبل الإعلان: 114\.4/);
-  assert.match(n1, /= 3\.99، أقل من 4 فبقى 4\nتعادل CPP = 400 ÷ 4 = 100/);
+  assert.match(n1, /− اللي بيرجع بعد الشحن 12% × \(79 − 20 \+ 15\.4\) = 8\.9/);
+  assert.match(n1, /= الأوردر بيسيب قبل الإعلان: 115\.6/);
+  assert.match(n1, /= 3\.95، أقل من 4 فبقى 4\nتعادل CPP = 400 ÷ 4 = 100/);
   assert.match(n2, /القطعة لوحدها/);
-  assert.match(n2, /تعادل CPP = 102\.4 ÷ 1\.14 \(ضريبة الإعلان\) = 89\.8\nتعادل ROAS = 385 ÷ 89\.8 = 4\.29/);
+  assert.match(n2, /تعادل CPP = 103\.6 ÷ 1\.14 \(ضريبة الإعلان\) = 90\.8\nتعادل ROAS = 385 ÷ 90\.8 = 4\.24/);
   assert.equal(sh.attr(4, 14).note || '', '', 'العنوان من غير ملاحظة');
 });
 
@@ -3723,4 +3723,20 @@ test('تاب تكلفة المنتجات بيتملى مرة واحدة من ش�
   e.doc.COST_SYNC_DAY = '2000-01-01'; e.c.resetCaches_(); e.c.syncCostTab_(false);
   assert.equal(e.ss.getSheetByName('تكلفة المنتجات').getRange(4, 1).getValue(), 'Product 1');
   assert.doesNotMatch(e.c.econWarn_(), /ناقص تاب/);
+});
+
+test('المرتجع شحنة ناقص 20: الـ 10 القديمة في Settings بتبقى 20 لوحدها، والرقم المكتوب بإيد بيفضل زي ما هو', () => {
+  const e = env();
+  e.c.setupAll();
+  const st = e.ss.getSheetByName('Settings'), at = () => st.getDataRange().getValues().findIndex(r => r[0] === 'costs.return_less') + 1;
+  assert.equal(String(st.getRange(at(), 2).getValue()), '20', 'الافتراضي بقى 20');
+  st.getRange(at(), 2).setValue('10');
+  e.doc.SETTINGS_V = '1.99.4';
+  e.c.settingsAddMissing_();
+  assert.equal(String(st.getRange(at(), 2).getValue()), '20');
+  assert.equal(e.c.cfgNum_('costs.return_less'), 20);
+  st.getRange(at(), 2).setValue('15');
+  e.doc.SETTINGS_V = '1.99.4';
+  e.c.resetCaches_(); e.c.settingsAddMissing_();
+  assert.equal(String(st.getRange(at(), 2).getValue()), '15');
 });

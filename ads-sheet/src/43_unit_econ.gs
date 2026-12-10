@@ -180,7 +180,7 @@ function econItem_(title) {
 /* The settings: {ship, back, other, pack (a piece's packaging), tax}; ship null = not set. */
 function econCfg_() {
   const back = cfgNum_('costs.return_less');
-  return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
+  return { ship: cfgNum_('costs.shipping'), back: back === null ? 20 : back, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
 }
 /* The packaging of one order (costs.packaging_piece): one packing per order however many pieces, 0 when empty. */
 function packPiece_() { const v = cfgNum_('costs.packaging_piece'); return v > 0 ? v : 0; }

@@ -9,7 +9,25 @@ function settingsAddMissing_() {
     st.getRange(st.getLastRow() + 1, 2, add.length, 1).setNumberFormat('@').setBackground('#fff2cc');
     st.getRange(st.getLastRow() + 1, 1, add.length, 3).setValues(add);
   }
+  settingsMigrate_(st);
   props.setProperty('SETTINGS_V', APP.VERSION);
+}
+/*
+ * Values an older version wrote that the owner changed since: [key, old value, new value]. Only a cell that still has the
+ * old value changes (one written by hand stays as it is), with its description.
+ */
+const SETTINGS_MIGRATE = [['costs.return_less', '10', '20']];
+function settingsMigrate_(st) {
+  const last = st.getLastRow();
+  if (last < 2) return;
+  const v = st.getRange(2, 1, last - 1, 2).getValues();
+  SETTINGS_MIGRATE.forEach(m => {
+    const i = v.findIndex(r => String(r[0]).trim() === m[0]);
+    if (i < 0 || String(v[i][1]).trim() !== m[1]) return;
+    const spec = SETTINGS_SPEC.find(s => s[0] === m[0]);
+    st.getRange(i + 2, 2, 1, 2).setValues([[m[2], spec ? spec[2] : '']]);
+  });
+  CFG_ = null;
 }
 
 function setupAll() {

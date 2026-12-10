@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.4',
+  VERSION: '1.99.5',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -79,7 +79,7 @@ const SETTINGS_SPEC = [
   ['tiktok.col.landing', 'Landing page URL', ''],
   ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
   ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
-  ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
+  ['costs.return_less', '20', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده (شحن 79 → المرتجع 59)، والبضاعة بترجع تتباع'],
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة (بيتحسب على اللي اتسلم واللي رجع)'],
@@ -174,9 +174,8 @@ function products_() {
 
 /*
  * Break-even cost per PLACED order (with the ad tax): what one order of the product leaves before ads.
- * With the Products tab's own numbers (price, cost, shipping, confirm and delivery rates), the old way:
- * confirm × (delivery × (price − cost) − shipping − other). Else from the hidden tab "تكلفة المنتجات", the shipping and the
- * store's rates (econProduct_ in 43_unit_econ.gs). Missing input → null, shown as "ناقص".
+ * From the hidden tab "تكلفة المنتجات", the shipping and the store's rates (econProduct_ in 43_unit_econ.gs); only without
+ * them the Products tab's own numbers, the old way: confirm × (delivery × (price − cost) − shipping − other). Missing input → null, shown as "ناقص".
  */
 function breakEven_(p) {
   const x = breakEvenRaw_(p);
@@ -192,10 +191,13 @@ function breakEvenRaw_(p) {
   const pick = (v, k) => (v !== null && v !== undefined ? v : cfgNum_(k));
   const ship = pick(p.shipping, 'costs.shipping'), other = (pick(p.other, 'costs.other') || 0) + packPiece_();
   const confirm = pick(p.confirm, 'rates.confirm'), delivery = pick(p.delivery, 'rates.delivery');
+  // The cost tab's way first (the customer's shipping fee, the returns, one packing per order); the Products tab's old
+  // numbers only when the store's economics aren't there.
+  const x = econProduct_(p);
+  if (x) return { contrib: x.contrib, value: x.value, econ: true, est: x.est, parts: x.parts };
   if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
     return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
-  const x = econProduct_(p);
-  return x ? { contrib: x.contrib, value: x.value, econ: true, est: x.est, parts: x.parts } : null;
+  return null;
 }
 /* The lowest break-even ROAS there may be (be.min_roas, 4 at Chance); 0 = none. */
 function beFloor_() { const v = cfgNum_('be.min_roas'); return v > 0 ? v : 0; }
@@ -1768,7 +1770,25 @@ function settingsAddMissing_() {
     st.getRange(st.getLastRow() + 1, 2, add.length, 1).setNumberFormat('@').setBackground('#fff2cc');
     st.getRange(st.getLastRow() + 1, 1, add.length, 3).setValues(add);
   }
+  settingsMigrate_(st);
   props.setProperty('SETTINGS_V', APP.VERSION);
+}
+/*
+ * Values an older version wrote that the owner changed since: [key, old value, new value]. Only a cell that still has the
+ * old value changes (one written by hand stays as it is), with its description.
+ */
+const SETTINGS_MIGRATE = [['costs.return_less', '10', '20']];
+function settingsMigrate_(st) {
+  const last = st.getLastRow();
+  if (last < 2) return;
+  const v = st.getRange(2, 1, last - 1, 2).getValues();
+  SETTINGS_MIGRATE.forEach(m => {
+    const i = v.findIndex(r => String(r[0]).trim() === m[0]);
+    if (i < 0 || String(v[i][1]).trim() !== m[1]) return;
+    const spec = SETTINGS_SPEC.find(s => s[0] === m[0]);
+    st.getRange(i + 2, 2, 1, 2).setValues([[m[2], spec ? spec[2] : '']]);
+  });
+  CFG_ = null;
 }
 
 function setupAll() {
@@ -2346,16 +2366,17 @@ function beRoas_(aov) {
   return x;
 }
 /*
- * The store's break-even ROAS before the floor: from the costs in Settings, else the cost tab and the last 30 days' orders,
+ * The store's break-even ROAS before the floor: from the cost tab and the last 30 days' orders, else the costs in Settings,
  * and be.roas only when there are no costs at all (it's no fixed number: every row and product has its own).
  */
 function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
+  // The cost tab and the last 30 days' orders first (the customer's shipping fee, the returns, one packing per order).
+  const e = econStoreRoas_(aov);
+  if (e) return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات آخر ' + ECON.BASKET_DAYS + ' يوم' };
   const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_(); // one packing per order
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {
-    const e = econStoreRoas_(aov);
-    if (e) return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات آخر ' + ECON.BASKET_DAYS + ' يوم' };
     if (manual) return { v: manual, src: 'مكتوبة يدوي في Settings (مفيش تكاليف)' };
     return { v: null, src: 'ناقص: تاب ' + ECON.TAB + ' (أو be.roas في Settings)' };
   }
@@ -11454,7 +11475,7 @@ function econItem_(title) {
 /* The settings: {ship, back, other, pack (a piece's packaging), tax}; ship null = not set. */
 function econCfg_() {
   const back = cfgNum_('costs.return_less');
-  return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
+  return { ship: cfgNum_('costs.shipping'), back: back === null ? 20 : back, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
 }
 /* The packaging of one order (costs.packaging_piece): one packing per order however many pieces, 0 when empty. */
 function packPiece_() { const v = cfgNum_('costs.packaging_piece'); return v > 0 ? v : 0; }
