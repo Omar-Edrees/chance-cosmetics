@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.9',
+  VERSION: '1.100.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -61,6 +61,7 @@ const SETTINGS_SPEC = [
   ['accounts.messages_only', '1354948596094660', 'حسابات Meta اللي شغالة على كامبينات مسجات بس (Chance 26)، مفصولة بفاصلة، و - = مفيش: مفيش عنها أي مشكلة ولا أكشن (فانل ولا رؤاس ولا بنشمارك)، ومكانها 💬، ومفيش أوردرات مانيول ولا DIRECT عليها لحد ما أوردرات المسجات تتتبع. باقي الأرقام زي ما هي'],
   ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS & NEW TESTING في Today: اختيار الكامبينات بقى بإيدك من الليستة الصفرا تحت كل جزء. الكلمات دي اتاخدت مرة واحدة بس أول مرة، عشان الجدول مايبدأش فاضي'],
   ['checklist.utm', 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}', 'التشيك ليست في Today: الـ UTMs اللي لازم تبقى في كل إعلان شغال في Meta (المسجات كمان)، كل اسم بقيمته وبأي ترتيب'],
+  ['checklist.exclude_audience', 'refused', 'التشيك ليست في Today: الأوديانس اللي لازم تبقى Exclude في كل أد سيت شغالة في Meta (جزء من اسمها، كبير أو صغير، أو الـ ID بتاعها)'],
   ['meta.api_version', 'v26.0', 'نسخة Graph API'],
   ['meta.purchase_actions', 'offsite_conversion.fb_pixel_purchase,purchase,omni_purchase', 'أول نوع موجود بس بيتحسب'],
   ['tiktok.method', 'none', 'none | connector_tab | csv_tab — لو TikTok متربط من المنيو (الإعدادات ← ربط TikTok) بيتقري من الـ API ومش بيبص على ده'],

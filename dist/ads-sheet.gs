@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.9',
+  VERSION: '1.100.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -67,6 +67,7 @@ const SETTINGS_SPEC = [
   ['accounts.messages_only', '1354948596094660', 'حسابات Meta اللي شغالة على كامبينات مسجات بس (Chance 26)، مفصولة بفاصلة، و - = مفيش: مفيش عنها أي مشكلة ولا أكشن (فانل ولا رؤاس ولا بنشمارك)، ومكانها 💬، ومفيش أوردرات مانيول ولا DIRECT عليها لحد ما أوردرات المسجات تتتبع. باقي الأرقام زي ما هي'],
   ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS & NEW TESTING في Today: اختيار الكامبينات بقى بإيدك من الليستة الصفرا تحت كل جزء. الكلمات دي اتاخدت مرة واحدة بس أول مرة، عشان الجدول مايبدأش فاضي'],
   ['checklist.utm', 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}', 'التشيك ليست في Today: الـ UTMs اللي لازم تبقى في كل إعلان شغال في Meta (المسجات كمان)، كل اسم بقيمته وبأي ترتيب'],
+  ['checklist.exclude_audience', 'refused', 'التشيك ليست في Today: الأوديانس اللي لازم تبقى Exclude في كل أد سيت شغالة في Meta (جزء من اسمها، كبير أو صغير، أو الـ ID بتاعها)'],
   ['meta.api_version', 'v26.0', 'نسخة Graph API'],
   ['meta.purchase_actions', 'offsite_conversion.fb_pixel_purchase,purchase,omni_purchase', 'أول نوع موجود بس بيتحسب'],
   ['tiktok.method', 'none', 'none | connector_tab | csv_tab — لو TikTok متربط من المنيو (الإعدادات ← ربط TikTok) بيتقري من الـ API ومش بيبص على ده'],
@@ -11820,11 +11821,19 @@ function econStoreRoas_(aov) {
  *  - UTMs: every ACTIVE Meta ad (messages campaigns too) has the URL parameters of checklist.utm (each name with its value,
  *    in any order) in its URL parameters (url_tags) or its link. Counted by campaign: a campaign with one ad without them is
  *    one problem.
+ *  - Exclude Refused: every ACTIVE Meta ad set excludes the audience of checklist.exclude_audience (a part of its name, or
+ *    its ID; "refused" = the customers who refused their order) in its targeting (excluded_custom_audiences).
+ *  - No Engaged View: no ACTIVE Meta ad set has an engaged-view window in its attribution (attribution_spec without
+ *    ENGAGED_VIDEO_VIEW: "Engaged-view: None" in Ads Manager). An ad set with no attribution at all (messages, traffic) is fine.
+ *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs, the messages campaigns too.
  */
 const CHECK = { KEY: 'CHECKLIST', EVERY_MS: 3 * 3600000, OK: '#b7e1cd', BAD: '#f4c7c3', WAIT: '#e5e7eb', COL: 7,
-  FIELDS: 'id,name,campaign_id,campaign{name},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}' };
+  FIELDS: 'id,name,campaign_id,campaign{name},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}',
+  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec' };
 /* [key, title on the sheet, function → {bad: [names], total, unit}]. */
-const CHECK_ITEMS = [['utm', 'UTMs', () => checkUtm_()]];
+const CHECK_ITEMS = [['utm', 'UTMs', () => checkUtm_()], ['audience', 'Exclude Refused', () => checkAudience_()],
+  ['attribution', 'No Engaged View', () => checkAttribution_()]];
+let CHECK_SETS_ = null; // the ad sets of one refreshChecklist_ (both checks read them once)
 
 /* URL parameters of a link or of "a=1&b=2": {name (lower case): value}. */
 function utmPairs_(text) {
@@ -11863,6 +11872,41 @@ function checkUtm_() {
   return { bad: Object.keys(bad).map(id => bad[id]), total: Object.keys(camps).length, unit: 'كامبين' };
 }
 
+/* Every ACTIVE ad set of every Meta account, with its targeting and attribution: read once for the checks of one run. */
+function checkSets_() {
+  if (CHECK_SETS_ && CHECK_SETS_.error) throw CHECK_SETS_.error;
+  if (CHECK_SETS_) return CHECK_SETS_;
+  try {
+    const out = [];
+    accounts_('META').forEach(acc => metaAll_('act_' + acc.id + '/adsets', { fields: CHECK.SET_FIELDS, effective_status: JSON.stringify(['ACTIVE']), limit: 100 })
+      .forEach(x => out.push(x)));
+    CHECK_SETS_ = out;
+  } catch (e) { CHECK_SETS_ = { error: e }; throw e; }
+  return CHECK_SETS_;
+}
+/* The ad sets → {bad: [campaign names], total: campaigns, unit}: a campaign with one ad set that fails ok(set) is one problem. */
+function checkByCampaign_(ok) {
+  const camps = {}, bad = {};
+  checkSets_().forEach(x => {
+    const id = String(x.campaign_id || ''), name = (x.campaign || {}).name || id;
+    if (!id) return;
+    camps[id] = name;
+    if (!ok(x)) bad[id] = name;
+  });
+  return { bad: Object.keys(bad).map(id => bad[id]), total: Object.keys(camps).length, unit: 'كامبين', none: 'أد سيتس شغالة' };
+}
+/* Exclude Refused: the audience of checklist.exclude_audience (a part of its name, any case, or its ID) is excluded. */
+function checkAudience_() {
+  const want = String(cfgStr_('checklist.exclude_audience') || '').trim().toLowerCase();
+  if (!want) return { bad: [], total: 0, unit: 'كامبين', off: 'checklist.exclude_audience فاضي في Settings' };
+  return checkByCampaign_(x => ((x.targeting || {}).excluded_custom_audiences || [])
+    .some(a => String(a.id || '') === want || String(a.name || '').toLowerCase().indexOf(want) >= 0));
+}
+/* No Engaged View: the attribution has no engaged-view window (Engaged-view: None). */
+function checkAttribution_() {
+  return checkByCampaign_(x => !(x.attribution_spec || []).some(a => /ENGAGED/i.test(String(a.event_type || '')) && Number(a.window_days || 0) > 0));
+}
+
 /* EXT.live: the checks, the first update of the day and every CHECK.EVERY_MS after (force: now). */
 function refreshChecklist_(force) {
   const props = PropertiesService.getDocumentProperties();
@@ -11871,12 +11915,13 @@ function refreshChecklist_(force) {
   if (!force && old && old.day === todayKey_() && Date.now() - (old.ms || 0) < CHECK.EVERY_MS) return;
   if (!force && DEADLINE_ && DEADLINE_ - Date.now() < 60000) return;
   const out = { day: todayKey_(), ms: Date.now(), at: nowText_(), items: [] }, health = [];
+  CHECK_SETS_ = null;
   CHECK_ITEMS.forEach(it => {
     try {
       const x = it[2]();
       out.items.push({ key: it[0], title: it[1], bad: x.bad.length, total: x.total, unit: x.unit, off: x.off || '' });
       health.push(it[1] + ': ' + (x.off ? x.off : x.bad.length ? '❌ ' + x.bad.length + ' ' + x.unit + ' من ' + x.total + ' — ' + x.bad.slice(0, 15).join('، ') +
-        (x.bad.length > 15 ? ' و ' + (x.bad.length - 15) + ' كمان' : '') : '✅ ' + x.total + ' ' + x.unit + ' كلها تمام'));
+        (x.bad.length > 15 ? ' و ' + (x.bad.length - 15) + ' كمان' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : 'مفيش ' + (x.none || x.unit + ' شغالة')));
     } catch (e) {
       const prev = old && (old.items || []).find(y => y.key === it[0]);
       out.items.push(Object.assign({ key: it[0], title: it[1], bad: 0, total: 0, unit: '' }, prev || {}, { error: errText_(e) }));

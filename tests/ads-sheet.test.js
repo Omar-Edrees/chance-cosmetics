@@ -57,6 +57,7 @@ function env(options) {
       return { data: data };
     }
     if (/\/v[\d.]+\/\?ids=/.test(url)) return { error: { code: 100, message: 'The ids query parameter is deprecated in v26.0+.' } }; // زي Meta
+    if (/\/act_\d+\/adsets\?/.test(url) && /attribution_spec/.test(url)) return { data: (opt.checkSets || {})[id] || [] }; // التشيك ليست: الأوديانس والأتريبيوشن
     if (/\/act_\d+\/(campaigns|adsets)\?/.test(url)) { // ميزانيات الكامبينات والأد سيتس: من قايمة كل حساب
       const camp = /\/campaigns\?/.test(url);
       return { data: Object.keys(opt.budgets || {}).filter(x => (x.charAt(0) === 'C') === camp).map(x => Object.assign({ id: x }, opt.budgets[x])) };
@@ -3546,7 +3547,7 @@ test('Today: التشيك ليست في عمود G جنب الرصيد: الـ U
   e2.c.setupAll(); e2.c.liveTick();
   const sh = e2.ss.getSheetByName('Today'), v = sh.getDataRange().getValues(), r = v.findIndex(x => x[6] === 'CHECKLIST ✓') + 1;
   assert.deepEqual([v[r][6], v[r + 1][6], sh.attr(r + 1, 7).bg, sh.attr(r + 2, 7).bg], ['UTMs', '❌ 3 كامبين', '#f4c7c3', '#f4c7c3']);
-  assert.match(e2.doc.STATUS_CHECKLIST, /UTMs: ❌ 3 كامبين من 5 — Camp K4، Camp K1، Camp K6$/);
+  assert.match(e2.doc.STATUS_CHECKLIST, /UTMs: ❌ 3 كامبين من 5 — Camp K4، Camp K1، Camp K6 — Exclude Refused: مفيش أد سيتس شغالة/);
   // مش كل تحديث: كل 3 ساعات (وأول تحديث في اليوم)
   const n = e2.requests.filter(u => /url_tags/.test(u)).length;
   e2.c.liveTick();
@@ -3995,4 +3996,39 @@ test('كسبان / خسران فيه التقديري (أوردرات DIRECT ب�
   assert.equal(sh.attr(r + 1, 17).fc, '#b45f06', 'كسبان بالتقديري بس: برتقاني');
   assert.match(sh.attr(r + 1, 14).note, /\nكسبان \/ خسران فيه التقديري: 2 أوردر من غير مصدر بيسيبوا 231 \(بنصيب الصف منهم\)\. من غير التقديري: -106\nكسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة 106$/);
   assert.match(String(v[2][0]), /كسبان \/ خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، الـ UTM والتقديري/);
+});
+
+test('Today: التشيك ليست فيها Exclude Refused (كل أد سيت شغالة عاملة Exclude لأوديانس الريفيوزد) و No Engaged View (الأتريبيوشن Engaged-view: None)', () => {
+  const set = (id, camp, excl, attr) => ({ id: id, name: 'Set ' + id, campaign_id: camp, campaign: { name: 'Camp ' + camp },
+    targeting: excl ? { geo_locations: { countries: ['EG'] }, excluded_custom_audiences: excl } : { geo_locations: { countries: ['EG'] } }, attribution_spec: attr });
+  const R = [{ id: '111', name: 'Refused Customers' }], click = { event_type: 'CLICK_THROUGH', window_days: 7 }, view = { event_type: 'VIEW_THROUGH', window_days: 1 };
+  const engaged = { event_type: 'ENGAGED_VIDEO_VIEW', window_days: 1 };
+  const sets = [set('1', 'K1', R, [click, view]),
+    set('2', 'K1', [{ id: '112', name: 'EXCL refused 2025' }], [click, view, engaged]), // K1: أد سيت فيها Engaged-view يوم
+    set('3', 'K2', [{ id: '222', name: 'Purchasers 180d' }]), // K2: عاملة Exclude لحاجة تانية، ومالهاش أتريبيوشن (مسجات): تمام في الأتريبيوشن
+    set('4', 'K3', null, [click])]; // K3: مفيش Exclude خالص
+  const e = env({ checkSets: { [A2]: sets } });
+  e.c.setupAll(); e.c.liveTick();
+  const cells = () => {
+    const sh = e.ss.getSheetByName('Today'), v = sh.getDataRange().getValues(), r = v.findIndex(x => x[6] === 'CHECKLIST ✓') + 1;
+    return [2, 4].map(k => [v[r + k][6], v[r + k + 1][6], sh.attr(r + k + 2, 7).bg, sh.attr(r + k + 1, 7).fw]);
+  };
+  assert.deepEqual(cells(), [['Exclude Refused', '❌ 2 كامبين', '#f4c7c3', 'bold'], ['No Engaged View', '❌ 1 كامبين', '#f4c7c3', 'bold']]);
+  assert.match(e.doc.STATUS_CHECKLIST, /Exclude Refused: ❌ 2 كامبين من 3 — Camp K2، Camp K3 — No Engaged View: ❌ 1 كامبين من 3 — Camp K1$/);
+  // الأد سيتس بتتقري مرة واحدة للاتنين (طلب واحد لكل حساب)
+  assert.equal(e.requests.filter(u => /\/adsets\?/.test(u) && /attribution_spec/.test(u)).length, e.c.accounts_('META').length);
+  // الأوديانس من Settings: جزء من الاسم أو الـ ID
+  assert.equal(e.c.cfgStr_('checklist.exclude_audience'), 'refused');
+  const S = e.ss.getSheetByName('Settings');
+  S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === 'checklist.exclude_audience') + 1, 2).setValue('222');
+  e.c.resetCaches_(); e.c.refreshChecklist_(true);
+  assert.match(e.doc.STATUS_CHECKLIST, /Exclude Refused: ❌ 2 كامبين من 3 — Camp K1، Camp K3 — /);
+  // كله متظبط: أخضر
+  const e2 = env({ checkSets: { [A2]: [set('1', 'K1', R, [click, view]), set('3', 'K2', R)] } });
+  e2.c.setupAll(); e2.c.liveTick();
+  const sh = e2.ss.getSheetByName('Today'), v = sh.getDataRange().getValues(), r = v.findIndex(x => x[6] === 'CHECKLIST ✓') + 1;
+  assert.deepEqual([v[r + 2][6], v[r + 3][6], sh.attr(r + 3, 7).bg, v[r + 4][6], v[r + 5][6], sh.attr(r + 5, 7).bg],
+    ['Exclude Refused', '✅ تمام', '#b7e1cd', 'No Engaged View', '✅ تمام', '#b7e1cd']);
+  assert.match(e2.doc.STATUS_CHECKLIST, /Exclude Refused: ✅ 2 كامبين كلها تمام — No Engaged View: ✅ 2 كامبين كلها تمام$/);
+  assert.match(String(v[r + 6][6]), /^آخر مراجعة /);
 });
