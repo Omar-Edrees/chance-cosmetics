@@ -67,6 +67,9 @@ class FakeRange {
   clearFormat() { return this.each((r, c) => { const a = this.sheet.attr(r, c); Object.keys(a).forEach(k => { if (k !== 'note') delete a[k]; }); }); }
   clear() { this.clearContent(); return this.clearFormat(); }
   setBackgrounds(rows) { return this.each((r, c, i, j) => { this.sheet.attr(r, c).bg = rows[i][j]; }); }
+  /* قاعدة الخانة (مربع مثلًا): بتتحفظ في dv، و calls بتعد كام مرة اتنادت */
+  setDataValidation(v) { return this.attr('dv', v); }
+  setDataValidations(rows) { return this.each((r, c, i, j) => { this.sheet.attr(r, c).dv = rows[i][j]; }); }
   /* Range.insertCells(ROWS): خانات فاضية مكان المساحة دي، واللي تحتها في نفس الأعمدة بس بينزل (القيم والمعادلات والتنسيق) */
   insertCells() { this.sheet.insertCellsDown(this.row, this.col, this.rows, this.cols); return this; }
   /* جروب صفوف (+ / −): العمق لكل صف */
@@ -89,7 +92,7 @@ FakeRange.prototype.breakApart = function () {
   return this;
 };
 /* تنسيقات مش بنتابعها */
-['setHorizontalAlignment', 'removeCheckboxes', 'setWrap', 'setFontSize', 'setDataValidation', 'setBorder',
+['setHorizontalAlignment', 'removeCheckboxes', 'setWrap', 'setFontSize', 'setBorder',
   'setVerticalAlignment', 'activate', 'setTextDirection', 'setHorizontalAlignments', 'setVerticalAlignments'].forEach(m => {
   FakeRange.prototype[m] = function () { return this; };
 });

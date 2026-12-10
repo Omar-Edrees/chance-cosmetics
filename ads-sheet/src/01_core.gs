@@ -4,10 +4,16 @@ let LOCK_DEPTH_ = 0;
 /* Apps Script stops a run at 6 minutes. Long loops check this and leave the rest for the next run. */
 let DEADLINE_ = 0;
 function timeLeft_() { return !DEADLINE_ || Date.now() < DEADLINE_; }
+/*
+ * A menu button's run sets LOCK_UNTIL_: its locks wait for an update that's writing the tabs until then (a 15-minute
+ * update can hold the lock for 2-3 minutes), not a minute each and then an error after all the reading was done.
+ */
+let LOCK_UNTIL_ = 0;
+function lockWait_() { return LOCK_UNTIL_ ? Math.max(5000, LOCK_UNTIL_ - Date.now()) : 60000; }
 function withLock_(fn, waitMs) {
   if (LOCK_DEPTH_) return fn();
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(waitMs || 60000)) throw new Error('في تحديث تاني شغال دلوقتي. استنى دقيقة وجرّب تاني.');
+  if (!lock.tryLock(waitMs || lockWait_())) throw new Error('في تحديث تاني شغال دلوقتي. استنى دقيقة وجرّب تاني.');
   LOCK_DEPTH_++;
   try { return fn(); } finally { LOCK_DEPTH_--; lock.releaseLock(); }
 }
@@ -103,6 +109,8 @@ function readRows_(sh, cols) {
  * costs seconds. Every write through writeRows_ / writeSortedBlock_ drops the copy. Don't change the rows you get.
  */
 let RAW_ = {};
+/* Indexes built from those rows (Ad Map, catalog ads): rebuilt only when the rows they came from were read again. */
+let IDX_ = {};
 function rawRows_(name, cols) {
   const k = name + '|' + cols;
   if (!RAW_[k]) { const sh = ss_().getSheetByName(name); RAW_[k] = sh ? readRows_(sh, cols) : []; }
@@ -111,13 +119,26 @@ function rawRows_(name, cols) {
 function dropRaw_(name) { Object.keys(RAW_).forEach(k => { if (k.split('|')[0] === name) delete RAW_[k]; }); }
 /*
  * Rows of a newest-first tab (Ads Raw, Orders Raw, Catalog Raw, Daily Log) down to key `since`: read from the top in
- * chunks and stop at the first older row, so "this month" never reads the whole history.
+ * chunks and stop at the first older row, so "this month" never reads the whole history. A read already done down to an
+ * older day is cut, not read again (Meta Campaigns asks for 10 periods of the same orders in one drawing).
  */
 function recentRows_(name, cols, keyCol, keyFn, since) {
   const all = RAW_[name + '|' + cols];
   if (all) return all.filter(r => keyFn(r[keyCol - 1]) >= since);
   const k = name + '|' + cols + '|' + keyCol + '|' + since;
   if (RAW_[k]) return RAW_[k];
+  const pre = name + '|' + cols + '|' + keyCol + '|', wider = Object.keys(RAW_).filter(x => x.indexOf(pre) === 0 && x.slice(pre.length) <= since)
+    .sort((a, b) => (a < b ? 1 : -1))[0];
+  if (wider) {
+    const out = [];
+    for (const x of RAW_[wider]) {
+      const key = keyFn(x[keyCol - 1]);
+      if (!key) continue;
+      if (key < since) break;
+      out.push(x);
+    }
+    return (RAW_[k] = out);
+  }
   const sh = ss_().getSheetByName(name), out = [];
   RAW_[k] = out;
   if (!sh) return out;
@@ -205,4 +226,4 @@ function errText_(e) {
   ['META_TOKEN', 'TIKTOK_TOKEN', 'TIKTOK_APP_SECRET'].forEach(k => { const tok = props.getProperty(k); if (tok) t = t.split(tok).join('[مخفي]'); });
   return t;
 }
-function resetCaches_() { CFG_ = null; PRODUCTS_ = null; KNOWN_PRODUCTS_ = null; RAW_ = {}; PAGE_NAMES_ = null; SHOP_CATALOG_ = null; CAMP_TARGET_ = {}; AT_CAT_ = null; MSG_TOPIC_ = {}; ECON_ = {}; }
+function resetCaches_() { IDX_ = {}; CFG_ = null; PRODUCTS_ = null; KNOWN_PRODUCTS_ = null; RAW_ = {}; PAGE_NAMES_ = null; SHOP_CATALOG_ = null; CAMP_TARGET_ = {}; AT_CAT_ = null; MSG_TOPIC_ = {}; ECON_ = {}; }

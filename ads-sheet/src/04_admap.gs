@@ -355,10 +355,14 @@ function refreshAdMap_(freshAds, tiktokLinks, recheckAll, links) {
 }
 
 /* key → {product, exact}. Used by every view, so an Override fixes all past days at once. */
+/* Built once a run (many views and every period of Meta Campaigns ask), again only after Ad Map was written or the products changed. */
 function adMapIndex_() {
   const sh = ss_().getSheetByName(APP.T.ADMAP), idx = new Map();
   if (!sh) return idx;
-  rawRows_(APP.T.ADMAP, ADMAP_HEADERS.length).forEach(r => {
+  const rows = rawRows_(APP.T.ADMAP, ADMAP_HEADERS.length), prods = products_(), memo = IDX_.admap;
+  if (memo && memo.rows === rows && memo.prods === prods) return memo.idx;
+  IDX_.admap = { rows: rows, prods: prods, idx: idx };
+  rows.forEach(r => {
     const final = String(r[AM.FINAL] || APP.UNMAPPED);
     idx.set(adKey_(r[AM.PLAT], String(r[AM.ID]), r[AM.CAMP], r[AM.SET], r[AM.AD]),
       { product: final, exact: r[AM.STATUS] === '✅' && final !== APP.MULTI && final !== APP.UNMAPPED,

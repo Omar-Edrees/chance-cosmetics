@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.7',
+  VERSION: '1.100.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -61,6 +61,7 @@ const SETTINGS_SPEC = [
   ['accounts.messages_only', '1354948596094660', 'حسابات Meta اللي شغالة على كامبينات مسجات بس (Chance 26)، مفصولة بفاصلة، و - = مفيش: مفيش عنها أي مشكلة ولا أكشن (فانل ولا رؤاس ولا بنشمارك)، ومكانها 💬، ومفيش أوردرات مانيول ولا DIRECT عليها لحد ما أوردرات المسجات تتتبع. باقي الأرقام زي ما هي'],
   ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS & NEW TESTING في Today: اختيار الكامبينات بقى بإيدك من الليستة الصفرا تحت كل جزء. الكلمات دي اتاخدت مرة واحدة بس أول مرة، عشان الجدول مايبدأش فاضي'],
   ['checklist.utm', 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}', 'التشيك ليست في Today: الـ UTMs اللي لازم تبقى في كل إعلان شغال في Meta (المسجات كمان)، كل اسم بقيمته وبأي ترتيب'],
+  ['checklist.exclude_audience', 'refused', 'التشيك ليست في Today: الأوديانس اللي لازم تبقى Exclude في كل أد سيت شغالة في Meta (جزء من اسمها، كبير أو صغير، أو الـ ID بتاعها)'],
   ['meta.api_version', 'v26.0', 'نسخة Graph API'],
   ['meta.purchase_actions', 'offsite_conversion.fb_pixel_purchase,purchase,omni_purchase', 'أول نوع موجود بس بيتحسب'],
   ['tiktok.method', 'none', 'none | connector_tab | csv_tab — لو TikTok متربط من المنيو (الإعدادات ← ربط TikTok) بيتقري من الـ API ومش بيبص على ده'],
@@ -89,6 +90,7 @@ const SETTINGS_SPEC = [
   ['rules.kill_spend_x_be', '2', 'إيقاف لو صرف كذا ضعف نقطة التعادل من غير أوردر'],
   ['rules.over_x_be', '1.2', 'فوق نقطة التعادل بالنسبة دي = Over'],
   ['rules.winner_min_orders', '5', 'أقل عدد أوردرات عشان Winner'],
+  ['rules.decision_days', '7', 'المؤشر (القرار) في تاب Meta Campaigns بيتحسب على آخر كام يوم كامل (من 2 لـ 14)، قدام الـ 7 والـ 14 يوم اللي قبلهم'],
   ['rules.frequency_warn', '2.5', 'تحذير تشبع'],
   ['bench.min_volume', '100', 'بعد كام أوردر المقارنة تبقى بأرقامك بدل السوق'],
   // Chance: stock, products auto-add, break-even ROAS.

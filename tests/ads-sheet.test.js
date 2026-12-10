@@ -50,10 +50,14 @@ function env(options) {
         x.spend += Number(r.spend); x.impressions += Number(r.impressions); x.reach += Number(r.reach || Number(r.impressions) / 2);
         x.inline_link_clicks += Number(r.inline_link_clicks); x.v3 += Number(r.v3 || 0);
       });
-      return { data: Object.keys(by).map(k => { const x = by[k]; return Object.assign({}, x, { spend: String(x.spend), impressions: String(x.impressions),
-        reach: String(x.reach), inline_link_clicks: String(x.inline_link_clicks), actions: [{ action_type: 'video_view', value: String(x.v3) }], v3: undefined }); }) };
+      const data = Object.keys(by).map(k => { const x = by[k]; return Object.assign({}, x, { spend: String(x.spend), impressions: String(x.impressions),
+        reach: String(x.reach), inline_link_clicks: String(x.inline_link_clicks), actions: [{ action_type: 'video_view', value: String(x.v3) }], v3: undefined }); });
+      // pageAds: Meta بتقسم صفوف الإعلانات على صفحتين (paging.next)
+      if (opt.pageAds && level === 'ad' && data.length > 1) return /after=P2/.test(url) ? { data: data.slice(1) } : { data: data.slice(0, 1), paging: { next: url + '&after=P2' } };
+      return { data: data };
     }
     if (/\/v[\d.]+\/\?ids=/.test(url)) return { error: { code: 100, message: 'The ids query parameter is deprecated in v26.0+.' } }; // زي Meta
+    if (/\/act_\d+\/adsets\?/.test(url) && /attribution_spec/.test(url)) return { data: (opt.checkSets || {})[id] || [] }; // التشيك ليست: الأوديانس والأتريبيوشن
     if (/\/act_\d+\/(campaigns|adsets)\?/.test(url)) { // ميزانيات الكامبينات والأد سيتس: من قايمة كل حساب
       const camp = /\/campaigns\?/.test(url);
       return { data: Object.keys(opt.budgets || {}).filter(x => (x.charAt(0) === 'C') === camp).map(x => Object.assign({ id: x }, opt.budgets[x])) };
@@ -2216,6 +2220,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   const st = e.ss.getSheetByName('Settings'), keys = st.getDataRange().getValues().map(r => r[0]);
   st.getRange(keys.indexOf('be.roas') + 1, 2).setValue(2);
   st.getRange(keys.indexOf('be.min_roas') + 1, 2).setValue(0); // من غير أقل تعادل 4، عشان الأرقام الصغيرة دي
+  st.getRange(keys.indexOf('rules.decision_days') + 1, 2).setValue(3); // الأرقام دي مبنية على قرار آخر 3 أيام (الافتراضي 7)
   e.c.liveTick(); e.c.liveTick();
   const sh = e.ss.getSheetByName('Meta Campaigns');
   assert.ok(sh, 'التاب اتعمل');
@@ -3542,7 +3547,7 @@ test('Today: التشيك ليست في عمود G جنب الرصيد: الـ U
   e2.c.setupAll(); e2.c.liveTick();
   const sh = e2.ss.getSheetByName('Today'), v = sh.getDataRange().getValues(), r = v.findIndex(x => x[6] === 'CHECKLIST ✓') + 1;
   assert.deepEqual([v[r][6], v[r + 1][6], sh.attr(r + 1, 7).bg, sh.attr(r + 2, 7).bg], ['UTMs', '❌ 3 كامبين', '#f4c7c3', '#f4c7c3']);
-  assert.match(e2.doc.STATUS_CHECKLIST, /UTMs: ❌ 3 كامبين من 5 — Camp K4، Camp K1، Camp K6$/);
+  assert.match(e2.doc.STATUS_CHECKLIST, /UTMs: ❌ 3 كامبين من 5 — Camp K4، Camp K1، Camp K6 — Exclude Refused: مفيش أد سيتس شغالة/);
   // مش كل تحديث: كل 3 ساعات (وأول تحديث في اليوم)
   const n = e2.requests.filter(u => /url_tags/.test(u)).length;
   e2.c.liveTick();
@@ -3684,7 +3689,7 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   const k1r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K1') + 1, k2r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K2') + 1;
   const n1 = sh.attr(k1r, 14).note, n2 = sh.attr(k2r, 14).note;
   assert.match(n1, /متوسط الأوردر: 400 .* من 13 أوردر في الفترة دي/, 'التعادل من أوردرات الفترة نفسها');
-  assert.match(n1, /قرار الكامبين بيتاخد على سلة آخر 17 يوم: تعادل ROAS 4/);
+  assert.match(n1, /قرار الكامبين بيتاخد على سلة آخر 21 يوم: تعادل ROAS 4/);
   assert.match(n1, /− البضاعة: 150 \(1 قطعة/);
   assert.match(n1, /− التغليف: 15\.4 \(باكينج واحد للأوردر\)/);
   assert.match(n1, /= لو اتسلم: 155\.6/);
@@ -3733,7 +3738,117 @@ test('Shopify ROAS و CPP وكسبان / خسران بيتفقوا دايمًا:
   assert.deepEqual(K3.slice(12, 17), [4.67, 3.39, 150, 207, 65]);
   assert.equal(sh.attr(r + 1, 13).bg, '#d9ead3', 'الرؤاس أخضر');
   assert.equal(sh.attr(r + 1, 15).bg, '#d9ead3', 'الـ CPP أخضر');
-  assert.match(sh.attr(r + 1, 14).note, /من 1 أوردر في الفترة دي[\s\S]*قرار الكامبين بيتاخد على سلة آخر 17 يوم: تعادل ROAS 3\.88/);
+  assert.match(sh.attr(r + 1, 14).note, /من 1 أوردر في الفترة دي[\s\S]*قرار الكامبين بيتاخد على سلة آخر 21 يوم: تعادل ROAS 3\.88/);
+  // أقل تعادل 5 (be.min_roas): الرؤاس 4.67 تحته فأحمر، بس الأوردر لسه سايب فلوس (65): الكسبان برتقاني مش أخضر، والملاحظة بتقول ليه
+  setKey('be.min_roas', '5'); e.c.resetCaches_(); e.c.liveTick();
+  const v2 = sh.getDataRange().getValues(), r2 = v2.findIndex(x => String(x[4]).trim() === 'Lip Oil | K3');
+  assert.deepEqual(v2[r2].slice(12, 17), [4.67, 5, 150, 140, 65]);
+  assert.equal(sh.attr(r2 + 1, 13).bg, '#f4cccc', 'الرؤاس أحمر');
+  assert.equal(sh.attr(r2 + 1, 17).fc, '#b45f06', 'الكسبان برتقاني');
+  assert.match(sh.attr(r2 + 1, 14).note, /كسبان 65 قبل المصاريف الثابتة، بس الرؤاس 4\.67 تحت الحد الأدنى 5 \(be\.min_roas في Settings\)$/);
+});
+
+test('الواقفة الكويسة (🔁) بتتراجع على نفس التعادل اللي الصف بيعرضه في آخر 14 يوم، مش سلة الـ 17 يوم', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
+  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T10:00:00+03:00',
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
+  const rows = [], orders = [];
+  let oid = 1;
+  // K4 واقفة من 4 أيام: صرفت 105 في اليوم من يوم 4 لـ 17. أيام 14 لـ 17 أوردرين كبار (700، قطعتين) كل يوم، وأيام 4 لـ 13 أوردر صغير (400)
+  for (let n = 4; n <= 17; n++) {
+    rows.push(ad(n, 'K4', '1200000000411', 105));
+    if (n >= 14) [0, 1].forEach(() => orders.push(flow(oid++, n, '1200000000411', 'Lip Oil x2', 700)));
+    else orders.push(flow(oid++, n, '1200000000411', 'Lip Oil x1', 400));
+  }
+  const st = {};
+  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999', 'Lip Oil x1', 400)); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders, activeAds: { [A1]: [] },
+    stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
+  e.c.setupAll();
+  const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
+  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
+    ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
+    ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
+  e.c.liveTick(); e.c.liveTick();
+  // القرار (آخر 17 يوم): صرف 1470 و 18 أوردر برؤاس 6.53 فوق سلتها 3.6، والـ 7 أيام (3.81) فوقها كمان: "كانت كويسة"
+  const tree = e.c.mcTree_(), K4 = tree.camps.find(c => c.id === 'K4');
+  e.c.mcJudgeAll_(tree.camps, e.c.products_(), {}, {}, new Set());
+  assert.equal(K4.verdict.code, '🔁');
+  assert.equal(Math.round(K4.target.v * 100) / 100, 3.6);
+  // بس آخر 14 يوم (اللي الصف بيعرضها): 10 أوردرات صغيرين برؤاس 3.81، وتعادلهم 3.95: الصف كان هيبقى 🔁 والرؤاس أحمر والكسبان بالسالب
+  const look = new Map([['META|campaign|K4', e.c.dupData_(d(13), today).META.camps.find(c => c.id === 'K4').sum]]);
+  e.c.mcRecheckGood_([K4], 'META', look);
+  assert.equal(K4.verdict.code, '⏸');
+  assert.match(K4.verdict.reason, /^آخر 14 يوم تحت التعادل \(صرف 1050 و 10 أوردر ورؤاس 3\.81، والتعادل 3\.95\)$/);
+  const v = e.ss.getSheetByName('Meta Campaigns').getDataRange().getValues();
+  assert.equal(v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K4'), -1, 'مش في الواقفة الكويسة');
+});
+
+test('📊 تحديث Meta Campaigns: تحديث لوحده (التلقائي مايبدأش في نصه)، مابيقراش تاني اللي لسه متقري، طلبات Meta مع بعض، ومربعات ON / OFF و ➕ في نداء واحد', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId, impressions: '1000', inline_link_clicks: '20' });
+  const rows = [];
+  [1, 2, 3].forEach(n => { rows.push(ad(n, 'C8', '1200000000811', 100), ad(n, 'C8', '1200000000812', 50), ad(n, 'C9', '1200000000911', 100)); });
+  const e = env({ ads: { [A1]: rows }, activeAds: { [A1]: ['1200000000811', '1200000000812', '1200000000911'] }, pageAds: true,
+    creatives: { 1200000000811: 'https://chance-cosmetics.com/products/lip-oil', 1200000000812: 'https://chance-cosmetics.com/products/lip-oil',
+      1200000000911: 'https://chance-cosmetics.com/products/lip-oil' },
+    budgets: { C8: { daily_budget: '30000', status: 'ACTIVE' }, C9: { status: 'PAUSED' }, SC9: { daily_budget: '15000', status: 'ACTIVE' } },
+    adStatus: { 1200000000911: 'ACTIVE' } });
+  e.c.setupAll();
+  delete e.doc.BACKFILL;
+  e.c.startBackfill_(d(3), d(1));
+  for (let i = 0; i < 20 && e.doc.BACKFILL; i++) e.c.backfillStep();
+  e.c.liveTick(); e.c.liveTick();
+  // الإعلانات اتقرت من صفحتين (Meta بتقسم الرد): التلاتة في الخام
+  const raw = e.ss.getSheetByName('Meta Campaigns Raw').getDataRange().getValues().filter(r => r[1] === 'ad' && r[0] === '3');
+  assert.deepEqual(raw.map(r => r[7]).sort(), ['1200000000811', '1200000000812', '1200000000911']);
+  // الزرار: التحديث التلقائي شايفه شغال (LIVE_AT) لحد ما يخلص
+  let during = null;
+  const draw = e.c.writeMetaCamps_;
+  e.c.writeMetaCamps_ = () => { during = e.doc.LIVE_AT; return draw(); };
+  const sh = e.ss.getSheetByName('Meta Campaigns'), proto = Object.getPrototypeOf(sh.getRange(1, 1)), calls = { one: 0, many: 0 };
+  const one = proto.setDataValidation, many = proto.setDataValidations;
+  proto.setDataValidation = function (x) { if (this.sheet === sh) calls.one++; return one.call(this, x); };
+  proto.setDataValidations = function (x) { if (this.sheet === sh) calls.many++; return many.call(this, x); };
+  const fetchAll = e.c.UrlFetchApp.fetchAll, rounds = [];
+  e.c.UrlFetchApp.fetchAll = reqs => { rounds.push(reqs.map(r => r.url)); return fetchAll(reqs); };
+  const before = e.requests.length;
+  delete e.doc['GH_Meta Campaigns']; delete e.doc.MCAMP_GROUPS; // يترسم من الأول (من غير كده مفيش حاجة اتغيرت ومابيلمسش المربعات)
+  e.c.refreshMetaCampsNow();
+  proto.setDataValidation = one; proto.setDataValidations = many;
+  const asked = e.requests.slice(before).filter(u => /graph\.facebook\.com/.test(u));
+  assert.ok(during, 'التحديث التلقائي بيستنى'); assert.equal(e.doc.LIVE_AT, undefined, 'وبعد ما يخلص يقدر يشتغل');
+  assert.match(e.alerts[e.alerts.length - 1], /^اتحدث تاب Meta Campaigns ✅ في \d+ ثانية\nأوردرات \d+ث، صرف النهارده \d+ث، الإعلانات الشغالة \d+ث، Meta \d+ث، التاب \d+ث/);
+  // الأيام الكاملة (3 و 7 و 14) لسه متقرية من التحديث اللي فات: مابتتقراش تاني، ولا الفترات اللي متقرية من أقل من ساعة غير اللي في B2
+  assert.equal(asked.filter(u => /insights/.test(u) && /campaign_name/.test(u) && /reach/.test(u)).length, 0, 'الأيام الكاملة');
+  assert.ok(asked.some(u => /insights/.test(u) && /time_increment=1/.test(u)), 'صرف النهارده اتقرا');
+  const periods = asked.filter(u => /insights/.test(u) && /reach/.test(u) && !/campaign_name/.test(u));
+  assert.ok(periods.length > 0 && periods.every(u => decodeURIComponent(u).indexOf('"since":"' + today + '","until":"' + today + '"') >= 0), 'النهارده بس');
+  // الفترة والميزانيات في نفس الدفعة
+  assert.ok(rounds.some(r => r.some(u => /reach/.test(u)) && r.some(u => /\/campaigns\?/.test(u))), 'مع بعض');
+  // المربعات: نداء واحد لكل عمود (مش نداء لكل صف)، و B2 بس بنداء لوحده
+  assert.deepEqual(calls, { one: 1, many: 2 });
+  const v = sh.getDataRange().getValues(), rowOf = name => v.findIndex(r => String(r[4]).trim() === name) + 1;
+  const c8 = rowOf('Camp C8'), c9 = rowOf('Camp C9');
+  assert.ok(sh.attr(c8, 4).dv && sh.attr(c9, 4).dv, 'الكامبينات ليها مربع');
+  assert.equal(sh.attr(c8 + 1, 4).dv, null, 'أد سيت Meta ماقالتش حالته: من غير مربع');
+  assert.ok([c8, c8 + 1, c8 + 2, c9].every(r => sh.attr(r, 28).dv), '➕ على كل صف');
+  assert.deepEqual([v[c8 - 1][3], v[c9 - 1][3]], [true, false], 'C9 واقفة');
+  // تحديث تلقائي لسه بيكتب التابات: الزرار مابيطلعش غلط، والتاب بيترسم من تحديث Actions
+  e.c.writeMetaCamps_ = draw;
+  e.doc.ANA_AT = String(Date.now());
+  const tl = e.c.tryLock_;
+  e.c.tryLock_ = () => ({ skipped: true });
+  e.c.refreshMetaCampsNow();
+  e.c.tryLock_ = tl;
+  assert.match(e.alerts[e.alerts.length - 1], /^الأرقام اتقرت من Meta واتحفظت، بس في تحديث تلقائي لسه بيكتب التابات، فتاب Meta Campaigns هيترسم لوحده خلال 5 دقايق/);
+  assert.equal(e.doc.ANA_AT, undefined);
+  assert.equal(e.doc.LIVE_AT, undefined);
 });
 
 test('تاب تكلفة المنتجات بيتملى مرة واحدة من شيت الحدود وبعدها ثابت، ولو مااتسحبش Meta Campaigns و Health بيقولوا إن التعادل ثابت وليه', () => {
@@ -3800,4 +3915,120 @@ test('المرتجع شحنة ناقص 20: الـ 10 القديمة في Setting
   e.doc.SETTINGS_V = '1.99.4';
   e.c.resetCaches_(); e.c.settingsAddMissing_();
   assert.equal(String(st.getRange(at(), 2).getValue()), '15');
+});
+
+test('المؤشر (القرار) على آخر 7 أيام كاملة قدام الـ 7 والـ 14 يوم اللي قبلهم، وبيتغير من rules.decision_days ويتقري من Meta تاني', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId, impressions: '1000', inline_link_clicks: '20' });
+  const flow = (id, n, adId) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, 400, ' ' + d(n) + 'T10:00:00+03:00',
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', 'Lip Oil x1', '4655075'];
+  const rows = [], orders = [];
+  let oid = 1;
+  // C1: 100 في اليوم 21 يوم. آخر 3 أيام من غير أوردرات، وأيام 4 لـ 7 أوردرين كل يوم، وأيام 8 لـ 21 أوردر كل يوم
+  for (let n = 1; n <= 21; n++) {
+    rows.push(ad(n, 'C1', '1200000000111', 100));
+    if (n >= 4 && n <= 7) [0, 1].forEach(() => orders.push(flow(oid++, n, '1200000000111')));
+    if (n >= 8) orders.push(flow(oid++, n, '1200000000111'));
+  }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders, activeAds: { [A1]: ['1200000000111'] },
+    stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.setupAll();
+  const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
+  assert.equal(S.getDataRange().getValues().find(r => r[0] === 'rules.decision_days')[1], '7', 'الافتراضي 7');
+  setKey('be.roas', '2'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.c.liveTick(); e.c.liveTick();
+  const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
+  const win = k => { const r = e.ss.getSheetByName('Meta Campaigns Raw').getDataRange().getValues().slice(1).find(x => String(x[0]) === k && x[1] === 'campaign'); return [e.c.asKey_(r[14]), e.c.asKey_(r[15])]; };
+  assert.deepEqual([win('3'), win('7'), win('14')], [[d(7), d(1)], [d(14), d(8)], [d(21), d(8)]], 'آخر 7 أيام، والـ 7 والـ 14 اللي قبلهم');
+  assert.match(v()[0][0], /المؤشر \(اللون\) حكم آخر 7 أيام \(/);
+  const cards = v().findIndex(r => r[0] === 'حسابات Meta');
+  assert.deepEqual(v()[cards].slice(8, 11), ['صرف 7 أيام', 'أوردرات 7 أيام', 'رؤاس 7 أيام']);
+  // آخر 7 أيام: صرف 700 و 8 أوردرات بـ 3200 = رؤاس 4.57، والـ 7 اللي قبلهم 4: كسبانة (على آخر 3 أيام بس كانت هتبان واقعة)
+  const C1 = () => v().find(r => String(r[4]).trim() === 'Camp C1');
+  assert.equal(C1()[1], '🟢');
+  assert.match(C1()[25], /^رؤاس 4\.57 فوق التعادل 2 بـ 129%$/);
+  // rules.decision_days = 3: Meta بتتقري تاني على الأيام الجديدة، والقرار على آخر 3 أيام (من غير أوردرات بعد ما كانت كويسة: وقعت)
+  const calls = e.requests.length;
+  setKey('rules.decision_days', '3'); e.c.resetCaches_();
+  e.c.liveTick(); e.c.liveTick();
+  assert.ok(e.requests.slice(calls).some(u => /level=campaign/.test(u) && u.indexOf(encodeURIComponent(JSON.stringify({ since: d(3), until: d(1) }))) >= 0), 'اتقرت تاني');
+  assert.deepEqual([win('3'), win('7'), win('14')], [[d(3), d(1)], [d(10), d(4)], [d(17), d(4)]]);
+  assert.match(v()[0][0], /المؤشر \(اللون\) حكم آخر 3 أيام \(/);
+  assert.equal(C1()[1], '🟠');
+});
+
+test('كسبان / خسران فيه التقديري (أوردرات DIRECT بنصيب الصف): كل أوردر بقيمته وبضاعته، وبرتقاني لو كسبان بالتقديري بس', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
+  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T10:00:00+03:00',
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
+  const direct = (id, n, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T11:00:00+03:00',
+    B, B, B, B, B, B, B, B, 'Direct(Chancestoreegy)', items, '4655075'];
+  const rows = [], orders = [];
+  let oid = 1;
+  // K6 إمبارح: صرف 300، أوردر UTM بـ 700 (قطعتين)، وأوردرين DIRECT بـ 400 (قطعة) والإعلان ده لوحده اللي صرف إمبارح: التقديري كله ليه
+  rows.push(ad(1, 'K6', '1200000000611', 300));
+  orders.push(flow(oid++, 1, '1200000000611', 'Lip Oil x2', 700), direct(oid++, 1, 'Lip Oil x1', 400), direct(oid++, 1, 'Lip Oil x1', 400));
+  const st = {};
+  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999', 'Lip Oil x1', 400)); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
+    activeAds: { [A1]: ['1200000000611'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
+  e.c.setupAll();
+  const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
+  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
+    ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
+    ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
+  e.c.liveTick(); e.c.liveTick();
+  const sh = e.ss.getSheetByName('Meta Campaigns');
+  sh.getRange('B2').setValue('إمبارح');
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
+  const v = sh.getDataRange().getValues(), r = v.findIndex(x => String(x[4]).trim() === 'Lip Oil | K6'), K6 = v[r];
+  // أوردر الـ UTM بيسيب 235.55 (زي ما هو)، وكل أوردر DIRECT بـ 400 بيسيب 0.8 × (400 − 150 − 79 − 15.4) − 0.12 × (59 + 15.4) = 115.55
+  // الكسبان = 235.55 + 2 × 115.55 − 300 × 1.14 = 124.65. من غير التقديري: 235.55 − 342 = −106
+  // الرؤاس والـ CPP بأوردرات الـ UTM بس: 2.33 تحت التعادل 3.39، و CPP 300 فوق 207
+  // (الدوبليكيشن: 2 أوردر على Meta و 3 في شوبيفاي بالتقديري = −50%)
+  assert.deepEqual(K6.slice(9, 17), [1, 2, -0.5, 2.33, 3.39, 300, 207, 125]);
+  assert.equal(sh.attr(r + 1, 13).bg, '#f4cccc', 'الرؤاس أحمر');
+  assert.equal(sh.attr(r + 1, 17).fc, '#b45f06', 'كسبان بالتقديري بس: برتقاني');
+  assert.match(sh.attr(r + 1, 14).note, /\nكسبان \/ خسران فيه التقديري: 2 أوردر من غير مصدر بيسيبوا 231 \(بنصيب الصف منهم\)\. من غير التقديري: -106\nكسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة 106$/);
+  assert.match(String(v[2][0]), /كسبان \/ خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، الـ UTM والتقديري/);
+});
+
+test('Today: التشيك ليست فيها Exclude Refused (كل أد سيت شغالة عاملة Exclude لأوديانس الريفيوزد) و No Engaged View (الأتريبيوشن Engaged-view: None)', () => {
+  const set = (id, camp, excl, attr) => ({ id: id, name: 'Set ' + id, campaign_id: camp, campaign: { name: 'Camp ' + camp },
+    targeting: excl ? { geo_locations: { countries: ['EG'] }, excluded_custom_audiences: excl } : { geo_locations: { countries: ['EG'] } }, attribution_spec: attr });
+  const R = [{ id: '111', name: 'Refused Customers' }], click = { event_type: 'CLICK_THROUGH', window_days: 7 }, view = { event_type: 'VIEW_THROUGH', window_days: 1 };
+  const engaged = { event_type: 'ENGAGED_VIDEO_VIEW', window_days: 1 };
+  const sets = [set('1', 'K1', R, [click, view]),
+    set('2', 'K1', [{ id: '112', name: 'EXCL refused 2025' }], [click, view, engaged]), // K1: أد سيت فيها Engaged-view يوم
+    set('3', 'K2', [{ id: '222', name: 'Purchasers 180d' }]), // K2: عاملة Exclude لحاجة تانية، ومالهاش أتريبيوشن (مسجات): تمام في الأتريبيوشن
+    set('4', 'K3', null, [click])]; // K3: مفيش Exclude خالص
+  const e = env({ checkSets: { [A2]: sets } });
+  e.c.setupAll(); e.c.liveTick();
+  const cells = () => {
+    const sh = e.ss.getSheetByName('Today'), v = sh.getDataRange().getValues(), r = v.findIndex(x => x[6] === 'CHECKLIST ✓') + 1;
+    return [2, 4].map(k => [v[r + k][6], v[r + k + 1][6], sh.attr(r + k + 2, 7).bg, sh.attr(r + k + 1, 7).fw]);
+  };
+  assert.deepEqual(cells(), [['Exclude Refused', '❌ 2 كامبين', '#f4c7c3', 'bold'], ['No Engaged View', '❌ 1 كامبين', '#f4c7c3', 'bold']]);
+  assert.match(e.doc.STATUS_CHECKLIST, /Exclude Refused: ❌ 2 كامبين من 3 — Camp K2، Camp K3 — No Engaged View: ❌ 1 كامبين من 3 — Camp K1$/);
+  // الأد سيتس بتتقري مرة واحدة للاتنين (طلب واحد لكل حساب)
+  assert.equal(e.requests.filter(u => /\/adsets\?/.test(u) && /attribution_spec/.test(u)).length, e.c.accounts_('META').length);
+  // الأوديانس من Settings: جزء من الاسم أو الـ ID
+  assert.equal(e.c.cfgStr_('checklist.exclude_audience'), 'refused');
+  const S = e.ss.getSheetByName('Settings');
+  S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === 'checklist.exclude_audience') + 1, 2).setValue('222');
+  e.c.resetCaches_(); e.c.refreshChecklist_(true);
+  assert.match(e.doc.STATUS_CHECKLIST, /Exclude Refused: ❌ 2 كامبين من 3 — Camp K1، Camp K3 — /);
+  // كله متظبط: أخضر
+  const e2 = env({ checkSets: { [A2]: [set('1', 'K1', R, [click, view]), set('3', 'K2', R)] } });
+  e2.c.setupAll(); e2.c.liveTick();
+  const sh = e2.ss.getSheetByName('Today'), v = sh.getDataRange().getValues(), r = v.findIndex(x => x[6] === 'CHECKLIST ✓') + 1;
+  assert.deepEqual([v[r + 2][6], v[r + 3][6], sh.attr(r + 3, 7).bg, v[r + 4][6], v[r + 5][6], sh.attr(r + 5, 7).bg],
+    ['Exclude Refused', '✅ تمام', '#b7e1cd', 'No Engaged View', '✅ تمام', '#b7e1cd']);
+  assert.match(e2.doc.STATUS_CHECKLIST, /Exclude Refused: ✅ 2 كامبين كلها تمام — No Engaged View: ✅ 2 كامبين كلها تمام$/);
+  assert.match(String(v[r + 6][6]), /^آخر مراجعة /);
 });

@@ -257,6 +257,14 @@ function econContrib_(value, goods, d, st) {
 function econOrder_(o) {
   const st = ECON_.store;
   if (!st || !st.ok) return null;
+  // The same order is asked for by every period of Meta Campaigns and its duplication: worked out once a run.
+  const memo = ECON_.byRow || (ECON_.byRow = new WeakMap()), had = memo.get(o);
+  if (had) return had;
+  const x = econOrderOf_(o, st);
+  memo.set(o, x);
+  return x;
+}
+function econOrderOf_(o, st) {
   const value = num_(o[7]), items = lineItems_(o[6]);
   let goods = 0, knownPrice = 0, unknown = false, main = null, mainCost = -1, pieces = 0;
   items.forEach(li => {

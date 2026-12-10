@@ -520,10 +520,10 @@ function anaCampaigns_(F, ctx) {
   (ctx.mc || []).forEach(c => {
     if (F.msg.has(String(c.acc))) return;
     const v = c.verdict || {}, s3 = c.w && c.w[3] ? c.w[3] : mcZero_(), r = s3.spend > 0 ? s3.revenue / s3.spend : null, acc = F.accName[c.acc] || c.acc;
-    const nums = anaList_(['صرف 3 أيام ' + anaMoney_(s3.spend) + ' و ' + s3.orders + ' أوردر', r !== null ? 'رؤاس ' + anaNum_(r, 2) : '',
+    const dw = dayWord_(mcDays_()), nums = anaList_(['صرف ' + dw + ' ' + anaMoney_(s3.spend) + ' و ' + s3.orders + ' أوردر', r !== null ? 'رؤاس ' + anaNum_(r, 2) : '',
       c.target && c.target.v ? 'التعادل ' + anaNum_(c.target.v, 2) : '', v.reason]);
     const base = { scope: c.name, item: c.name + ' (' + acc + ')', impact: s3.spend, detail: nums,
-      short: 'صرف 3 أيام ' + anaMoney_(s3.spend) + (r !== null ? '، رؤاس ' + anaNum_(r, 2) : '') + (c.target && c.target.v ? '، التعادل ' + anaNum_(c.target.v, 2) : '') };
+      short: 'صرف ' + dw + ' ' + anaMoney_(s3.spend) + (r !== null ? '، رؤاس ' + anaNum_(r, 2) : '') + (c.target && c.target.v ? '، التعادل ' + anaNum_(c.target.v, 2) : '') };
     if (v.code === '🔴' && c.active) anaFind_(out, Object.assign(base, { id: 'camp-stop|' + c.id, pri: 1, area: 'الكامبينات', title: 'كامبين شغالة تحت التعادل:', action: 'وقّف الكامبين دي:' }));
     if (v.code === '🟠') anaFind_(out, Object.assign(base, { id: 'camp-drop|' + c.id, pri: 2, area: 'الكامبينات', title: 'كامبين كانت كويسة ونزلت تحت التعادل' + (v.metric ? ' (' + v.metric + ')' : '') + ':',
       action: ((v.reason.split('←')[1] || '').trim() || 'قلل ميزانيتها وراقب يومين، ولو مارجعتش وقّفها') + ':' }));

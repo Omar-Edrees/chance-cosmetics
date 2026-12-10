@@ -24,9 +24,10 @@ function dupRate_(pixel, shop) { return pixel > 0 ? (pixel - shop) / pixel : nul
 
 /* rev: the UTM orders' sales (Today's offers table, ROAS in Meta Campaigns); imp and clicks for CPM / CTR / conversion. */
 /* econ*: the UTM orders' own economics (43_unit_econ.gs) summed, for Meta Campaigns' break-even and profit of the period. */
+/* dir*: the same for the estimate (DIRECT, each order's share): how many have their economics, their value and what they leave. */
 function dupZero_() {
   return { spend: 0, pixel: 0, utm: 0, direct: 0, rev: 0, imp: 0, clicks: 0,
-    econN: 0, econV: 0, econC: 0, econG: 0, econP: 0, econD: 0, econR: 0, econK: 0, econL: 0 };
+    econN: 0, econV: 0, econC: 0, econG: 0, econP: 0, econD: 0, econR: 0, econK: 0, econL: 0, dirN: 0, dirV: 0, dirC: 0 };
 }
 
 /*
@@ -84,7 +85,7 @@ function dupData_(from, to) {
     recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
       const d = asKey_(o[2]), p = o[3];
       if (!d || d < from || d > to) return;
-      if (p === APP.DIRECT) { directs.push({ d: d, product: String(o[5] || '') }); return; }
+      if (p === APP.DIRECT) { directs.push({ d: d, product: String(o[5] || ''), x: eok ? econOrder_(o) : null }); return; }
       if (!P[p] || (p === 'META' && outsideMeta_(o, known))) return;
       const k = p + '|', u = String(o[13] || '').trim(), a = String(o[14] || '') || (adRow.has(k + u) ? u : ''), s = String(o[17] || ''), c = String(o[16] || '');
       const byName = P[p].byName.get(norm_(o[12])) || P[p].byName.get(norm_(o[11]));
@@ -102,7 +103,11 @@ function dupData_(from, to) {
     const list = dayAds[x.d] || [], same = list.filter(y => y.product && y.product === x.product), use = same.length ? same : list;
     const tot = use.reduce((s, y) => s + y.spend, 0);
     if (!(tot > 0)) { P.META.directLost++; return; }
-    use.forEach(y => { y.n.t.direct += y.spend / tot; });
+    use.forEach(y => {
+      const f = y.spend / tot, t = y.n.t;
+      t.direct += f;
+      if (x.x) { t.dirN += f; t.dirV += f * x.x.value; t.dirC += f * x.x.contrib; }
+    });
   });
 
   // Sums up the tree, running now, and the order: most spend first.

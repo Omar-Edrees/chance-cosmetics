@@ -51,6 +51,19 @@ function metaMany_(paths) {
     try { return { payload: metaGet_(p.path, p.params) }; } catch (e) { return { error: errText_(e) }; }
   });
 }
+/* Several full URLs (Meta's paging "next") in parallel → [payload | null]; a failed one is retried alone (metaFetch_). */
+function metaPages_(urls) {
+  const token = metaToken_();
+  let res = [];
+  try { res = UrlFetchApp.fetchAll(urls.map(u => ({ url: u, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } }))); } catch (e) { res = []; }
+  return urls.map((u, i) => {
+    try {
+      const r = res[i];
+      if (r && r.getResponseCode() < 300) { const j = JSON.parse(r.getContentText()); if (!j.error) return j; }
+    } catch (ignored) {}
+    try { return metaFetch_(u); } catch (e) { return null; }
+  });
+}
 /* Exactly one purchase type per row: the first listed type that exists. Never adds types together. */
 function metaPick_(list) {
   if (!list) return 0;
