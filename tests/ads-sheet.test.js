@@ -2219,6 +2219,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   const st = e.ss.getSheetByName('Settings'), keys = st.getDataRange().getValues().map(r => r[0]);
   st.getRange(keys.indexOf('be.roas') + 1, 2).setValue(2);
   st.getRange(keys.indexOf('be.min_roas') + 1, 2).setValue(0); // من غير أقل تعادل 4، عشان الأرقام الصغيرة دي
+  st.getRange(keys.indexOf('rules.decision_days') + 1, 2).setValue(3); // الأرقام دي مبنية على قرار آخر 3 أيام (الافتراضي 7)
   e.c.liveTick(); e.c.liveTick();
   const sh = e.ss.getSheetByName('Meta Campaigns');
   assert.ok(sh, 'التاب اتعمل');
@@ -3687,7 +3688,7 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   const k1r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K1') + 1, k2r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K2') + 1;
   const n1 = sh.attr(k1r, 14).note, n2 = sh.attr(k2r, 14).note;
   assert.match(n1, /متوسط الأوردر: 400 .* من 13 أوردر في الفترة دي/, 'التعادل من أوردرات الفترة نفسها');
-  assert.match(n1, /قرار الكامبين بيتاخد على سلة آخر 17 يوم: تعادل ROAS 4/);
+  assert.match(n1, /قرار الكامبين بيتاخد على سلة آخر 21 يوم: تعادل ROAS 4/);
   assert.match(n1, /− البضاعة: 150 \(1 قطعة/);
   assert.match(n1, /− التغليف: 15\.4 \(باكينج واحد للأوردر\)/);
   assert.match(n1, /= لو اتسلم: 155\.6/);
@@ -3736,7 +3737,7 @@ test('Shopify ROAS و CPP وكسبان / خسران بيتفقوا دايمًا:
   assert.deepEqual(K3.slice(12, 17), [4.67, 3.39, 150, 207, 65]);
   assert.equal(sh.attr(r + 1, 13).bg, '#d9ead3', 'الرؤاس أخضر');
   assert.equal(sh.attr(r + 1, 15).bg, '#d9ead3', 'الـ CPP أخضر');
-  assert.match(sh.attr(r + 1, 14).note, /من 1 أوردر في الفترة دي[\s\S]*قرار الكامبين بيتاخد على سلة آخر 17 يوم: تعادل ROAS 3\.88/);
+  assert.match(sh.attr(r + 1, 14).note, /من 1 أوردر في الفترة دي[\s\S]*قرار الكامبين بيتاخد على سلة آخر 21 يوم: تعادل ROAS 3\.88/);
   // أقل تعادل 5 (be.min_roas): الرؤاس 4.67 تحته فأحمر، بس الأوردر لسه سايب فلوس (65): الكسبان برتقاني مش أخضر، والملاحظة بتقول ليه
   setKey('be.min_roas', '5'); e.c.resetCaches_(); e.c.liveTick();
   const v2 = sh.getDataRange().getValues(), r2 = v2.findIndex(x => String(x[4]).trim() === 'Lip Oil | K3');
@@ -3913,4 +3914,85 @@ test('المرتجع شحنة ناقص 20: الـ 10 القديمة في Setting
   e.doc.SETTINGS_V = '1.99.4';
   e.c.resetCaches_(); e.c.settingsAddMissing_();
   assert.equal(String(st.getRange(at(), 2).getValue()), '15');
+});
+
+test('المؤشر (القرار) على آخر 7 أيام كاملة قدام الـ 7 والـ 14 يوم اللي قبلهم، وبيتغير من rules.decision_days ويتقري من Meta تاني', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId, impressions: '1000', inline_link_clicks: '20' });
+  const flow = (id, n, adId) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, 400, ' ' + d(n) + 'T10:00:00+03:00',
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', 'Lip Oil x1', '4655075'];
+  const rows = [], orders = [];
+  let oid = 1;
+  // C1: 100 في اليوم 21 يوم. آخر 3 أيام من غير أوردرات، وأيام 4 لـ 7 أوردرين كل يوم، وأيام 8 لـ 21 أوردر كل يوم
+  for (let n = 1; n <= 21; n++) {
+    rows.push(ad(n, 'C1', '1200000000111', 100));
+    if (n >= 4 && n <= 7) [0, 1].forEach(() => orders.push(flow(oid++, n, '1200000000111')));
+    if (n >= 8) orders.push(flow(oid++, n, '1200000000111'));
+  }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders, activeAds: { [A1]: ['1200000000111'] },
+    stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.setupAll();
+  const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
+  assert.equal(S.getDataRange().getValues().find(r => r[0] === 'rules.decision_days')[1], '7', 'الافتراضي 7');
+  setKey('be.roas', '2'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.c.liveTick(); e.c.liveTick();
+  const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
+  const win = k => { const r = e.ss.getSheetByName('Meta Campaigns Raw').getDataRange().getValues().slice(1).find(x => String(x[0]) === k && x[1] === 'campaign'); return [e.c.asKey_(r[14]), e.c.asKey_(r[15])]; };
+  assert.deepEqual([win('3'), win('7'), win('14')], [[d(7), d(1)], [d(14), d(8)], [d(21), d(8)]], 'آخر 7 أيام، والـ 7 والـ 14 اللي قبلهم');
+  assert.match(v()[0][0], /المؤشر \(اللون\) حكم آخر 7 أيام \(/);
+  const cards = v().findIndex(r => r[0] === 'حسابات Meta');
+  assert.deepEqual(v()[cards].slice(8, 11), ['صرف 7 أيام', 'أوردرات 7 أيام', 'رؤاس 7 أيام']);
+  // آخر 7 أيام: صرف 700 و 8 أوردرات بـ 3200 = رؤاس 4.57، والـ 7 اللي قبلهم 4: كسبانة (على آخر 3 أيام بس كانت هتبان واقعة)
+  const C1 = () => v().find(r => String(r[4]).trim() === 'Camp C1');
+  assert.equal(C1()[1], '🟢');
+  assert.match(C1()[25], /^رؤاس 4\.57 فوق التعادل 2 بـ 129%$/);
+  // rules.decision_days = 3: Meta بتتقري تاني على الأيام الجديدة، والقرار على آخر 3 أيام (من غير أوردرات بعد ما كانت كويسة: وقعت)
+  const calls = e.requests.length;
+  setKey('rules.decision_days', '3'); e.c.resetCaches_();
+  e.c.liveTick(); e.c.liveTick();
+  assert.ok(e.requests.slice(calls).some(u => /level=campaign/.test(u) && u.indexOf(encodeURIComponent(JSON.stringify({ since: d(3), until: d(1) }))) >= 0), 'اتقرت تاني');
+  assert.deepEqual([win('3'), win('7'), win('14')], [[d(3), d(1)], [d(10), d(4)], [d(17), d(4)]]);
+  assert.match(v()[0][0], /المؤشر \(اللون\) حكم آخر 3 أيام \(/);
+  assert.equal(C1()[1], '🟠');
+});
+
+test('كسبان / خسران فيه التقديري (أوردرات DIRECT بنصيب الصف): كل أوردر بقيمته وبضاعته، وبرتقاني لو كسبان بالتقديري بس', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
+  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T10:00:00+03:00',
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
+  const direct = (id, n, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T11:00:00+03:00',
+    B, B, B, B, B, B, B, B, 'Direct(Chancestoreegy)', items, '4655075'];
+  const rows = [], orders = [];
+  let oid = 1;
+  // K6 إمبارح: صرف 300، أوردر UTM بـ 700 (قطعتين)، وأوردرين DIRECT بـ 400 (قطعة) والإعلان ده لوحده اللي صرف إمبارح: التقديري كله ليه
+  rows.push(ad(1, 'K6', '1200000000611', 300));
+  orders.push(flow(oid++, 1, '1200000000611', 'Lip Oil x2', 700), direct(oid++, 1, 'Lip Oil x1', 400), direct(oid++, 1, 'Lip Oil x1', 400));
+  const st = {};
+  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999', 'Lip Oil x1', 400)); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
+    activeAds: { [A1]: ['1200000000611'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
+  e.c.setupAll();
+  const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
+  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
+    ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
+    ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
+  e.c.liveTick(); e.c.liveTick();
+  const sh = e.ss.getSheetByName('Meta Campaigns');
+  sh.getRange('B2').setValue('إمبارح');
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
+  const v = sh.getDataRange().getValues(), r = v.findIndex(x => String(x[4]).trim() === 'Lip Oil | K6'), K6 = v[r];
+  // أوردر الـ UTM بيسيب 235.55 (زي ما هو)، وكل أوردر DIRECT بـ 400 بيسيب 0.8 × (400 − 150 − 79 − 15.4) − 0.12 × (59 + 15.4) = 115.55
+  // الكسبان = 235.55 + 2 × 115.55 − 300 × 1.14 = 124.65. من غير التقديري: 235.55 − 342 = −106
+  // الرؤاس والـ CPP بأوردرات الـ UTM بس: 2.33 تحت التعادل 3.39، و CPP 300 فوق 207
+  // (الدوبليكيشن: 2 أوردر على Meta و 3 في شوبيفاي بالتقديري = −50%)
+  assert.deepEqual(K6.slice(9, 17), [1, 2, -0.5, 2.33, 3.39, 300, 207, 125]);
+  assert.equal(sh.attr(r + 1, 13).bg, '#f4cccc', 'الرؤاس أحمر');
+  assert.equal(sh.attr(r + 1, 17).fc, '#b45f06', 'كسبان بالتقديري بس: برتقاني');
+  assert.match(sh.attr(r + 1, 14).note, /\nكسبان \/ خسران فيه التقديري: 2 أوردر من غير مصدر بيسيبوا 231 \(بنصيب الصف منهم\)\. من غير التقديري: -106\nكسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة 106$/);
+  assert.match(String(v[2][0]), /كسبان \/ خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، الـ UTM والتقديري/);
 });
