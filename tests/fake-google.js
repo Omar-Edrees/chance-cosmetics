@@ -25,6 +25,7 @@ class FakeRange {
   getDisplayValue() { return this.getDisplayValues()[0][0]; }
   getSheet() { return this.sheet; }
   getRow() { return this.row; } getColumn() { return this.col; }
+  getNumRows() { return this.rows; } getNumColumns() { return this.cols; }
   getLastRow() { return this.row + this.rows - 1; } getLastColumn() { return this.col + this.cols - 1; }
   getFormulas() { return this.cells('formulas'); }
   getFormula() { return this.getFormulas()[0][0]; }

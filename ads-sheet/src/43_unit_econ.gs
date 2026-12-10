@@ -3,11 +3,13 @@
  * product (Products, المنتجات, Product Performance) and of the store (Actions, Analysis, تعادل الحسابات).
  *
  * Per placed (Shopify) order, before ads and before the fixed costs (salaries, rent):
- *   d × (order value − goods − shipping − other) − r × (shipping − return_less + other)
+ *   d × (order value − goods − shipping − other − pack) − r × (shipping − return_less + other + pack)
  *   d = the share of placed orders that get delivered, r = the share that is shipped and comes back (refused at the door or
  *   returned). The rest is cancelled before shipping: it costs the ads only. A returned piece is sold again: no loss on it.
  *   shipping = what Bosta takes for a shipment (costs.shipping, collection inside it), return_less = a returned order costs a
- *   shipment less this (costs.return_less), other = packaging and the like per shipment (costs.other, 0 at Chance).
+ *   shipment less this (costs.return_less), other = anything else per shipment (costs.other, 0 at Chance), pack = the
+ *   packaging of every piece shipped (costs.packaging_piece, 15.4 a piece at Chance) × the order's pieces: a returned order's
+ *   packaging is lost too.
  *   The order value is what the customer pays, her shipping fee in it (Shopify's total).
  * Break-even cost per order with the ad tax = that; on Ads Manager's spend (no tax) ÷ (1 + costs.ad_tax_pct).
  * Break-even ROAS (on the spend without the tax, like Shopify ROAS) = order value × (1 + tax) ÷ that.
@@ -94,11 +96,13 @@ function econItem_(title) {
   return it;
 }
 
-/* The settings: {ship, back, other, tax}; ship null = not set. */
+/* The settings: {ship, back, other, pack (a piece's packaging), tax}; ship null = not set. */
 function econCfg_() {
   const back = cfgNum_('costs.return_less');
-  return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, tax: taxRate_() };
+  return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
 }
+/* The packaging of one piece (costs.packaging_piece), 0 when empty. */
+function packPiece_() { const v = cfgNum_('costs.packaging_piece'); return v > 0 ? v : 0; }
 
 /*
  * The store, once a run: {ok, d, share (of the undelivered: shipped and came back), known (orders whose end is known),
@@ -108,7 +112,7 @@ function econCfg_() {
 function econStore_() {
   if (ECON_.store) return ECON_.store;
   const costs = econCosts_(), cfg = econCfg_(), today = todayKey_(), out = { ok: false, d: null, share: null, known: 0, fee: ECON.SHIP_FEE,
-    ratio: costs.ratio || ECON.ITEM_RATIO, basket: { n: 0, value: 0, goods: 0, contrib: 0 }, why: '' };
+    ratio: costs.ratio || ECON.ITEM_RATIO, basket: { n: 0, value: 0, goods: 0, contrib: 0, pieces: 0 }, why: '' };
   ECON_.store = out;
   if (!costs.count) { out.why = 'ناقص: تاب ' + ECON.TAB; return out; }
   if (cfg.ship === null) { out.why = 'ناقص: costs.shipping'; return out; }
@@ -148,24 +152,28 @@ function econStore_() {
     const d = asKey_(o[2]);
     if (!d || d < since) return;
     const x = econOrder_(o);
-    if (x) { out.basket.n++; out.basket.value += x.value; out.basket.goods += x.goods; out.basket.contrib += x.contrib; }
+    if (x) { out.basket.n++; out.basket.value += x.value; out.basket.goods += x.goods; out.basket.contrib += x.contrib; out.basket.pieces += x.pieces; }
   });
   return out;
 }
 
-/* What a placed order leaves before ads: d × (value − goods − ship − other) − r × (ship − back + other). */
-function econContrib_(value, goods, d, st) {
-  const c = econCfg_(), r = (1 - d) * st.share;
-  return d * (value - goods - c.ship - c.other) - r * (c.ship - c.back + c.other);
+/*
+ * What a placed order leaves before ads: d × (value − goods − ship − other − pack) − r × (ship − back + other + pack),
+ * pack = the packaging of its pieces (1 piece when not given).
+ */
+function econContrib_(value, goods, d, st, pieces) {
+  const c = econCfg_(), r = (1 - d) * st.share, pk = c.pack * (pieces > 0 ? pieces : 1);
+  return d * (value - goods - c.ship - c.other - pk) - r * (c.ship - c.back + c.other + pk);
 }
 
-/* One order of Orders Raw → {value, goods, d, contrib}, or null when the store's numbers aren't there. */
+/* One order of Orders Raw → {value, goods, d, pieces, contrib}, or null when the store's numbers aren't there. */
 function econOrder_(o) {
   const st = ECON_.store;
   if (!st || !st.ok) return null;
   const value = num_(o[7]), items = lineItems_(o[6]);
-  let goods = 0, knownPrice = 0, unknown = false, main = null, mainCost = -1;
+  let goods = 0, knownPrice = 0, unknown = false, main = null, mainCost = -1, pieces = 0;
   items.forEach(li => {
+    pieces += li.qty > 0 ? li.qty : 1;
     const it = econItem_(li.title);
     if (!it) { unknown = true; return; }
     goods += it.cost * li.qty; knownPrice += it.price * li.qty;
@@ -173,7 +181,8 @@ function econOrder_(o) {
   });
   if (unknown || !items.length) goods += Math.max(0, value - st.fee - knownPrice) * st.ratio;
   const d = main && main.delivery !== null && main.orders >= ECON.MIN_PRODUCT_ORDERS ? main.delivery : st.d;
-  return { value: value, goods: goods, d: d, contrib: econContrib_(value, goods, d, st) };
+  pieces = pieces || 1;
+  return { value: value, goods: goods, d: d, pieces: pieces, contrib: econContrib_(value, goods, d, st, pieces) };
 }
 
 /* A product alone (no orders to go by): {value, contrib, est} or null. p = a Products row or a name. */
@@ -185,23 +194,27 @@ function econProduct_(p) {
   const price = it ? it.price : typeof p === 'object' ? p.price : null;
   if (cost === null || !(price > 0) || cost >= price) return null;
   const value = price + st.fee, d = it && it.delivery !== null && it.orders >= ECON.MIN_PRODUCT_ORDERS ? it.delivery : st.d;
-  return { value: value, contrib: econContrib_(value, cost, d, st), est: !it || it.est };
+  return { value: value, contrib: econContrib_(value, cost, d, st, 1), est: !it || it.est };
 }
 
 /*
  * A break-even from what an order leaves (contrib, with tax) and its value: {v: ROAS, aov, cpa (on spend without tax),
- * contrib, real: true, src}. contrib ≤ 0 → v null and loss: the orders lose even with no ads.
+ * contrib, real: true, src, floor}. contrib ≤ 0 → v null and loss: the orders lose even with no ads. Never a ROAS under
+ * be.min_roas (4 at Chance): under it, v = that and cpa = aov ÷ that (floor: true, raw = the computed one). contrib stays
+ * what an order really leaves (كسبان / خسران).
  */
 function econTarget_(contrib, aov, src) {
-  const tax = 1 + taxRate_();
+  const tax = 1 + taxRate_(), F = beFloor_();
   if (!(contrib > 0)) return { v: null, aov: aov, cpa: 0, contrib: contrib, real: true, loss: true, src: src };
-  return { v: aov * tax / contrib, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
+  const v = aov * tax / contrib;
+  if (F > 0 && v < F) return { v: F, raw: v, aov: aov, cpa: aov / F, contrib: contrib, real: true, src: src + '، أقل من ' + F + ' فبقت ' + F, floor: true };
+  return { v: v, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
 }
 
 /* The store's break-even ROAS for an order value: its goods share, rates and shipping (beRoas_'s fallback), or null. */
 function econStoreRoas_(aov) {
   const st = econStore_();
   if (!st.ok || !(aov > 0) || !(st.basket.value > 0)) return null;
-  const c = econContrib_(aov, aov * st.basket.goods / st.basket.value, st.d, st);
+  const c = econContrib_(aov, aov * st.basket.goods / st.basket.value, st.d, st, st.basket.n ? st.basket.pieces / st.basket.n : 1);
   return c > 0 ? aov * (1 + taxRate_()) / c : null;
 }

@@ -11,9 +11,11 @@ function productNameOf_(title) {
 }
 
 /* ---------- Tab: المنتجات ---------- */
+/* A product's break-even ROAS for a cell (never under be.min_roas), '' when there are no costs or it loses with no ads. */
+function beRoasCell_(p) { const v = beRoasOf_(p); return v === null ? '' : round2_(v); }
 const XP_HEADERS = ['شغال', 'المنتج', 'الستوك', 'الستوك يكفي كام يوم', 'قطع اتباعت', 'أوردرات فيها المنتج', 'الصرف',
   'منه مش متأكد', 'أوردرات (المنتج أول قطعة)', 'تكلفة الأوردر + الضريبة', 'المبيعات', 'Shopify ROAS', 'AOV',
-  'نقطة التعادل', 'الإشارة', 'إعلانات Meta شغالة', 'ملاحظة'];
+  'نقطة التعادل', 'تعادل ROAS', 'الإشارة', 'إعلانات Meta شغالة', 'ملاحظة'];
 
 function writeProductsTab_() {
   const sh = ensureTab_(X.PRODUCTS);
@@ -58,12 +60,12 @@ function writeProductsTab_() {
     if (running && stock !== '' && stock <= 0) notes.push('إعلان شغال على منتج خلص');
     if (miss.length) notes.push('ناقص: ' + miss.join('، '));
     return [running ? '✅' : '', n, stock, days, units[n] || 0, ordersWith[n] || 0, round2_(t.spend), round2_(t.notExact), t.orders,
-      cpp_(t), round2_(t.revenue), roas_(t), aov_(t), be === null ? '' : round2_(be), signal_(be, t), active[n] || '', notes.join(' — ')];
+      cpp_(t), round2_(t.revenue), roas_(t), aov_(t), be === null ? '' : round2_(be), beRoasCell_(pr), signal_(be, t), active[n] || '', notes.join(' — ')];
   }).sort((a, b) => (b[4] - a[4]) || (b[6] - a[6]));
   special.forEach(n => {
     const t = sum.byProduct[n];
     if (t && (t.spend > 0 || t.orders > 0)) rows.push([(active[n] || 0) > 0 ? '✅' : '', n, '', '', '', '', round2_(t.spend), round2_(t.notExact),
-      t.orders, '', round2_(t.revenue), '', '', '', '', active[n] || '', '']);
+      t.orders, '', round2_(t.revenue), '', '', '', '', '', active[n] || '', '']);
   });
   sh.getRange('C2:D3').setValues([['الستوك', stock0.status],
     ['الإعلانات الشغالة', getStatus_('ACTIVE')]]);

@@ -1,17 +1,30 @@
 /* ---------- Tab: تعادل الحسابات ---------- */
 function beRoas_(aov) {
+  const x = beRoasRaw_(aov), F = beFloor_();
+  if (x.v && F > 0 && x.v < F) return { v: F, src: x.src + '، وأقل من ' + F + ' فبقت ' + F + ' (be.min_roas)', raw: x.v };
+  return x;
+}
+/*
+ * The store's break-even ROAS before the floor: from the costs in Settings, else the cost tab and the last 30 days' orders,
+ * and be.roas only when there are no costs at all (it's no fixed number: every row and product has its own).
+ */
+function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
-  if (manual) return { v: manual, src: 'مكتوبة يدوي في Settings' };
-  const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = cfgNum_('costs.other') || 0;
+  const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_() * storePieces_();
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {
     const e = econStoreRoas_(aov);
     if (e) return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات آخر ' + ECON.BASKET_DAYS + ' يوم' };
+    if (manual) return { v: manual, src: 'مكتوبة يدوي في Settings (مفيش تكاليف)' };
     return { v: null, src: 'ناقص: تاب ' + ECON.TAB + ' (أو be.roas في Settings)' };
   }
   const profit = c * (d * aov * (1 - cogs) - ship - other);
   if (profit <= 0) return { v: null, src: 'خسران حتى من غير إعلانات بالتكاليف دي' };
   return { v: round2_(aov * (1 + taxRate_()) / profit), src: 'محسوبة من التكاليف ومتوسط الأوردر' };
+}
+/* Pieces in an order on average (the last 30 days' orders), 1 when not known. */
+function storePieces_() {
+  try { const st = econStore_(); return st.ok && st.basket.n ? st.basket.pieces / st.basket.n : 1; } catch (e) { return 1; }
 }
 
 function writeAccountsBE_() {

@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.98.0',
+  VERSION: '1.99.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -59,7 +59,8 @@ const SETTINGS_SPEC = [
   ['attribution.other_utm_platform', 'META', 'UTM موجود بس مش معروف: META | UNKNOWN'],
   ['attribution.manual_account', '1354948596094660', 'الأكاونت اللي أوردرات المانيول (المسيجات) بتتحسب عليه في Daily Account Funnel و Actual ROAS'],
   ['accounts.messages_only', '1354948596094660', 'حسابات Meta اللي شغالة على كامبينات مسجات بس (Chance 26)، مفصولة بفاصلة، و - = مفيش: مفيش عنها أي مشكلة ولا أكشن (فانل ولا رؤاس ولا بنشمارك)، ومكانها 💬، ومفيش أوردرات مانيول ولا DIRECT عليها لحد ما أوردرات المسجات تتتبع. باقي الأرقام زي ما هي'],
-  ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS في Today: كلمات في اسم الكامبين معناها إن عليها عرض (فلاش سيل، باندل، أوفر ...)، مفصولة بفاصلة. كل كلمة صف لوحدها لو فيه كامبين في اسمها الكلمة دي شغالة أو صرفت النهارده (والأرقام من أول ما الكامبين بدأت)، ومفيش = الجدول فاضي. الكلمة بتمسك الجمع كمان (bundle = Bundles)'],
+  ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS & NEW TESTING في Today: اختيار الكامبينات بقى بإيدك من الليستة الصفرا تحت كل جزء. الكلمات دي اتاخدت مرة واحدة بس أول مرة، عشان الجدول مايبدأش فاضي'],
+  ['checklist.utm', 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}', 'التشيك ليست في Today: الـ UTMs اللي لازم تبقى في كل إعلان شغال في Meta (المسجات كمان)، كل اسم بقيمته وبأي ترتيب'],
   ['meta.api_version', 'v26.0', 'نسخة Graph API'],
   ['meta.purchase_actions', 'offsite_conversion.fb_pixel_purchase,purchase,omni_purchase', 'أول نوع موجود بس بيتحسب'],
   ['tiktok.method', 'none', 'none | connector_tab | csv_tab — لو TikTok متربط من المنيو (الإعدادات ← ربط TikTok) بيتقري من الـ API ومش بيبص على ده'],
@@ -73,7 +74,8 @@ const SETTINGS_SPEC = [
   ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
   ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
   ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
-  ['costs.other', '', 'تكاليف تانية على كل شحنة (تغليف وغيره)، فاضي = 0'],
+  ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
+  ['costs.packaging_piece', '15.4', 'تغليف كل قطعة بالجنيه: بيتحسب على كل قطعة بتتشحن (اللي اتسلمت واللي رجعت)'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -93,7 +95,8 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'نقطة التعادل ROAS (على الصرف من غير الضريبة). لو فاضية بتتحسب من التكاليف'],
+  ['be.roas', '', 'نقطة التعادل ROAS (على الصرف من غير الضريبة): بتتحسب لوحدها لكل كامبين وأد سيت وإعلان ومنتج من التكاليف، والرقم ده بيتاخد بس لو مفيش تكاليف خالص'],
+  ['be.min_roas', '4', 'أقل رؤاس تعادل: أي تعادل محسوب أقل من كده بيبقى الرقم ده (4 = رؤاس 4، مش جنيه)'],
   ['costs.cogs_pct', '', 'تكلفة البضاعة كنسبة من سعر البيع (0.35 = 35%)']
 ];
 
@@ -169,14 +172,31 @@ function products_() {
  * store's rates (econProduct_ in 43_unit_econ.gs). Missing input → null, shown as "ناقص".
  */
 function breakEven_(p) {
+  const x = breakEvenRaw_(p);
+  if (!x) return null;
+  if (!(x.contrib > 0) || !(x.value > 0)) return x.contrib;
+  // Never a break-even ROAS under be.min_roas: the most an order may cost is its value × tax ÷ that.
+  const F = beFloor_();
+  return F > 0 ? Math.min(x.contrib, x.value * (1 + taxRate_()) / F) : x.contrib;
+}
+/* What one order of the product leaves before ads and its value: {contrib, value, econ (from تكلفة المنتجات), est}, or null. */
+function breakEvenRaw_(p) {
   if (!p) return null;
   const pick = (v, k) => (v !== null && v !== undefined ? v : cfgNum_(k));
-  const ship = pick(p.shipping, 'costs.shipping'), other = pick(p.other, 'costs.other') || 0;
+  const ship = pick(p.shipping, 'costs.shipping'), other = (pick(p.other, 'costs.other') || 0) + packPiece_();
   const confirm = pick(p.confirm, 'rates.confirm'), delivery = pick(p.delivery, 'rates.delivery');
   if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
-    return confirm * (delivery * (p.price - p.cost) - ship - other);
+    return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
   const x = econProduct_(p);
-  return x ? x.contrib : null;
+  return x ? { contrib: x.contrib, value: x.value, econ: true, est: x.est } : null;
+}
+/* The lowest break-even ROAS there may be (be.min_roas, 4 at Chance); 0 = none. */
+function beFloor_() { const v = cfgNum_('be.min_roas'); return v > 0 ? v : 0; }
+/* A product's break-even ROAS (on the spend without tax), never under be.min_roas, or null (no costs, or it loses with no ads). */
+function beRoasOf_(p) {
+  const x = breakEvenRaw_(p);
+  if (!x || !(x.contrib > 0) || !(x.value > 0)) return null;
+  return Math.max(x.value * (1 + taxRate_()) / x.contrib, beFloor_());
 }
 function missingFor_(p) {
   const miss = [];

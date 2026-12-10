@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.98.0',
+  VERSION: '1.99.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -65,7 +65,8 @@ const SETTINGS_SPEC = [
   ['attribution.other_utm_platform', 'META', 'UTM موجود بس مش معروف: META | UNKNOWN'],
   ['attribution.manual_account', '1354948596094660', 'الأكاونت اللي أوردرات المانيول (المسيجات) بتتحسب عليه في Daily Account Funnel و Actual ROAS'],
   ['accounts.messages_only', '1354948596094660', 'حسابات Meta اللي شغالة على كامبينات مسجات بس (Chance 26)، مفصولة بفاصلة، و - = مفيش: مفيش عنها أي مشكلة ولا أكشن (فانل ولا رؤاس ولا بنشمارك)، ومكانها 💬، ومفيش أوردرات مانيول ولا DIRECT عليها لحد ما أوردرات المسجات تتتبع. باقي الأرقام زي ما هي'],
-  ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS في Today: كلمات في اسم الكامبين معناها إن عليها عرض (فلاش سيل، باندل، أوفر ...)، مفصولة بفاصلة. كل كلمة صف لوحدها لو فيه كامبين في اسمها الكلمة دي شغالة أو صرفت النهارده (والأرقام من أول ما الكامبين بدأت)، ومفيش = الجدول فاضي. الكلمة بتمسك الجمع كمان (bundle = Bundles)'],
+  ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS & NEW TESTING في Today: اختيار الكامبينات بقى بإيدك من الليستة الصفرا تحت كل جزء. الكلمات دي اتاخدت مرة واحدة بس أول مرة، عشان الجدول مايبدأش فاضي'],
+  ['checklist.utm', 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}', 'التشيك ليست في Today: الـ UTMs اللي لازم تبقى في كل إعلان شغال في Meta (المسجات كمان)، كل اسم بقيمته وبأي ترتيب'],
   ['meta.api_version', 'v26.0', 'نسخة Graph API'],
   ['meta.purchase_actions', 'offsite_conversion.fb_pixel_purchase,purchase,omni_purchase', 'أول نوع موجود بس بيتحسب'],
   ['tiktok.method', 'none', 'none | connector_tab | csv_tab — لو TikTok متربط من المنيو (الإعدادات ← ربط TikTok) بيتقري من الـ API ومش بيبص على ده'],
@@ -79,7 +80,8 @@ const SETTINGS_SPEC = [
   ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
   ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
   ['costs.return_less', '10', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده، والبضاعة بترجع تتباع'],
-  ['costs.other', '', 'تكاليف تانية على كل شحنة (تغليف وغيره)، فاضي = 0'],
+  ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
+  ['costs.packaging_piece', '15.4', 'تغليف كل قطعة بالجنيه: بيتحسب على كل قطعة بتتشحن (اللي اتسلمت واللي رجعت)'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -99,7 +101,8 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'نقطة التعادل ROAS (على الصرف من غير الضريبة). لو فاضية بتتحسب من التكاليف'],
+  ['be.roas', '', 'نقطة التعادل ROAS (على الصرف من غير الضريبة): بتتحسب لوحدها لكل كامبين وأد سيت وإعلان ومنتج من التكاليف، والرقم ده بيتاخد بس لو مفيش تكاليف خالص'],
+  ['be.min_roas', '4', 'أقل رؤاس تعادل: أي تعادل محسوب أقل من كده بيبقى الرقم ده (4 = رؤاس 4، مش جنيه)'],
   ['costs.cogs_pct', '', 'تكلفة البضاعة كنسبة من سعر البيع (0.35 = 35%)']
 ];
 
@@ -175,14 +178,31 @@ function products_() {
  * store's rates (econProduct_ in 43_unit_econ.gs). Missing input → null, shown as "ناقص".
  */
 function breakEven_(p) {
+  const x = breakEvenRaw_(p);
+  if (!x) return null;
+  if (!(x.contrib > 0) || !(x.value > 0)) return x.contrib;
+  // Never a break-even ROAS under be.min_roas: the most an order may cost is its value × tax ÷ that.
+  const F = beFloor_();
+  return F > 0 ? Math.min(x.contrib, x.value * (1 + taxRate_()) / F) : x.contrib;
+}
+/* What one order of the product leaves before ads and its value: {contrib, value, econ (from تكلفة المنتجات), est}, or null. */
+function breakEvenRaw_(p) {
   if (!p) return null;
   const pick = (v, k) => (v !== null && v !== undefined ? v : cfgNum_(k));
-  const ship = pick(p.shipping, 'costs.shipping'), other = pick(p.other, 'costs.other') || 0;
+  const ship = pick(p.shipping, 'costs.shipping'), other = (pick(p.other, 'costs.other') || 0) + packPiece_();
   const confirm = pick(p.confirm, 'rates.confirm'), delivery = pick(p.delivery, 'rates.delivery');
   if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
-    return confirm * (delivery * (p.price - p.cost) - ship - other);
+    return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
   const x = econProduct_(p);
-  return x ? x.contrib : null;
+  return x ? { contrib: x.contrib, value: x.value, econ: true, est: x.est } : null;
+}
+/* The lowest break-even ROAS there may be (be.min_roas, 4 at Chance); 0 = none. */
+function beFloor_() { const v = cfgNum_('be.min_roas'); return v > 0 ? v : 0; }
+/* A product's break-even ROAS (on the spend without tax), never under be.min_roas, or null (no costs, or it loses with no ads). */
+function beRoasOf_(p) {
+  const x = breakEvenRaw_(p);
+  if (!x || !(x.contrib > 0) || !(x.value > 0)) return null;
+  return Math.max(x.value * (1 + taxRate_()) / x.contrib, beFloor_());
 }
 function missingFor_(p) {
   const miss = [];
@@ -1643,7 +1663,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['التابات التقيلة (Product Performance والمنتجات وتوب 100 وتعادل الحسابات، كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['التابات التقيلة (Product Performance والمنتجات وتوب 100 وتعادل الحسابات، كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
 }
 
@@ -1860,6 +1880,7 @@ function ensureTriggers_() {
   const have = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
   try { ensureCardEditTrigger_(have); } catch (e) { console.error('edit trigger: ' + errText_(e)); }
   try { ensureMcToggleTrigger_(have); } catch (e) { console.error('toggle trigger: ' + errText_(e)); }
+  try { ensureTodayPickTrigger_(have); } catch (e) { console.error('today pick trigger: ' + errText_(e)); }
   if (have.indexOf('analysisTick') < 0) ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
   if (have.indexOf('liveTick') >= 0 && have.indexOf('dailySync') >= 0) return;
   let every = cfgNum_('sync.live_minutes') || 15;
@@ -2248,9 +2269,11 @@ function productNameOf_(title) {
 }
 
 /* ---------- Tab: المنتجات ---------- */
+/* A product's break-even ROAS for a cell (never under be.min_roas), '' when there are no costs or it loses with no ads. */
+function beRoasCell_(p) { const v = beRoasOf_(p); return v === null ? '' : round2_(v); }
 const XP_HEADERS = ['شغال', 'المنتج', 'الستوك', 'الستوك يكفي كام يوم', 'قطع اتباعت', 'أوردرات فيها المنتج', 'الصرف',
   'منه مش متأكد', 'أوردرات (المنتج أول قطعة)', 'تكلفة الأوردر + الضريبة', 'المبيعات', 'Shopify ROAS', 'AOV',
-  'نقطة التعادل', 'الإشارة', 'إعلانات Meta شغالة', 'ملاحظة'];
+  'نقطة التعادل', 'تعادل ROAS', 'الإشارة', 'إعلانات Meta شغالة', 'ملاحظة'];
 
 function writeProductsTab_() {
   const sh = ensureTab_(X.PRODUCTS);
@@ -2295,12 +2318,12 @@ function writeProductsTab_() {
     if (running && stock !== '' && stock <= 0) notes.push('إعلان شغال على منتج خلص');
     if (miss.length) notes.push('ناقص: ' + miss.join('، '));
     return [running ? '✅' : '', n, stock, days, units[n] || 0, ordersWith[n] || 0, round2_(t.spend), round2_(t.notExact), t.orders,
-      cpp_(t), round2_(t.revenue), roas_(t), aov_(t), be === null ? '' : round2_(be), signal_(be, t), active[n] || '', notes.join(' — ')];
+      cpp_(t), round2_(t.revenue), roas_(t), aov_(t), be === null ? '' : round2_(be), beRoasCell_(pr), signal_(be, t), active[n] || '', notes.join(' — ')];
   }).sort((a, b) => (b[4] - a[4]) || (b[6] - a[6]));
   special.forEach(n => {
     const t = sum.byProduct[n];
     if (t && (t.spend > 0 || t.orders > 0)) rows.push([(active[n] || 0) > 0 ? '✅' : '', n, '', '', '', '', round2_(t.spend), round2_(t.notExact),
-      t.orders, '', round2_(t.revenue), '', '', '', '', active[n] || '', '']);
+      t.orders, '', round2_(t.revenue), '', '', '', '', '', active[n] || '', '']);
   });
   sh.getRange('C2:D3').setValues([['الستوك', stock0.status],
     ['الإعلانات الشغالة', getStatus_('ACTIVE')]]);
@@ -2317,18 +2340,31 @@ function writeProductsTab_() {
 /* ======== 13_accounts_be.gs ======== */
 /* ---------- Tab: تعادل الحسابات ---------- */
 function beRoas_(aov) {
+  const x = beRoasRaw_(aov), F = beFloor_();
+  if (x.v && F > 0 && x.v < F) return { v: F, src: x.src + '، وأقل من ' + F + ' فبقت ' + F + ' (be.min_roas)', raw: x.v };
+  return x;
+}
+/*
+ * The store's break-even ROAS before the floor: from the costs in Settings, else the cost tab and the last 30 days' orders,
+ * and be.roas only when there are no costs at all (it's no fixed number: every row and product has its own).
+ */
+function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
-  if (manual) return { v: manual, src: 'مكتوبة يدوي في Settings' };
-  const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = cfgNum_('costs.other') || 0;
+  const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_() * storePieces_();
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {
     const e = econStoreRoas_(aov);
     if (e) return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات آخر ' + ECON.BASKET_DAYS + ' يوم' };
+    if (manual) return { v: manual, src: 'مكتوبة يدوي في Settings (مفيش تكاليف)' };
     return { v: null, src: 'ناقص: تاب ' + ECON.TAB + ' (أو be.roas في Settings)' };
   }
   const profit = c * (d * aov * (1 - cogs) - ship - other);
   if (profit <= 0) return { v: null, src: 'خسران حتى من غير إعلانات بالتكاليف دي' };
   return { v: round2_(aov * (1 + taxRate_()) / profit), src: 'محسوبة من التكاليف ومتوسط الأوردر' };
+}
+/* Pieces in an order on average (the last 30 days' orders), 1 when not known. */
+function storePieces_() {
+  try { const st = econStore_(); return st.ok && st.basket.n ? st.basket.pieces / st.basket.n : 1; } catch (e) { return 1; }
 }
 
 function writeAccountsBE_() {
@@ -3285,7 +3321,7 @@ function writeGrid_(sh, g) {
   live.forEach(x => { still[x[0] - 1][x[1] - 1] = ''; });
   const look = [pick('nf'), pick('bg'), pick('fc'), pick('b'), pick('al')];
   if (g.wraps) look.push(pick('wr').map(r => r.map(x => !!x)), pick('va').map(r => r.map(x => x || 'bottom')));
-  const hash = sha_(JSON.stringify([still, look]));
+  const dv = (g.dv || []).filter(x => x[0] <= R), hash = sha_(JSON.stringify([still, look, dv]));
   const mergeSig = sha_(JSON.stringify(g.merges)), old = sh.getLastRow();
   if (props.getProperty('GH_' + name) === hash && old <= R && String(sh.getRange(1, 1).getValue()) === String(v[0][0])) { // still there
     live.forEach(x => sh.getRange(x[0], x[1]).setValue(v[x[0] - 1][x[1] - 1]));
@@ -3300,9 +3336,26 @@ function writeGrid_(sh, g) {
   if (g.wraps) sh.getRange(1, 1, R, W).setWraps(look[5]).setVerticalAlignments(look[6]);
   if (old > R) sh.getRange(R + 1, 1, old - R, Math.max(W, sh.getLastColumn())).clear();
   if (newMerges) g.merges.forEach(m => sh.getRange(m[0], m[1], m[2], m[3]).merge());
+  writeGridDv_(sh, dv);
   props.setProperty('GH_' + name, hash);
   props.setProperty('GM_' + name, mergeSig);
   return true;
+}
+
+/*
+ * The page's boxes and lists (g.dv: [row, column, 'box' | [choices]]): the cells that had one last time lose it first, so
+ * a box never stays on a row that moved.
+ */
+function writeGridDv_(sh, dv) {
+  const props = PropertiesService.getDocumentProperties(), key = 'GV_' + sh.getName();
+  let old = [];
+  try { old = JSON.parse(props.getProperty(key) || '[]'); } catch (e) { old = []; }
+  if (!old.length && !dv.length) return;
+  old.forEach(x => { if (x[0] <= sh.getMaxRows()) sh.getRange(x[0], x[1]).setDataValidation(null); });
+  const box = SpreadsheetApp.newDataValidation().requireCheckbox().build();
+  dv.forEach(x => sh.getRange(x[0], x[1]).setDataValidation(x[2] === 'box' ? box
+    : SpreadsheetApp.newDataValidation().requireValueInList(x[2].slice(0, 500), true).setAllowInvalid(true).build()));
+  props.setProperty(key, JSON.stringify(dv.map(x => [x[0], x[1]])));
 }
 
 /* Title bar + yellow header row. Returns the first data row. */
@@ -3419,24 +3472,24 @@ function todayClosing_(g, today, sum, rows, gap) {
 }
 
 /*
- * Under the accounts: the campaigns to follow closely, from their names in every Meta and TikTok account (the messages
- * account's left out: its orders aren't tracked). Which campaigns: the ones running now or that spent in the period
- * (today); their numbers: OVERALL, since each campaign started (every day the sheet has, Ads Raw and Orders Raw).
- *  - OFFERS: a row for each word of offers.keywords in Settings (flash sale, bundle, offer ...) that some such campaign
- *    has in its name, every such campaign together (a campaign with two of the words: the first). No such campaign = the
- *    part says so and stays empty.
- *  - NEW TESTING: campaigns with "new testing" or "new product" (new test, new products ...) in the name, one row per
- *    product (the product in the campaign's name, else the name itself), so a product on test is followed on its own.
- * A group of one campaign: "BUNDLE (1 CAMPAIGN)" is a link to that campaign's row in Meta Campaigns. Two or more: the group's
- * row (their totals), then each campaign on a row of its own under it ("↳ name", its own numbers), each a link to its row.
- * The links' rows come from the last time Meta Campaigns was drawn (MCP.LINKS), and are fixed in place when it's drawn
- * again (todayOfferRelink_), so a link never points to an old row for long.
- * Spend from Ads Raw, orders and sales = the Shopify orders whose UTM is the campaign's (like Duplication; DIRECT isn't
- * shared out here), CPP = spend ÷ orders, Shopify ROAS = sales ÷ spend, AOV = sales ÷ orders. Returns the last row.
+ * Under the accounts: OFFERS & NEW TESTING, the campaigns to follow closely. They're the owner's choice, not the sheet's:
+ * under each part a yellow cell with a list of the campaigns running now (Meta and TikTok, the messages account's too) picks
+ * one into it, and the box in column A next to a campaign takes it out (todayPickEdit, an installable edit trigger, draws
+ * Today again at once). A campaign stopped for 24 full hours (no ACTIVE ad since: TODAY_OFFERS.OFF_MS) leaves by itself.
+ * The picks are kept in TODAY_PICKS: {offers, tests: [{key: 'META|id', name, acc, at, on (last time seen running, ms)}]}.
+ * The first time (no TODAY_PICKS yet) they start from the campaigns the names used to pick (offers.keywords and "new
+ * testing" / "new product"), so the table isn't empty; after that nothing is picked by name.
+ * Each campaign a row, its name a link to its row in Meta Campaigns (MCP.LINKS, fixed in place by todayOfferRelink_), and
+ * a TOTAL row under each part. Numbers OVERALL, since each campaign started: spend from Meta itself up to yesterday
+ * (TODAY_PICK_LIFE, refreshPickLife_: Ads Raw has only the days the sheet read) + today's from Ads Raw, else Ads Raw's every
+ * day; orders and sales = the Shopify orders whose UTM is the campaign's (like Duplication; DIRECT isn't shared out here),
+ * CPP = spend ÷ orders, Shopify ROAS = sales ÷ spend, AOV = sales ÷ orders. Returns the last row.
  */
 const TODAY_OFFERS = {
   TEST_RX: /new[\s_-]*test(ing)?|new[\s_-]*products?/i, OFFER: '#fde68a', TEST: '#c7d2fe', START: '2000-01-01',
-  CELLS: 'TODAY_OFFER_CELLS', SIG: 'TODAY_OFFER_SIG', LINK_FC: '#1155cc'
+  CELLS: 'TODAY_OFFER_CELLS', SIG: 'TODAY_OFFER_SIG', LINK_FC: '#1155cc',
+  PICKS: 'TODAY_PICKS', PICK_CELLS: 'TODAY_PICK_CELLS', LIFE: 'TODAY_PICK_LIFE', OFF_MS: 24 * 3600000,
+  PARTS: [['offers', 'OFFERS'], ['tests', 'NEW TESTING']], ADD: '#fff2cc'
 };
 /* [label, regex] for each word of offers.keywords: spaces / _ / - in between are the same, and so is a plural (bundle = Bundles). */
 function todayOfferWords_() {
@@ -3453,73 +3506,207 @@ function todayOfferLink_(text, key, at) {
   const row = key && at.rows ? at.rows[key] : null;
   return '=HYPERLINK("#gid=' + at.gid + (row ? '&range=' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.charAt(MCP.NAME_COL - 1) + row : '') + '","' + String(text).replace(/"/g, '""') + '")';
 }
+/* The picks: {offers: [...], tests: [...]}, or null before the first time. */
+function todayPicks_() {
+  try {
+    const x = JSON.parse(PropertiesService.getDocumentProperties().getProperty(TODAY_OFFERS.PICKS) || 'null');
+    return x && Array.isArray(x.offers) && Array.isArray(x.tests) ? x : null;
+  } catch (e) { return null; }
+}
+function todayPicksSave_(p) { PropertiesService.getDocumentProperties().setProperty(TODAY_OFFERS.PICKS, JSON.stringify(p)); }
+/* The first time: the campaigns their names used to put here (running or spent today), so the table starts as it was. */
+function todayPicksSeed_(camps) {
+  const words = todayOfferWords_(), now = Date.now(), out = { offers: [], tests: [] };
+  camps.forEach(c => {
+    const x = { key: c.plat + '|' + c.id, name: c.name, acc: String(c.acc || ''), at: nowText_(), on: now };
+    if (words.some(w => w[1].test(c.name))) out.offers.push(x); else if (TODAY_OFFERS.TEST_RX.test(c.name)) out.tests.push(x);
+  });
+  return out;
+}
+/* A campaign's name in the list to pick from: TikTok's say so, and a name two campaigns have gets its account. */
+function todayPickLabel_(c, dupNames, accName) {
+  return c.name + (c.plat === 'TIKTOK' ? ' (TikTok)' : '') + (dupNames.has(c.plat + '|' + c.name) ? ' — ' + accName(c.acc) : '');
+}
+
 function todayOffers_(g, r, title, from, to) {
-  const S = TODAY, msg = msgAccounts_(), camps = [], at = todayOfferRows_(), cells = [];
+  const S = TODAY, at = todayOfferRows_(), cells = [], now = Date.now(), props = PropertiesService.getDocumentProperties();
   // Every day the sheet has, read once (the same full read Meta Campaigns does), so the overall numbers cost one pass.
   rawRows_(APP.T.ADS, ADS_HEADERS.length);
   if (ss_().getSheetByName(APP.T.ORDERS)) rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length);
-  const d = dupData_(TODAY_OFFERS.START, to), spent = new Set();
+  const d = dupData_(TODAY_OFFERS.START, to), spent = new Set(), spentNow = {}, byKey = new Map(), msg = msgAccounts_();
   recentRows_(APP.T.ADS, ADS_HEADERS.length, 1, asKey_, from).forEach(a => {
     const day = asKey_(a[0]);
-    if (day >= from && day <= to && num_(a[10]) > 0 && a[4]) spent.add(a[1] + '|' + a[4]);
+    if (day >= from && day <= to && num_(a[10]) > 0 && a[4]) { spent.add(a[1] + '|' + a[4]); spentNow[a[1] + '|' + a[4]] = (spentNow[a[1] + '|' + a[4]] || 0) + num_(a[10]); }
   });
-  ['META', 'TIKTOK'].forEach(p => d[p].camps.forEach(c => {
-    if (c.name && !msg.has(String(c.acc)) && (c.on || spent.has(p + '|' + c.id)) && (c.sum.spend > 0 || c.sum.utm > 0)) camps.push(Object.assign(c, { plat: p }));
-  }));
-  const zero = () => ({ spend: 0, orders: 0, rev: 0, n: 0, list: [] });
-  const add = (t, c) => { t.spend += c.sum.spend; t.orders += c.sum.utm; t.rev += c.sum.rev; t.n++; t.list.push(c); };
-  const groups = todayOfferWords_(), offers = groups.map(x => ({ name: x[0], t: zero() })), tests = new Map();
-  camps.forEach(c => {
-    const i = groups.findIndex(x => x[1].test(c.name));
-    if (i >= 0) { add(offers[i].t, c); return; }
-    if (!TODAY_OFFERS.TEST_RX.test(c.name)) return;
-    const target = campaignTarget_(c.name), name = target.kind === 'PRODUCT' ? target.title
-      : c.name.split('|').map(x => x.replace(TODAY_OFFERS.TEST_RX, '').trim()).filter(Boolean)[0] || c.name;
-    if (!tests.has(name)) tests.set(name, zero());
-    add(tests.get(name), c);
+  ['META', 'TIKTOK'].forEach(p => d[p].camps.forEach(c => { if (c.name) byKey.set(p + '|' + c.id, Object.assign(c, { plat: p })); }));
+  const running = Array.from(byKey.values()).filter(c => c.on || spent.has(c.plat + '|' + c.id));
+
+  // The picks: the first time from the names, then the owner's; one stopped for 24 full hours goes.
+  let picks = todayPicks_(), changed = false;
+  if (!picks) { picks = todayPicksSeed_(running.filter(c => !msg.has(String(c.acc)) && (c.sum.spend > 0 || c.sum.utm > 0))); changed = true; }
+  const gone = [];
+  TODAY_OFFERS.PARTS.forEach(part => {
+    picks[part[0]] = picks[part[0]].filter(x => {
+      const c = byKey.get(x.key);
+      if (c && c.on) { if (now - (x.on || 0) > 600000) { x.on = now; changed = true; } return true; }
+      if (now - (x.on || 0) < TODAY_OFFERS.OFF_MS) return true;
+      gone.push(x.name); changed = true;
+      return false;
+    });
   });
+  if (changed) todayPicksSave_(picks);
+  if (gone.length) setStatus_('TODAY_PICKS', 'اتشالت لوحدها (واقفة 24 ساعة): ' + gone.join('، '));
+
+  // Spend since each started: Meta's own up to yesterday + today's from Ads Raw, when Meta's has been read today.
+  let life = {};
+  try { life = JSON.parse(propGetBig_(TODAY_OFFERS.LIFE) || '{}'); } catch (e) { life = {}; }
+  const lifeOk = life.day === todayKey_() && life.by ? life.by : {};
+  const numsOf = x => {
+    const c = byKey.get(x.key), id = x.key.split('|').slice(1).join('|');
+    const sum = c ? c.sum : dupZero_(), metaLife = x.key.indexOf('META|') === 0 && typeof lifeOk[id] === 'number';
+    return { spend: metaLife ? lifeOk[id] + (spentNow[x.key] || 0) : sum.spend, orders: sum.utm, rev: sum.rev };
+  };
+
+  const W = 7;
   g.set(r, 1, title, { bg: S.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
-  g.fill(r, 2, 6, { bg: S.DARK });
-  g.merge(r, 1, 1, 7);
+  g.fill(r, 2, W - 1, { bg: S.DARK });
+  g.merge(r, 1, 1, W);
   r++;
-  ['GROUP', 'CAMPAIGNS', 'AMOUNT SPENT', 'ORDERS (SHOPIFY UTM)', 'CPP', 'SHOPIFY ROAS', 'AOV']
-    .forEach((h, i) => g.set(r, 1 + i, h, { bg: S.YELLOW, b: 'bold', al: 'center' }));
+  ['شيل ✓', 'CAMPAIGN', 'AMOUNT SPENT (OVERALL)', 'ORDERS (SHOPIFY UTM)', 'CPP', 'SHOPIFY ROAS', 'AOV']
+    .forEach((h, i) => g.set(r, 1 + i, h, { bg: S.YELLOW, b: 'bold', al: 'center', va: 'middle' }));
   r++;
-  // A row: the name (a link when key is a campaign), then its numbers. Every number of the group's row is bold.
-  const line = (text, key, t, head) => {
-    const st = { va: 'middle', b: head ? 'bold' : 'normal' };
-    if (key) cells.push({ r: r, c: 2, text: text, key: key });
-    g.set(r, 2, key ? todayOfferLink_(text, key, at) : text, Object.assign({}, st, key ? { fc: TODAY_OFFERS.LINK_FC } : {}));
+  const numbers = (t, st) => {
     g.set(r, 3, Math.round(t.spend * 100) / 100, Object.assign({ nf: S.MONEY, al: 'right' }, st));
     g.set(r, 4, t.orders, Object.assign({ nf: S.COUNT, al: 'right' }, st));
     g.set(r, 5, ratioOrBlank_(t.spend, t.orders, 2), Object.assign({ nf: S.MONEY, al: 'right', bg: S.METRIC }, st));
     g.set(r, 6, ratioOrBlank_(t.rev, t.spend, 2), Object.assign({ nf: S.RATIO, al: 'right', bg: S.METRIC }, st));
     g.set(r, 7, ratioOrBlank_(t.rev, t.orders, 2), Object.assign({ nf: S.MONEY, al: 'right', bg: S.METRIC }, st));
+  };
+  // The list to pick from: running now or spent today, and not picked already.
+  const picked = new Set(picks.offers.concat(picks.tests).map(x => x.key)), accs = accounts_('META').concat(accounts_('TIKTOK'));
+  const accName = id => { const a = accs.find(x => String(x.id) === String(id)); return a ? a.name || a.id : String(id || ''); };
+  const seen = {}, dupNames = new Set();
+  running.forEach(c => { const k = c.plat + '|' + c.name; if (seen[k]) dupNames.add(k); seen[k] = 1; });
+  const choices = running.filter(c => !picked.has(c.plat + '|' + c.id)).sort((a, b) => (b.sum.spend - a.sum.spend) || (a.name < b.name ? -1 : 1));
+  const labels = {};
+  choices.forEach(c => { labels[todayPickLabel_(c, dupNames, accName)] = { key: c.plat + '|' + c.id, name: c.name, acc: String(c.acc || '') }; });
+  const map = { add: {}, del: {}, labels: labels };
+  g.dv = g.dv || [];
+
+  TODAY_OFFERS.PARTS.forEach(part => {
+    const list = picks[part[0]], color = part[0] === 'offers' ? TODAY_OFFERS.OFFER : TODAY_OFFERS.TEST;
+    g.set(r, 1, part[1] + ' (' + list.length + (list.length === 1 ? ' CAMPAIGN)' : ' CAMPAIGNS)'), { bg: color, b: 'bold', al: 'center', va: 'middle' });
+    g.fill(r, 2, W - 1, { bg: color });
+    g.merge(r, 1, 1, W);
     r++;
-  };
-  const group = (name, t) => {
-    const label = name + ' (' + t.n + (t.n === 1 ? ' CAMPAIGN)' : ' CAMPAIGNS)'), key = c => c.plat + '|' + c.id;
-    line(label, t.n === 1 ? key(t.list[0]) : '', t, true);
-    if (t.n > 1) t.list.slice().sort((a, b) => b.sum.spend - a.sum.spend)
-      .forEach(c => line('↳ ' + c.name, key(c), { spend: c.sum.spend, orders: c.sum.utm, rev: c.sum.rev }, false));
-  };
-  const block = (label, color, list, empty) => {
-    const first = r;
-    if (!list.length) { g.set(r, 2, empty, { fc: '#6b7280', va: 'middle' }); g.merge(r, 2, 1, 6); r++; }
-    list.forEach(x => group(x.name, x.t));
-    g.set(first, 1, label, { bg: color, b: 'bold', al: 'center', va: 'middle' });
-    for (let i = first + 1; i < r; i++) g.cell(i, 1).bg = color;
-    if (r - first > 1) g.merge(first, 1, r - first, 1);
-  };
-  block('OFFERS', TODAY_OFFERS.OFFER, offers.filter(x => x.t.n > 0).sort((a, b) => b.t.spend - a.t.spend),
-    'مفيش كامبين عليها عرض شغالة أو صرفت النهارده (الكلمات في Settings: offers.keywords)');
-  const testList = Array.from(tests.keys()).map(k => ({ name: k, t: tests.get(k) })).sort((a, b) => b.t.spend - a.t.spend);
-  block('NEW TESTING', TODAY_OFFERS.TEST, testList, 'مفيش كامبين في اسمها new testing أو new product شغالة أو صرفت النهارده');
+    const tot = { spend: 0, orders: 0, rev: 0 };
+    list.map(x => ({ x: x, t: numsOf(x) })).sort((a, b) => b.t.spend - a.t.spend).forEach(y => {
+      const x = y.x, st = { va: 'middle' }, text = x.name + (x.key.indexOf('TIKTOK|') === 0 ? ' (TikTok)' : '');
+      g.set(r, 1, false, { al: 'center', va: 'middle' });
+      g.dv.push([r, 1, 'box']);
+      map.del[r] = { part: part[0], key: x.key };
+      cells.push({ r: r, c: 2, text: text, key: x.key });
+      g.set(r, 2, todayOfferLink_(text, x.key, at), Object.assign({ fc: TODAY_OFFERS.LINK_FC }, st));
+      numbers(y.t, st);
+      tot.spend += y.t.spend; tot.orders += y.t.orders; tot.rev += y.t.rev;
+      r++;
+    });
+    if (list.length) {
+      const st = { b: 'bold', va: 'middle' };
+      g.set(r, 1, '', { bg: color });
+      g.set(r, 2, 'TOTAL ' + part[1], Object.assign({ bg: color }, st));
+      numbers(tot, st);
+      r++;
+    }
+    // The yellow cell to pick a campaign into this part.
+    g.set(r, 1, '➕', { al: 'center', va: 'middle', fc: '#6b7280' });
+    if (choices.length) {
+      g.set(r, 2, '', { bg: TODAY_OFFERS.ADD, va: 'middle' });
+      g.dv.push([r, 2, Object.keys(labels)]);
+      map.add[r] = part[0];
+      g.set(r, 3, '← اختار كامبين شغالة من الليستة تتضاف لـ ' + part[1] + '، وعلّم ✓ جنب أي كامبين تشيلها', { fc: '#6b7280', va: 'middle' });
+    } else g.set(r, 3, 'مفيش كامبينات شغالة تانية تتضاف', { fc: '#6b7280', va: 'middle' });
+    g.merge(r, 3, 1, W - 2);
+    r++;
+  });
+  propSetBig_(TODAY_OFFERS.PICK_CELLS, JSON.stringify(map));
   // The link cells, for todayOfferRelink_ when Meta Campaigns is drawn after Today.
-  const props = PropertiesService.getDocumentProperties();
   props.setProperty(TODAY_OFFERS.CELLS, JSON.stringify(cells));
   props.setProperty(TODAY_OFFERS.SIG, sha_(JSON.stringify(cells.map(x => todayOfferLink_(x.text, x.key, at)))));
   return r - 1;
+}
+
+/*
+ * A pick or a removal typed in Today's OFFERS & NEW TESTING (row, column, value): changes TODAY_PICKS and says what
+ * changed, or '' when the cell isn't one of them (or nothing changed).
+ */
+function todayPickApply_(row, col, value) {
+  let map = null;
+  try { map = JSON.parse(propGetBig_(TODAY_OFFERS.PICK_CELLS) || 'null'); } catch (e) { map = null; }
+  if (!map) return '';
+  const picks = todayPicks_() || { offers: [], tests: [] }, label = String(value === null || value === undefined ? '' : value).trim();
+  const word = k => (TODAY_OFFERS.PARTS.find(x => x[0] === k) || [k, k])[1];
+  if (col === 2 && map.add[row] && label) {
+    const c = map.labels[label], part = map.add[row];
+    if (!c) return '';
+    TODAY_OFFERS.PARTS.forEach(x => { picks[x[0]] = picks[x[0]].filter(y => y.key !== c.key); });
+    picks[part].push({ key: c.key, name: c.name, acc: c.acc, at: nowText_(), on: Date.now() });
+    todayPicksSave_(picks);
+    return c.name + ' اتضافت لـ ' + word(part);
+  }
+  if (col === 1 && map.del[row] && value === true) {
+    const x = map.del[row], before = picks[x.part].length, item = picks[x.part].find(y => y.key === x.key);
+    picks[x.part] = picks[x.part].filter(y => y.key !== x.key);
+    if (picks[x.part].length === before) return '';
+    todayPicksSave_(picks);
+    return (item ? item.name : x.key) + ' اتشالت من ' + word(x.part);
+  }
+  return '';
+}
+/* Installable edit trigger: a pick or a removal in Today draws Today again at once (in the next update if another one runs). */
+function todayPickEdit(e) {
+  try {
+    const rg = e && e.range;
+    if (!rg || rg.getSheet().getName() !== APP.T.TODAY || rg.getNumRows() !== 1 || rg.getNumColumns() !== 1) return;
+    const what = todayPickApply_(rg.getRow(), rg.getColumn(), rg.getValue());
+    if (!what) return;
+    if (rg.getColumn() === 2) rg.setValue('⏳ ' + what);
+    const run = tryLock_(() => { resetCaches_(); writeToday_(); }, 30000);
+    mcToast_(run.skipped ? 'هتظهر في التحديث الجاي' : what, run.skipped ? what : 'Today اتحدث');
+  } catch (err) { console.log('todayPickEdit: ' + errText_(err)); }
+}
+/* The edit trigger above exists. have: the triggers' function names. */
+function ensureTodayPickTrigger_(have) {
+  if (have.indexOf('todayPickEdit') >= 0) return;
+  ScriptApp.newTrigger('todayPickEdit').forSpreadsheet(ss_()).onEdit().create();
+}
+/*
+ * EXT.live: each picked Meta campaign's spend since it started up to yesterday, from Meta (Ads Raw has only the days the
+ * sheet read), once a day and when a pick is new: TODAY_PICK_LIFE {day, sig, by: {campaign id: spend}}.
+ */
+function refreshPickLife_() {
+  const picks = todayPicks_();
+  if (!picks) return;
+  const meta = picks.offers.concat(picks.tests).filter(x => x.key.indexOf('META|') === 0 && x.acc);
+  const today = todayKey_(), sig = sha_(JSON.stringify(meta.map(x => x.key).sort()));
+  let old = {};
+  try { old = JSON.parse(propGetBig_(TODAY_OFFERS.LIFE) || '{}'); } catch (e) { old = {}; }
+  if (old.day === today && old.sig === sig) return;
+  if (!meta.length) { propSetBig_(TODAY_OFFERS.LIFE, JSON.stringify({ day: today, sig: sig, by: {} })); return; }
+  const byAcc = {}, out = {}, yest = shiftKey_(today, -1);
+  meta.forEach(x => { (byAcc[x.acc] = byAcc[x.acc] || []).push(x.key.split('|').slice(1).join('|')); });
+  let ok = true;
+  Object.keys(byAcc).forEach(acc => {
+    try {
+      const ids = byAcc[acc];
+      ids.forEach(id => { out[id] = 0; });
+      metaAll_('act_' + acc + '/insights', { level: 'campaign', fields: 'campaign_id,spend', limit: 500,
+        time_range: JSON.stringify({ since: shiftKey_(today, -1095), until: yest }),
+        filtering: JSON.stringify([{ field: 'campaign.id', operator: 'IN', value: ids }]) })
+        .forEach(r => { if (r.campaign_id && String(r.campaign_id) in out) out[String(r.campaign_id)] += num_(r.spend); });
+    } catch (e) { ok = false; byAcc[acc].forEach(id => { delete out[id]; }); console.error('pick life: ' + errText_(e)); }
+  });
+  propSetBig_(TODAY_OFFERS.LIFE, JSON.stringify({ day: today, sig: ok ? sig : '', by: out }));
 }
 /*
  * After Meta Campaigns is drawn (its rows move with every draw and with the period in B2): the campaign links in Today's
@@ -3752,6 +3939,7 @@ function writeToday_() {
   const gap = todayCardRows_(), cards = gap && todayCardsReady_(), view = cards ? todayCardCells_(g) : gap ? todayCardNote_(g) : null;
   let left = todayClosing_(g, today, sum, rows, gap) + 2;
   try { left = todayOffers_(g, left, 'OFFERS & NEW TESTING — OVERALL (من أول ما الكامبين بدأت لحد ' + shown + ')', today, today) + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
+  try { todayChecklist_(g, left); } catch (e) { console.error('today checklist: ' + errText_(e)); } // column G, next to the balances
   todayCampaignWarning_(g, todayStockCover_(g, todayBalances_(g, left, today) + 1, today) + 1);
   let r = todaySlots_(g, 1, today) + 1;
   r = todayBenchmark_(g, r, today, shown) + 1;
@@ -6831,8 +7019,8 @@ function todayCampaignWarning_(g, r) {
  * Each row: a decision (🔴 stop, 🟠 dropped, 🔁 bring it back, 🟢 scale, 🟡 keep, ⏳ too early, ⏸ off), the metric that
  * dropped (the one of CPM, CTR, conversion (orders ÷ link clicks) and order value that moved ROAS down the most:
  * ROAS = 1000 ÷ CPM × CTR × conversion × order value), and what to do about it.
- * Break-even ROAS: the product's break-even (Products tab) and the row's order value; else the store's (be.roas / costs in
- * Settings); else the account's 14-day ROAS.
+ * Break-even ROAS: each row its own (mcTarget_): the basket its orders bought, else its product, else the store's costs;
+ * never under be.min_roas (4). Else the account's 14-day ROAS.
  * On top, one line per ad account (and all of them), Meta then TikTok: the period's duplication (the platform's orders
  * against Shopify's), then ROAS of the 3 days against the 7 and the 14, the campaigns that pulled
  * it down (each campaign's share of the change: its spend × (its ROAS − the account's ROAS of the 7 days) ÷ the account's
@@ -7387,19 +7575,22 @@ function fetchMcCatalogKinds_(campIds) {
  * From the first that's there (43_unit_econ.gs):
  *  1) the row's own orders of the 3 + 14 days (MIN_ROW_ORDERS or more): the basket they really bought (a catalog too).
  *  2) its product alone (تاب تكلفة المنتجات, or the Products tab's own numbers).
- *  3) the store's: be.roas in Settings, else the costs in Settings, else the last 30 days' orders.
+ *  3) the store's: the costs in Settings, else the last 30 days' orders, and be.roas only when there are no costs at all.
+ * Never a ROAS under be.min_roas (4 at Chance): econTarget_ raises it to that.
  *  4) the account's 14-day ROAS: not a break-even (real false), only so the decision has something to go by.
  */
 function mcTarget_(n, prods, ref) {
   const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), tax = 1 + taxRate_();
   if (all.econN >= ECON.MIN_ROW_ORDERS) return econTarget_(all.econC / all.econN, all.econV / all.econN, 'سلة أوردراتها الفعلية (' + all.econN + ' أوردر)');
-  const e = p ? econProduct_(p) : null, be = breakEven_(p);
-  if (e && be === e.contrib) return econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : ''));
+  const e = breakEvenRaw_(p);
+  if (e && e.econ) return econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : ''));
   const aov = all.orders > 0 ? all.revenue / all.orders : p && p.price ? p.price : ref.aov;
-  if (be > 0 && aov) return { v: aov * tax / be, aov: aov, cpa: be / tax, contrib: be, real: true, src: 'تعادل ' + n.product };
-  const b = beRoas_(aov || 0);
-  if (b.v) return { v: b.v, aov: aov, cpa: aov / b.v, contrib: aov * tax / b.v, real: true, src: 'تعادل المتجر' };
-  return ref.roas ? { v: ref.roas, aov: aov || ref.aov, real: false, src: 'متوسط الحساب 14 يوم (مفيش تكاليف)' } : { v: null, aov: aov, src: '' };
+  if (e && e.contrib > 0 && aov) return econTarget_(e.contrib, aov, 'تعادل ' + n.product);
+  const b = beRoasRaw_(aov || 0);
+  const F = beFloor_();
+  if (b.v && aov > 0) return econTarget_(aov * tax / b.v, aov, 'تعادل المتجر');
+  if (b.v) return { v: Math.max(b.v, F), aov: aov, cpa: 0, contrib: 0, real: true, src: 'تعادل المتجر' };
+  return ref.roas ? { v: Math.max(ref.roas, F), aov: aov || ref.aov, real: false, src: 'متوسط الحساب 14 يوم (مفيش تكاليف)' } : { v: null, aov: aov, src: '' };
 }
 
 /*
@@ -7447,14 +7638,21 @@ function mcJudge_(n, tgt, accBase, stock) {
   const good = s => enough(s) && s.roas >= T;
   if (!n.active) {
     if (empty) return out('⏸', 'الستوك 0', 'المنتج خلصان من الستوك');
-    if (good(s14) || good(s7) || good(s3)) {
+    // Was it really good? The whole 17 days together (not its best window): enough orders (rules.winner_min_orders) and
+    // above break-even, and the last days it spent weren't under break-even (stopped because it dropped = not a mistake).
+    const all = mcStats_(mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14])), minO = mcGoodMin_();
+    const last = s3.spend > 0 ? s3 : s7.spend > 0 ? s7 : s14, lastBad = last.spend > 0 && last.roas < T && (enough(last) || (cpa > 0 && last.spend * tax >= cpa));
+    const nums = 'آخر 17 يوم: صرف ' + Math.round(all.spend) + ' و ' + all.orders + ' أوردر ورؤاس ' + fx(all.roas) + '، والتعادل ' + fx(T);
+    if (all.orders >= minO && all.roas >= T && !lastBad) {
       const cur = s3.spend > 0 ? s3 : s7, why = mcWhy_(cur, cur === s7 ? s14 : good(s7) ? s7 : s14);
-      const best = Math.max(good(s3) ? s3.roas : 0, good(s7) ? s7.roas : 0, good(s14) ? s14.roas : 0);
-      return out('🔁', why ? why.label : '', 'كانت كويسة (رؤاس ' + fx(best) + ' والتعادل ' + fx(T) + ')' +
+      return out('🔁', why ? why.label : '', 'كانت كويسة (' + nums + ')' +
         (why && why.key === 'ctr' ? (n.level === 'ad' ? ' ← اعمل كرياتيف شبهه بهوك جديد، هو نفسه كان تعب' : ' ← ' + back + ' بكرياتيف جديد، الكرياتيف القديم كان تعب')
           : ' ← ' + back + (n.level === 'ad' ? '' : ' بميزانية صغيرة') + ' وراقب يومين'));
     }
-    return out('⏸', '', s14.spend > 0 || s7.spend > 0 ? 'كانت تحت التعادل كمان قبل كده' : '');
+    if (all.spend <= 0) return out('⏸', '', '');
+    if (all.roas >= T && lastBad) return out('⏸', '', 'كانت كويسة وبعدين وقعت تحت التعادل قبل ما تقف (آخر أيام صرفتها: رؤاس ' + fx(last.roas) + ' والتعادل ' + fx(T) + ')');
+    if (all.roas >= T) return out('⏸', '', 'رؤاسها فوق التعادل بس أوردراتها قليلة يتحكم عليها (' + nums + '، ومحتاج ' + minO + ' أوردرات)');
+    return out('⏸', '', 'كانت تحت التعادل (' + nums + ')');
   }
   if (empty) return out('🔴', 'الستوك 0', 'المنتج خلصان من الستوك ← ' + stop + ' أو حوّل الصرف لمنتج تاني');
   // Was good and is under break-even now: said early (after one break-even cost), it's a warning, not a stop.
@@ -7476,6 +7674,26 @@ function mcJudge_(n, tgt, accBase, stock) {
   }
   const why = mcWhy_(s3, enough(s7) ? s7 : s14);
   return out('🟡', why ? why.label : '', 'حوالين التعادل (رؤاس ' + fx(s3.roas) + ' والتعادل ' + fx(T) + ')' + (why ? '. ' + why.text : ''));
+}
+
+/* The fewest Shopify orders for a stopped campaign to count as "was good" (rules.winner_min_orders, 5). */
+function mcGoodMin_() { return Math.max(MC.MIN_ORDERS, cfgNum_('rules.winner_min_orders') || 5); }
+
+/*
+ * The stopped good ones (🔁) show the numbers of MCP.GOOD_PERIOD (آخر 14 يوم): one whose numbers there are under its
+ * break-even (with enough spent there to say: MIN_ORDERS orders or one break-even order's cost) isn't shown as good (⏸,
+ * with the numbers), so what the row says and what it shows never disagree.
+ */
+function mcRecheckGood_(list, plat, look) {
+  list.forEach(c => {
+    if (c.active || !c.verdict || c.verdict.code !== '🔁') return;
+    const s = look.get(plat + '|campaign|' + c.id), T = c.target && c.target.v, tax = 1 + taxRate_(), cpa = T ? (c.target.aov || 0) * tax / T : 0;
+    if (!s || !(s.spend > 0) || !T || s.rev / s.spend >= T) return;
+    if (s.utm < MC.MIN_ORDERS && !(cpa > 0 && s.spend * tax >= cpa)) return; // too little spent there to say (one break-even order's cost)
+    c.verdict = { code: '⏸', word: MC.WORDS.campaign['⏸'], metric: '',
+      reason: MCP.GOOD_PERIOD + ' تحت التعادل (صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend) + '، والتعادل ' + round2_(T) + ')' };
+  });
+  return list.filter(c => c.active || c.verdict.code === '🔁');
 }
 
 /* Children sorted by spend: the 3 days, then the 14 days. */
@@ -7732,20 +7950,27 @@ function mcLifeGood_(camps, prods) {
   let life = {};
   try { life = JSON.parse(propGetBig_(MCP.LIFE) || '{}'); } catch (e) { life = {}; }
   if (!Object.keys(life).length) return [];
-  const shop = mcLifeShop_(), seen = new Map(camps.map(c => [String(c.id), c])), out = [], msg = msgAccounts_();
+  const shop = mcLifeShop_(), seen = new Map(camps.map(c => [String(c.id), c])), out = [], msg = msgAccounts_(), minO = mcGoodMin_(), tax = 1 + taxRate_();
   Object.keys(life).forEach(id => {
     const L = life[id], S = shop[id];
-    if (!S || !(L.spend > 0) || S.orders < MC.MIN_ORDERS || msg.has(String(L.acc))) return;
+    if (!S || !(L.spend > 0) || S.orders < minO || msg.has(String(L.acc))) return;
     const have = seen.get(String(id));
     if (have && (have.active || have.verdict.code === '🔁')) return;
     const n = have || { id: id, level: 'campaign', name: L.name, acc: L.acc, active: false, kids: [], product: '', w: { 3: mcZero_(), 7: mcZero_(), 14: mcZero_() } };
     const roas = S.revenue / L.spend, tgt = n.target && n.target.v ? n.target : mcTarget_(Object.assign({}, n, { w: { 3: { spend: 0, orders: S.orders, revenue: S.revenue },
       7: mcZero_(), 14: mcZero_() } }), prods, { roas: null, aov: S.revenue / S.orders });
     if (!tgt.v || roas < tgt.v) return;
+    // Good its whole life but its last 17 days under break-even (enough spend to say so): it was stopped for a reason.
+    let recent = '';
+    if (have) {
+      const all = mcStats_(mcAdd_(mcAdd_(mcZero_(), have.w[3]), have.w[14])), cpa = (tgt.aov || 0) * tax / tgt.v;
+      if (all.spend > 0 && all.roas < tgt.v && (all.orders >= MC.MIN_ORDERS || (cpa > 0 && all.spend * tax >= cpa))) return;
+      if (all.spend > 0) recent = '، وآخر 17 يوم صرفت ' + Math.round(all.spend) + (all.orders ? ' وجابت ' + all.orders + ' أوردر' : ' من غير أوردرات (لسه قليل يتحكم عليه)');
+    }
     n.target = tgt;
     n.verdict = { code: '🔁', word: MC.WORDS.campaign['🔁'], metric: '', life: true,
-      reason: 'كانت كويسة على طول عمرها (رؤاس ' + round2_(roas) + ' والتعادل ' + round2_(tgt.v) + '، صرف ' + Math.round(L.spend) + ' و ' + S.orders + ' أوردر) ← رجّعها بميزانية صغيرة وراقب يومين' };
-    out.push(n);
+      reason: 'كانت كويسة على طول عمرها (رؤاس ' + round2_(roas) + ' والتعادل ' + round2_(tgt.v) + '، صرف ' + Math.round(L.spend) + ' و ' + S.orders + ' أوردر' + recent + ') ← رجّعها بميزانية صغيرة وراقب يومين' };
+    if (!have) out.push(n); // one of the 17 days' campaigns is in the table already: its verdict changed in place
   });
   return out.sort((a, b) => (life[b.id] ? life[b.id].spend : 0) - (life[a.id] ? life[a.id].spend : 0));
 }
@@ -7789,6 +8014,9 @@ function writeMetaCamps_() {
     ['META', 'TIKTOK'].forEach(p => { const walk = n => { look.set(p + '|' + n.level + '|' + n.id, n.sum); n.kids.forEach(walk); }; dup[p].camps.forEach(walk); });
     return look;
   });
+  // The stopped good ones are shown with the numbers of آخر 14 يوم: under break-even there = not good (mcRecheckGood_).
+  const gi = MCP.PERIODS.indexOf(MCP.GOOD_PERIOD), lifeGood = hasMeta ? mcRecheckGood_(mcLifeGood_(tree.camps, prods), 'META', looks[gi]) : [];
+  mcRecheckGood_(tree.camps, 'META', looks[gi]); mcRecheckGood_(tt, 'TIKTOK', looks[gi]);
   const pall = mcPeriodData_(), pdataOf = pi => { const x = pall[pers[pi].label]; return x && x.from === pers[pi].from && x.to === pers[pi].to ? x : null; };
 
   const g = todayGrid_(), wins = tree.wins, props = PropertiesService.getDocumentProperties(), readAt = Number(props.getProperty(MC.AT_KEY) || 0);
@@ -7912,13 +8140,13 @@ function writeMetaCamps_() {
     run.sort((a, b) => (MC.ORDER[a.verdict.code] - MC.ORDER[b.verdict.code]) ||
       ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(c => draw(c));
     if (!run.length) { g.set(r, 1, 'مفيش كامبينات ' + label + ' شغالة دلوقتي', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
-    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر 7 أو 14 يوم' + (plat === 'META' ? ' أو طول عمرها' : '') + '): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات وكله) مجموع ' + MCP.GOOD_PERIOD +
+    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر 17 يوم مع بعض ومن ' + mcGoodMin_() + ' أوردرات' + (plat === 'META' ? '، أو طول عمرها' : '') + '، ومش تحت التعادل في ' + MCP.GOOD_PERIOD + '): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات وكله) مجموع ' + MCP.GOOD_PERIOD +
       '، مش الفترة اللي في B2', '#0e7490');
     good.forEach(c => draw(c, MCP.PERIODS.indexOf(MCP.GOOD_PERIOD)));
     if (!good.length) { g.set(r, 1, 'مفيش', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
     g.set(r, 1, ''); ids.push(['#' + r, 0, 0]); r++;
   };
-  if (hasMeta) table('META', 'META', tree.camps, mcLifeGood_(tree.camps, prods));
+  if (hasMeta) table('META', 'META', tree.camps, lifeGood);
   if (hasTT) table('TIKTOK', 'TIKTOK', tt);
 
   // Everything that changes with B2, for period pi: put(row, column, value, style). The dates (row 2), the note (row 3),
@@ -7972,7 +8200,7 @@ function writeMetaCamps_() {
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
-      'تعادل ROAS و تعادل CPP: من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والمرتجع ونسبة التسليم والضريبة. ' +
+      'تعادل ROAS و تعادل CPP: لكل صف لوحده، من سلة أوردرات الصف الفعلية في آخر 17 يوم (' + ECON.MIN_ROW_ORDERS + ' أوردرات أو أكتر، الكتالوج كمان)، وإلا من تكلفة منتجه (تاب ' + ECON.TAB + ')، وإلا تعادل المتجر: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للقطعة) والمرتجع ونسبة التسليم والضريبة' + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
       'CPP = الصرف (من غير الضريبة) ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = أوردرات شوبيفاي (UTM) × اللي الأوردر بيسيبه قبل الإعلان − الصرف بالضريبة، قبل المصاريف الثابتة. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', { fc: '#374151' });
@@ -11038,11 +11266,13 @@ function msgTopic_(camp, set, ad) {
  * product (Products, المنتجات, Product Performance) and of the store (Actions, Analysis, تعادل الحسابات).
  *
  * Per placed (Shopify) order, before ads and before the fixed costs (salaries, rent):
- *   d × (order value − goods − shipping − other) − r × (shipping − return_less + other)
+ *   d × (order value − goods − shipping − other − pack) − r × (shipping − return_less + other + pack)
  *   d = the share of placed orders that get delivered, r = the share that is shipped and comes back (refused at the door or
  *   returned). The rest is cancelled before shipping: it costs the ads only. A returned piece is sold again: no loss on it.
  *   shipping = what Bosta takes for a shipment (costs.shipping, collection inside it), return_less = a returned order costs a
- *   shipment less this (costs.return_less), other = packaging and the like per shipment (costs.other, 0 at Chance).
+ *   shipment less this (costs.return_less), other = anything else per shipment (costs.other, 0 at Chance), pack = the
+ *   packaging of every piece shipped (costs.packaging_piece, 15.4 a piece at Chance) × the order's pieces: a returned order's
+ *   packaging is lost too.
  *   The order value is what the customer pays, her shipping fee in it (Shopify's total).
  * Break-even cost per order with the ad tax = that; on Ads Manager's spend (no tax) ÷ (1 + costs.ad_tax_pct).
  * Break-even ROAS (on the spend without the tax, like Shopify ROAS) = order value × (1 + tax) ÷ that.
@@ -11129,11 +11359,13 @@ function econItem_(title) {
   return it;
 }
 
-/* The settings: {ship, back, other, tax}; ship null = not set. */
+/* The settings: {ship, back, other, pack (a piece's packaging), tax}; ship null = not set. */
 function econCfg_() {
   const back = cfgNum_('costs.return_less');
-  return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, tax: taxRate_() };
+  return { ship: cfgNum_('costs.shipping'), back: back === null ? 10 : back, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
 }
+/* The packaging of one piece (costs.packaging_piece), 0 when empty. */
+function packPiece_() { const v = cfgNum_('costs.packaging_piece'); return v > 0 ? v : 0; }
 
 /*
  * The store, once a run: {ok, d, share (of the undelivered: shipped and came back), known (orders whose end is known),
@@ -11143,7 +11375,7 @@ function econCfg_() {
 function econStore_() {
   if (ECON_.store) return ECON_.store;
   const costs = econCosts_(), cfg = econCfg_(), today = todayKey_(), out = { ok: false, d: null, share: null, known: 0, fee: ECON.SHIP_FEE,
-    ratio: costs.ratio || ECON.ITEM_RATIO, basket: { n: 0, value: 0, goods: 0, contrib: 0 }, why: '' };
+    ratio: costs.ratio || ECON.ITEM_RATIO, basket: { n: 0, value: 0, goods: 0, contrib: 0, pieces: 0 }, why: '' };
   ECON_.store = out;
   if (!costs.count) { out.why = 'ناقص: تاب ' + ECON.TAB; return out; }
   if (cfg.ship === null) { out.why = 'ناقص: costs.shipping'; return out; }
@@ -11183,24 +11415,28 @@ function econStore_() {
     const d = asKey_(o[2]);
     if (!d || d < since) return;
     const x = econOrder_(o);
-    if (x) { out.basket.n++; out.basket.value += x.value; out.basket.goods += x.goods; out.basket.contrib += x.contrib; }
+    if (x) { out.basket.n++; out.basket.value += x.value; out.basket.goods += x.goods; out.basket.contrib += x.contrib; out.basket.pieces += x.pieces; }
   });
   return out;
 }
 
-/* What a placed order leaves before ads: d × (value − goods − ship − other) − r × (ship − back + other). */
-function econContrib_(value, goods, d, st) {
-  const c = econCfg_(), r = (1 - d) * st.share;
-  return d * (value - goods - c.ship - c.other) - r * (c.ship - c.back + c.other);
+/*
+ * What a placed order leaves before ads: d × (value − goods − ship − other − pack) − r × (ship − back + other + pack),
+ * pack = the packaging of its pieces (1 piece when not given).
+ */
+function econContrib_(value, goods, d, st, pieces) {
+  const c = econCfg_(), r = (1 - d) * st.share, pk = c.pack * (pieces > 0 ? pieces : 1);
+  return d * (value - goods - c.ship - c.other - pk) - r * (c.ship - c.back + c.other + pk);
 }
 
-/* One order of Orders Raw → {value, goods, d, contrib}, or null when the store's numbers aren't there. */
+/* One order of Orders Raw → {value, goods, d, pieces, contrib}, or null when the store's numbers aren't there. */
 function econOrder_(o) {
   const st = ECON_.store;
   if (!st || !st.ok) return null;
   const value = num_(o[7]), items = lineItems_(o[6]);
-  let goods = 0, knownPrice = 0, unknown = false, main = null, mainCost = -1;
+  let goods = 0, knownPrice = 0, unknown = false, main = null, mainCost = -1, pieces = 0;
   items.forEach(li => {
+    pieces += li.qty > 0 ? li.qty : 1;
     const it = econItem_(li.title);
     if (!it) { unknown = true; return; }
     goods += it.cost * li.qty; knownPrice += it.price * li.qty;
@@ -11208,7 +11444,8 @@ function econOrder_(o) {
   });
   if (unknown || !items.length) goods += Math.max(0, value - st.fee - knownPrice) * st.ratio;
   const d = main && main.delivery !== null && main.orders >= ECON.MIN_PRODUCT_ORDERS ? main.delivery : st.d;
-  return { value: value, goods: goods, d: d, contrib: econContrib_(value, goods, d, st) };
+  pieces = pieces || 1;
+  return { value: value, goods: goods, d: d, pieces: pieces, contrib: econContrib_(value, goods, d, st, pieces) };
 }
 
 /* A product alone (no orders to go by): {value, contrib, est} or null. p = a Products row or a name. */
@@ -11220,25 +11457,124 @@ function econProduct_(p) {
   const price = it ? it.price : typeof p === 'object' ? p.price : null;
   if (cost === null || !(price > 0) || cost >= price) return null;
   const value = price + st.fee, d = it && it.delivery !== null && it.orders >= ECON.MIN_PRODUCT_ORDERS ? it.delivery : st.d;
-  return { value: value, contrib: econContrib_(value, cost, d, st), est: !it || it.est };
+  return { value: value, contrib: econContrib_(value, cost, d, st, 1), est: !it || it.est };
 }
 
 /*
  * A break-even from what an order leaves (contrib, with tax) and its value: {v: ROAS, aov, cpa (on spend without tax),
- * contrib, real: true, src}. contrib ≤ 0 → v null and loss: the orders lose even with no ads.
+ * contrib, real: true, src, floor}. contrib ≤ 0 → v null and loss: the orders lose even with no ads. Never a ROAS under
+ * be.min_roas (4 at Chance): under it, v = that and cpa = aov ÷ that (floor: true, raw = the computed one). contrib stays
+ * what an order really leaves (كسبان / خسران).
  */
 function econTarget_(contrib, aov, src) {
-  const tax = 1 + taxRate_();
+  const tax = 1 + taxRate_(), F = beFloor_();
   if (!(contrib > 0)) return { v: null, aov: aov, cpa: 0, contrib: contrib, real: true, loss: true, src: src };
-  return { v: aov * tax / contrib, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
+  const v = aov * tax / contrib;
+  if (F > 0 && v < F) return { v: F, raw: v, aov: aov, cpa: aov / F, contrib: contrib, real: true, src: src + '، أقل من ' + F + ' فبقت ' + F, floor: true };
+  return { v: v, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
 }
 
 /* The store's break-even ROAS for an order value: its goods share, rates and shipping (beRoas_'s fallback), or null. */
 function econStoreRoas_(aov) {
   const st = econStore_();
   if (!st.ok || !(aov > 0) || !(st.basket.value > 0)) return null;
-  const c = econContrib_(aov, aov * st.basket.goods / st.basket.value, st.d, st);
+  const c = econContrib_(aov, aov * st.basket.goods / st.basket.value, st.d, st, st.basket.n ? st.basket.pieces / st.basket.n : 1);
   return c > 0 ? aov * (1 + taxRate_()) / c : null;
+}
+
+/* ======== 44_checklist.gs ======== */
+/*
+ * Today's CHECKLIST: column G, next to the balances (the left tables under OFFERS & NEW TESTING are A:F there). A cell per
+ * check: green when all is right, red with the number of problems on the row under it. Checked on its own by
+ * refreshChecklist_ (EXT.live) the first update of each day and every CHECK.EVERY_MS after, kept in CHECKLIST; which ones
+ * are wrong goes to Health. Read-only on Meta. More checks are added to CHECK_ITEMS as the owner asks for them.
+ *  - UTMs: every ACTIVE Meta ad (messages campaigns too) has the URL parameters of checklist.utm (each name with its value,
+ *    in any order) in its URL parameters (url_tags) or its link. Counted by campaign: a campaign with one ad without them is
+ *    one problem.
+ */
+const CHECK = { KEY: 'CHECKLIST', EVERY_MS: 3 * 3600000, OK: '#b7e1cd', BAD: '#f4c7c3', WAIT: '#e5e7eb', COL: 7,
+  FIELDS: 'id,name,campaign_id,campaign{name},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}' };
+/* [key, title on the sheet, function → {bad: [names], total, unit}]. */
+const CHECK_ITEMS = [['utm', 'UTMs', () => checkUtm_()]];
+
+/* URL parameters of a link or of "a=1&b=2": {name (lower case): value}. */
+function utmPairs_(text) {
+  const out = {}, s = String(text || ''), q = s.indexOf('?') >= 0 ? s.slice(s.indexOf('?') + 1) : /^[^\/]*=/.test(s) ? s : '';
+  q.split('#')[0].split('&').forEach(kv => {
+    const i = kv.indexOf('=');
+    if (i <= 0) return;
+    const dec = x => { try { return decodeURIComponent(x.replace(/\+/g, ' ')); } catch (e) { return x; } };
+    const k = dec(kv.slice(0, i)).trim().toLowerCase(), v = dec(kv.slice(i + 1)).trim();
+    if (k && !(k in out)) out[k] = v;
+  });
+  return out;
+}
+/* Every place in an ad's creative where URL parameters can be: its URL parameters first, then its links. */
+function adUrlTexts_(ad) {
+  const c = ad.creative || {}, o = c.object_story_spec || {}, out = [c.url_tags];
+  out.push((o.link_data || {}).link);
+  out.push((((o.video_data || {}).call_to_action || {}).value || {}).link);
+  ((c.asset_feed_spec || {}).link_urls || []).forEach(l => { out.push(l.url_tags); out.push(l.website_url); });
+  return out.filter(Boolean);
+}
+/* The UTMs check: {bad: [campaign names], total: campaigns checked, unit}, from the ACTIVE ads of every Meta account. */
+function checkUtm_() {
+  const want = utmPairs_(cfgStr_('checklist.utm')), keys = Object.keys(want), camps = {}, bad = {};
+  if (!keys.length) return { bad: [], total: 0, unit: 'كامبين', off: 'checklist.utm فاضي في Settings' };
+  accounts_('META').forEach(acc => {
+    metaAll_('act_' + acc.id + '/ads', { fields: CHECK.FIELDS, effective_status: JSON.stringify(['ACTIVE']), limit: 200 }).forEach(ad => {
+      const id = String(ad.campaign_id || ''), name = (ad.campaign || {}).name || id;
+      if (!id) return;
+      camps[id] = name;
+      const have = {};
+      adUrlTexts_(ad).forEach(t => { const p = utmPairs_(t); Object.keys(p).forEach(k => { if (!(k in have) && p[k] !== '') have[k] = p[k]; }); });
+      if (keys.some(k => String(have[k] || '').replace(/\s+/g, '').toLowerCase() !== want[k].replace(/\s+/g, '').toLowerCase())) bad[id] = name;
+    });
+  });
+  return { bad: Object.keys(bad).map(id => bad[id]), total: Object.keys(camps).length, unit: 'كامبين' };
+}
+
+/* EXT.live: the checks, the first update of the day and every CHECK.EVERY_MS after (force: now). */
+function refreshChecklist_(force) {
+  const props = PropertiesService.getDocumentProperties();
+  let old = null;
+  try { old = JSON.parse(props.getProperty(CHECK.KEY) || 'null'); } catch (e) { old = null; }
+  if (!force && old && old.day === todayKey_() && Date.now() - (old.ms || 0) < CHECK.EVERY_MS) return;
+  if (!force && DEADLINE_ && DEADLINE_ - Date.now() < 60000) return;
+  const out = { day: todayKey_(), ms: Date.now(), at: nowText_(), items: [] }, health = [];
+  CHECK_ITEMS.forEach(it => {
+    try {
+      const x = it[2]();
+      out.items.push({ key: it[0], title: it[1], bad: x.bad.length, total: x.total, unit: x.unit, off: x.off || '' });
+      health.push(it[1] + ': ' + (x.off ? x.off : x.bad.length ? '❌ ' + x.bad.length + ' ' + x.unit + ' من ' + x.total + ' — ' + x.bad.slice(0, 15).join('، ') +
+        (x.bad.length > 15 ? ' و ' + (x.bad.length - 15) + ' كمان' : '') : '✅ ' + x.total + ' ' + x.unit + ' كلها تمام'));
+    } catch (e) {
+      const prev = old && (old.items || []).find(y => y.key === it[0]);
+      out.items.push(Object.assign({ key: it[0], title: it[1], bad: 0, total: 0, unit: '' }, prev || {}, { error: errText_(e) }));
+      health.push(it[1] + ': ✗ ' + errText_(e));
+    }
+  });
+  props.setProperty(CHECK.KEY, JSON.stringify(out));
+  setStatus_('CHECKLIST', health.join(' — '));
+}
+
+/* Today: the checklist in column G from row r (the row the balances start on). Returns the last row used. */
+function todayChecklist_(g, r) {
+  let saved = null;
+  try { saved = JSON.parse(PropertiesService.getDocumentProperties().getProperty(CHECK.KEY) || 'null'); } catch (e) { saved = null; }
+  const C = CHECK.COL, mid = { al: 'center', va: 'middle' };
+  g.set(r, C, 'CHECKLIST ✓', Object.assign({ bg: TODAY.DARK, fc: '#ffffff', b: 'bold' }, mid));
+  r++;
+  CHECK_ITEMS.forEach(it => {
+    const x = saved && (saved.items || []).find(y => y.key === it[0]);
+    const bg = !x || x.off ? CHECK.WAIT : x.bad ? CHECK.BAD : x.error ? CHECK.WAIT : CHECK.OK;
+    // The title stands out (bold); the number of problems on the row under it.
+    g.set(r, C, it[1], Object.assign({ bg: bg, b: 'bold' }, mid));
+    g.set(r + 1, C, !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط' : x.bad ? '❌ ' + x.bad + ' ' + x.unit : x.error ? '✗ ماتقراش' : '✅ تمام', Object.assign({ bg: bg }, mid));
+    r += 2;
+  });
+  if (saved && saved.at) g.set(r, C, 'آخر مراجعة ' + String(saved.at).slice(-5), Object.assign({ fc: '#6b7280' }, mid));
+  return r;
 }
 
 /* ======== 90_hooks.gs ======== */
@@ -11310,8 +11646,8 @@ const EXT = {
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
   live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
-    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_()],
-  today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
+    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshPickLife_(), () => refreshChecklist_(false)],
+  today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_(), () => refreshPickLife_()],
   menu: [['📦 تحديث المنتجات والستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]
 };
