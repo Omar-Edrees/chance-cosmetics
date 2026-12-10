@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.5',
+  VERSION: '1.99.6',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -72,8 +72,9 @@ const SETTINGS_SPEC = [
   ['tiktok.col.clicks', 'Clicks (destination)', ''], ['tiktok.col.purchases', 'Complete payment', ''],
   ['tiktok.col.landing', 'Landing page URL', ''],
   ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
-  ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
-  ['costs.return_less', '20', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده (شحن 79 → المرتجع 59)، والبضاعة بترجع تتباع'],
+  ['costs.shipping', '76.4', 'اللي بوسطة بتاخده على الأوردر اللي اتسلم (التحصيل جواه)، متوسط نوفمبر 2026 من تقرير الحسابات (205,323 ÷ 2,688)'],
+  ['costs.return_shipping', '53.7', 'شحن الأوردر اللي رجع (رفض استلام أو مرتجع) بالجنيه، والبضاعة بترجع تتباع. متوسط نوفمبر 2026 من تقرير الحسابات (11,766 ÷ 219)'],
+  ['costs.return_less', '20', 'قديم: مش بيتاخد طول ما costs.return_shipping فيه رقم (كان: المرتجع بيكلّف شحنة ناقص المبلغ ده)'],
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة (بيتحسب على اللي اتسلم واللي رجع)'],

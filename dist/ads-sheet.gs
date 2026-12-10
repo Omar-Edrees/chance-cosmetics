@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.99.5',
+  VERSION: '1.99.6',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -78,8 +78,9 @@ const SETTINGS_SPEC = [
   ['tiktok.col.clicks', 'Clicks (destination)', ''], ['tiktok.col.purchases', 'Complete payment', ''],
   ['tiktok.col.landing', 'Landing page URL', ''],
   ['costs.ad_tax_pct', '0.14', 'نسبة بتتزود على صرف الإعلانات (0.14 = 14%)'],
-  ['costs.shipping', '79', 'اللي بوسطة بتاخده على الشحنة (التحصيل جواه)، متوسط نوفمبر 2026 من شيت حدود الإعلانات'],
-  ['costs.return_less', '20', 'الأوردر اللي رجع (رفض استلام أو مرتجع) بيكلّف شحنة ناقص المبلغ ده (شحن 79 → المرتجع 59)، والبضاعة بترجع تتباع'],
+  ['costs.shipping', '76.4', 'اللي بوسطة بتاخده على الأوردر اللي اتسلم (التحصيل جواه)، متوسط نوفمبر 2026 من تقرير الحسابات (205,323 ÷ 2,688)'],
+  ['costs.return_shipping', '53.7', 'شحن الأوردر اللي رجع (رفض استلام أو مرتجع) بالجنيه، والبضاعة بترجع تتباع. متوسط نوفمبر 2026 من تقرير الحسابات (11,766 ÷ 219)'],
+  ['costs.return_less', '20', 'قديم: مش بيتاخد طول ما costs.return_shipping فيه رقم (كان: المرتجع بيكلّف شحنة ناقص المبلغ ده)'],
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة (بيتحسب على اللي اتسلم واللي رجع)'],
@@ -1777,7 +1778,7 @@ function settingsAddMissing_() {
  * Values an older version wrote that the owner changed since: [key, old value, new value]. Only a cell that still has the
  * old value changes (one written by hand stays as it is), with its description.
  */
-const SETTINGS_MIGRATE = [['costs.return_less', '10', '20']];
+const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', '79', '76.4']];
 function settingsMigrate_(st) {
   const last = st.getLastRow();
   if (last < 2) return;
@@ -1787,6 +1788,7 @@ function settingsMigrate_(st) {
     if (i < 0 || String(v[i][1]).trim() !== m[1]) return;
     const spec = SETTINGS_SPEC.find(s => s[0] === m[0]);
     st.getRange(i + 2, 2, 1, 2).setValues([[m[2], spec ? spec[2] : '']]);
+    v[i][1] = m[2]; // a later step of the same key starts from this one
   });
   CFG_ = null;
 }
@@ -11298,11 +11300,12 @@ function msgTopic_(camp, set, ad) {
  * product (Products, المنتجات, Product Performance) and of the store (Actions, Analysis, تعادل الحسابات).
  *
  * Per placed (Shopify) order, before ads and before the fixed costs (salaries, rent):
- *   d × (order value − goods − shipping − other − pack) − r × (shipping − return_less + other + pack)
+ *   d × (order value − goods − shipping − other − pack) − r × (return shipping + other + pack)
  *   d = the share of placed orders that get delivered, r = the share that is shipped and comes back (refused at the door or
  *   returned). The rest is cancelled before shipping: it costs the ads only. A returned piece is sold again: no loss on it.
- *   shipping = what Bosta takes for a shipment (costs.shipping, collection inside it), return_less = a returned order costs a
- *   shipment less this (costs.return_less), other = anything else per shipment (costs.other, 0 at Chance), pack = the
+ *   shipping = what Bosta takes for a delivered order (costs.shipping, collection inside it, 76.4 at Chance), return
+ *   shipping = what a returned order costs (costs.return_shipping, 53.7 at Chance; only without it shipping − return_less),
+ *   other = anything else per shipment (costs.other, 0 at Chance), pack = the
  *   packaging of the order (costs.packaging_piece, 15.4 at Chance): ONE packing per order however many pieces are in it,
  *   and a returned order's packaging is lost too.
  *   The order value is what the customer pays, her shipping fee in it (Shopify's total).
@@ -11400,7 +11403,7 @@ function costTabHealth_() {
 function econNote_(x, tg) {
   if (!x || !tg || !(x.value > 0)) return tg && tg.src ? 'التعادل: ' + tg.src : '';
   const c = econCfg_(), f = v => (Math.round(v * 10) / 10).toLocaleString('en-US'), pct = v => Math.round(v * 1000) / 10 + '%';
-  const kept = x.value - x.goods - c.ship - c.other - c.pack, back = c.ship - c.back + c.other + c.pack;
+  const kept = x.value - x.goods - c.ship - c.other - c.pack, back = c.ret + c.other + c.pack;
   const lines = [
     'التعادل: ' + tg.src,
     'متوسط الأوردر: ' + f(x.value) + ' (فيه شحن العميل)' + (x.n ? ' من ' + x.n + ' أوردر في آخر 17 يوم' : ''),
@@ -11409,7 +11412,7 @@ function econNote_(x, tg) {
     '− التغليف: ' + f(c.pack) + ' (باكينج واحد للأوردر)',
     '= لو اتسلم: ' + f(kept),
     '× نسبة التسليم ' + pct(x.d) + ' = ' + f(x.dk !== undefined ? x.dk : x.d * kept),
-    '− اللي بيرجع بعد الشحن ' + pct(x.r) + ' × (' + f(c.ship) + ' − ' + f(c.back) + (c.other ? ' + ' + f(c.other) : '') + ' + ' + f(c.pack) + ') = ' + f(x.rl !== undefined ? x.rl : x.r * back),
+    '− اللي بيرجع بعد الشحن ' + pct(x.r) + ' × (شحن المرتجع ' + f(c.ret) + (c.other ? ' + ' + f(c.other) : '') + ' + التغليف ' + f(c.pack) + ') = ' + f(x.rl !== undefined ? x.rl : x.r * back),
     '= الأوردر بيسيب قبل الإعلان: ' + f(tg.contrib),
     tg.floor ? 'تعادل ROAS = ' + f(x.value) + ' × ' + round2_(1 + c.tax) + ' ÷ ' + f(tg.contrib) + ' = ' + round2_(tg.raw) + '، أقل من ' + beFloor_() + ' فبقى ' + beFloor_() +
       '\nتعادل CPP = ' + f(x.value) + ' ÷ ' + beFloor_() + ' = ' + f(tg.cpa)
@@ -11472,10 +11475,14 @@ function econItem_(title) {
   return it;
 }
 
-/* The settings: {ship, back, other, pack (a piece's packaging), tax}; ship null = not set. */
+/*
+ * The settings: {ship, ret (a returned order's shipping), other, pack (the order's packaging), tax}; ship null = not set.
+ * ret = costs.return_shipping (always there: its default); only without it shipping − costs.return_less (20 when empty).
+ */
 function econCfg_() {
-  const back = cfgNum_('costs.return_less');
-  return { ship: cfgNum_('costs.shipping'), back: back === null ? 20 : back, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
+  const ship = cfgNum_('costs.shipping'), less = cfgNum_('costs.return_less'), set = cfgNum_('costs.return_shipping');
+  const ret = set !== null ? set : ship === null ? null : Math.max(0, ship - (less === null ? 20 : less));
+  return { ship: ship, ret: ret, other: cfgNum_('costs.other') || 0, pack: packPiece_(), tax: taxRate_() };
 }
 /* The packaging of one order (costs.packaging_piece): one packing per order however many pieces, 0 when empty. */
 function packPiece_() { const v = cfgNum_('costs.packaging_piece'); return v > 0 ? v : 0; }
@@ -11539,7 +11546,7 @@ function econStore_() {
  */
 function econContrib_(value, goods, d, st) {
   const c = econCfg_(), r = (1 - d) * st.share, pk = c.pack;
-  return d * (value - goods - c.ship - c.other - pk) - r * (c.ship - c.back + c.other + pk);
+  return d * (value - goods - c.ship - c.other - pk) - r * (c.ret + c.other + pk);
 }
 
 /* One order of Orders Raw → {value, goods, d, pieces, contrib}, or null when the store's numbers aren't there. */
@@ -11560,7 +11567,7 @@ function econOrder_(o) {
   pieces = pieces || 1;
   const c = econCfg_(), r = (1 - d) * st.share;
   return { value: value, goods: goods, d: d, r: r, pieces: pieces, contrib: econContrib_(value, goods, d, st),
-    dk: d * (value - goods - c.ship - c.other - c.pack), rl: r * (c.ship - c.back + c.other + c.pack) };
+    dk: d * (value - goods - c.ship - c.other - c.pack), rl: r * (c.ret + c.other + c.pack) };
 }
 
 /* A product alone (no orders to go by): {value, contrib, est} or null. p = a Products row or a name. */

@@ -3635,6 +3635,9 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
     activeAds: { [A1]: ['1200000000111', '1200000000211'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
   e.c.setupAll();
+  // أرقام سهلة للحسبة: الشحن 79 وشحن المرتجع 59 (الافتراضي 76.4 و 53.7 من تقرير الحسابات؛ 79.0 عشان الـ 79 القديمة بتتغير لوحدها لـ 76.4)
+  const setKey = (k, val) => { const S = e.ss.getSheetByName('Settings'); S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val); };
+  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); e.c.resetCaches_();
   // تاب تكلفة المنتجات اتعمل فاضي ومكتوب فيه تلصق إيه
   const ct = e.ss.getSheetByName('تكلفة المنتجات');
   assert.match(String(ct.getRange(1, 1).getValue()), /الصق هنا تاب «تكلفة المنتجات»/);
@@ -3653,7 +3656,7 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   const store = e.c.econStore_();
   assert.deepEqual([store.ok, store.known, store.d, store.share], [true, 40, 0.75, 0.6]);
   // أوردر Lip Oil بـ 400: التسليم من المنتج (25 أوردر) 80%، والمرتجع (1 − 0.8) × 0.6 = 12%
-  // والتغليف 15.4 للأوردر (بيضيع مع المرتجع كمان)، والمرتجع شحنة ناقص 20: 0.8 × (400 − 150 − 79 − 15.4) − 0.12 × (79 − 20 + 15.4) = 115.55 قبل الإعلان
+  // والتغليف 15.4 للأوردر (بيضيع مع المرتجع كمان)، وشحن المرتجع 59: 0.8 × (400 − 150 − 79 − 15.4) − 0.12 × (59 + 15.4) = 115.55 قبل الإعلان
   const one = e.c.econOrder_(['gid://shopify/Order/1', '', '', 'META', '', 'Lip Oil', 'Lip Oil x1', 400]);
   assert.equal(Math.round(one.contrib * 100) / 100, 115.55);
   assert.equal(one.pieces, 1);
@@ -3685,7 +3688,7 @@ test('التعادل من تاب تكلفة المنتجات: سلة أوردر�
   assert.match(n1, /− التغليف: 15\.4 \(باكينج واحد للأوردر\)/);
   assert.match(n1, /= لو اتسلم: 155\.6/);
   assert.match(n1, /× نسبة التسليم 80% = 124\.5/);
-  assert.match(n1, /− اللي بيرجع بعد الشحن 12% × \(79 − 20 \+ 15\.4\) = 8\.9/);
+  assert.match(n1, /− اللي بيرجع بعد الشحن 12% × \(شحن المرتجع 59 \+ التغليف 15\.4\) = 8\.9/);
   assert.match(n1, /= الأوردر بيسيب قبل الإعلان: 115\.6/);
   assert.match(n1, /= 3\.95، أقل من 4 فبقى 4\nتعادل CPP = 400 ÷ 4 = 100/);
   assert.match(n2, /القطعة لوحدها/);
@@ -3723,6 +3726,24 @@ test('تاب تكلفة المنتجات بيتملى مرة واحدة من ش�
   e.doc.COST_SYNC_DAY = '2000-01-01'; e.c.resetCaches_(); e.c.syncCostTab_(false);
   assert.equal(e.ss.getSheetByName('تكلفة المنتجات').getRange(4, 1).getValue(), 'Product 1');
   assert.doesNotMatch(e.c.econWarn_(), /ناقص تاب/);
+});
+
+test('الشحن 76.4 وشحن المرتجع 53.7 من تقرير الحسابات: الـ 79 القديمة بتبقى 76.4 لوحدها، والرقم المكتوب بإيد بيفضل', () => {
+  const e = env();
+  e.c.setupAll();
+  const st = e.ss.getSheetByName('Settings'), at = k => st.getDataRange().getValues().findIndex(r => r[0] === k) + 1;
+  assert.deepEqual([e.c.econCfg_().ship, e.c.econCfg_().ret], [76.4, 53.7], 'الافتراضي');
+  st.getRange(at('costs.shipping'), 2).setValue('79');
+  e.doc.SETTINGS_V = '1.99.5';
+  e.c.resetCaches_(); e.c.settingsAddMissing_();
+  assert.equal(String(st.getRange(at('costs.shipping'), 2).getValue()), '76.4');
+  st.getRange(at('costs.shipping'), 2).setValue('80');
+  e.doc.SETTINGS_V = '1.99.5';
+  e.c.resetCaches_(); e.c.settingsAddMissing_();
+  assert.equal(String(st.getRange(at('costs.shipping'), 2).getValue()), '80', 'الرقم المكتوب بإيد بيفضل زي ما هو');
+  st.getRange(at('costs.return_shipping'), 2).setValue('50');
+  e.c.resetCaches_();
+  assert.deepEqual([e.c.econCfg_().ship, e.c.econCfg_().ret], [80, 50], 'شحن المرتجع رقم لوحده، مش الشحن ناقص حاجة');
 });
 
 test('المرتجع شحنة ناقص 20: الـ 10 القديمة في Settings بتبقى 20 لوحدها، والرقم المكتوب بإيد بيفضل زي ما هو', () => {
