@@ -1,0 +1,1258 @@
+/*
+ * ملف متجمّع تلقائيًا من msg-sheet/src — ماتعدلش فيه.
+ * عدّل في الملفات الأصلية وشغّل: npm run build
+ */
+
+/* ======== 00_config.gs ======== */
+/*
+ * Chance — Messages Tracking sheet.
+ * Messages campaigns (Meta, read-only) + manual Shopify orders (draft orders, read from the Shopify Flow sheet) + the
+ * moderators' sheet (where each manual order came from: ad ID, ad code, source). Nothing is ever written to Meta or Shopify.
+ */
+const MSG = {
+  VERSION: '1.0.0',
+  TZ: 'Africa/Cairo',
+  WINDOW: 35, // days of Meta numbers and orders kept: covers "this month" and the last 30 days
+  T: {
+    CAMPS: 'Msg Campaigns', REVIEW: 'Order Review', PLAN: 'Monthly Plan', ANALYSIS: 'Msg Analysis', ORDERS: 'Manual Orders',
+    SETTINGS: 'Settings', RAW: 'Meta Raw', ENT: 'Meta Entities', IDS: 'ID Map', LOG: 'Review Log'
+  },
+  MSG_ACTION: 'onsite_conversion.messaging_conversation_started_7d',
+  PERIODS: ['Today', 'Yesterday', 'Last 3 days', 'Last 7 days', 'Last 14 days', 'This month'],
+  SRC: {
+    MSG: 'Msg campaign', CONV: 'Conversion ad', ORG: 'Organic', WEB: 'Website', FOLLOW: 'Follow-up / Upsell',
+    PEND: 'Pending review', NOMOD: 'Not in mod sheet', OTHER: 'Other'
+  },
+  C: {
+    DARK: '#1f2937', SEC: '#1d4ed8', CONV: '#0f766e', GRAYSEC: '#6b7280', TH: '#374151', LAB: '#f3f4f6', YEL: '#fff2cc',
+    NEWTAG: '#fbbc04', GREEN: '#d9ead3', RED: '#f4cccc', BLUE: '#e8f0fe', TOT: '#e8eefc', NOTE: '#f8f9fa', HINT: '#fffbeb',
+    MUTED: '#6b7280', LINK: '#174ea6', SHOP: '#1d4ed8', MOD: '#7c3aed', FINAL: '#137333'
+  },
+  NF: { MONEY: '#,##0', COST: '#,##0.00', PCT: '0.0%', INT: '0', RATIO: '0.00' }
+};
+
+/* [key, default, what it is]. The Settings tab is the place to change them. */
+const MSG_SETTINGS = [
+  ['mod.sheet_url', 'https://docs.google.com/spreadsheets/d/15sZE1_MONGOabmEpYzMcGITEYsBLIARYOad3Xy3so4M/edit', 'لينك شيت المودريتورز (new mod version)'],
+  ['mod.tab', 'Sheet1', 'اسم التاب اللي فيه الأوردرات في شيت المودريتورز'],
+  ['flow.sheet_url', 'https://docs.google.com/spreadsheets/d/15rkiOnnON-nobcGxq1ct5tHnocrvS79f454xkQQg6Ys/edit', 'شيت أوردرات شوبيفاي اللي Shopify Flow بيكتب فيه'],
+  ['flow.tab', 'orders', 'اسم تاب الأوردرات في شيت Shopify Flow (لو مش موجود بياخد أول تاب)'],
+  ['meta.msg_accounts', '1354948596094660', 'حسابات Meta اللي فيها كامبينات المسجات (مفصولة بفاصلة)'],
+  ['meta.sales_accounts', '508335131173392,299886782679777,1980884485605243,3598851563712094,1443770363884823',
+    'حسابات البيع (إعلانات الكونفرجن) اللي بتجيب مسجات برضه'],
+  ['meta.api_version', 'v26.0', 'نسخة Graph API']
+];
+
+/* Settings: key in A, value in B. Read once per run. */
+let CFG_ = null;
+function cfg_() {
+  if (CFG_) return CFG_;
+  const out = {};
+  MSG_SETTINGS.forEach(s => { out[s[0]] = s[1]; });
+  const sh = SpreadsheetApp.getActive().getSheetByName(MSG.T.SETTINGS);
+  if (sh && sh.getLastRow() >= 2) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(r => {
+      const k = String(r[0] || '').trim();
+      if (k && String(r[1]).trim() !== '') out[k] = String(r[1]).trim();
+    });
+  }
+  CFG_ = out;
+  return out;
+}
+function cfgStr_(k) { return String(cfg_()[k] === undefined ? '' : cfg_()[k]).trim(); }
+function cfgList_(k) { return cfgStr_(k).split(/[,\s]+/).map(x => x.replace(/^act_/i, '').trim()).filter(x => /^\d+$/.test(x)); }
+function msgAccounts_() { return cfgList_('meta.msg_accounts'); }
+function salesAccounts_() { return cfgList_('meta.sales_accounts').filter(a => msgAccounts_().indexOf(a) < 0); }
+/* 'msg' for a messages account, 'sales' for any other one. */
+function accountKind_(acc) { return msgAccounts_().indexOf(String(acc).replace(/^act_/, '')) >= 0 ? 'msg' : 'sales'; }
+
+/* The Settings tab: what's missing is added with its default, what's there is kept. */
+function ensureSettings_() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(MSG.T.SETTINGS);
+  if (!sh) sh = ss.insertSheet(MSG.T.SETTINGS);
+  const last = sh.getLastRow();
+  const have = last >= 2 ? sh.getRange(2, 1, last - 1, 1).getValues().map(r => String(r[0]).trim()) : [];
+  if (last < 1 || String(sh.getRange(1, 1).getValue()) !== 'Key') {
+    sh.getRange(1, 1, 1, 3).setValues([['Key', 'Value', 'What it is']]).setFontWeight('bold').setBackground(MSG.C.DARK).setFontColor('#ffffff');
+  }
+  const add = MSG_SETTINGS.filter(s => have.indexOf(s[0]) < 0).map(s => [s[0], s[1], s[2]]);
+  if (add.length) sh.getRange(Math.max(sh.getLastRow(), 1) + 1, 1, add.length, 3).setValues(add);
+  CFG_ = null;
+  return sh;
+}
+
+/* ======== 01_core.gs ======== */
+/* General helpers: dates (Cairo), tabs, numbers, and the grid writer every view uses. */
+
+function ss_() { return SpreadsheetApp.getActive(); }
+function docProps_() { return PropertiesService.getDocumentProperties(); }
+
+/* Dates are keys 'yyyy-MM-dd' in Cairo time. */
+function fmt_(d, pattern) { return Utilities.formatDate(d, MSG.TZ, pattern); }
+function todayKey_() { return fmt_(new Date(), 'yyyy-MM-dd'); }
+function nowText_() { return fmt_(new Date(), 'dd-MMM HH:mm'); }
+function keyToDate_(k) { const p = String(k).split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)); }
+function shiftKey_(k, n) { return Utilities.formatDate(new Date(keyToDate_(k).getTime() + n * 86400000), 'UTC', 'yyyy-MM-dd'); }
+function daysBetween_(a, b) { return Math.round((keyToDate_(b).getTime() - keyToDate_(a).getTime()) / 86400000); }
+function monthStart_(k) { return String(k).slice(0, 8) + '01'; }
+function daysInMonth_(k) { const p = String(k).split('-').map(Number); return new Date(Date.UTC(p[0], p[1], 0)).getUTCDate(); }
+function shortDate_(k) { return k ? Utilities.formatDate(keyToDate_(k), 'UTC', 'dd-MMM') : ''; }
+/* A cell or an ISO text → Cairo key. Dates typed as text in the moderators' sheet are month/day/year. */
+function anyToKey_(v) {
+  if (v instanceof Date) return fmt_(v, 'yyyy-MM-dd');
+  const s = String(v || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return fmt_(new Date(s), 'yyyy-MM-dd');
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2);
+  return '';
+}
+
+function num_(v) { const n = Number(String(v === null || v === undefined ? '' : v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; }
+function div_(a, b) { return b ? a / b : ''; }
+function errText_(e) { return String(e && e.message ? e.message : e).slice(0, 300); }
+
+/* The period picked in Msg Campaigns → [from, to] keys. "Last N days" = today and the N-1 days before. */
+function periodRange_(p, today) {
+  switch (String(p || '').trim()) {
+    case 'Today': return [today, today];
+    case 'Yesterday': return [shiftKey_(today, -1), shiftKey_(today, -1)];
+    case 'Last 3 days': return [shiftKey_(today, -2), today];
+    case 'Last 7 days': return [shiftKey_(today, -6), today];
+    case 'Last 14 days': return [shiftKey_(today, -13), today];
+    default: return [monthStart_(today), today];
+  }
+}
+
+function ensureTab_(name, headers, hidden) {
+  let sh = ss_().getSheetByName(name);
+  if (!sh) {
+    sh = ss_().insertSheet(name);
+    if (hidden) sh.hideSheet();
+  }
+  if (headers && String(sh.getRange(1, 1).getValue()) !== headers[0]) {
+    if (sh.getMaxColumns() < headers.length) sh.insertColumnsAfter(sh.getMaxColumns(), headers.length - sh.getMaxColumns());
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground(MSG.C.DARK).setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function readRows_(name, cols) {
+  const sh = ss_().getSheetByName(name);
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues().filter(r => r.some(v => v !== '' && v !== null));
+}
+/*
+ * Replaces all data rows of a data tab (row 2 down). Every cell is written as text (@): Meta IDs have 17+ digits and a
+ * number cell would round them.
+ */
+function writeRows_(name, headers, rows, hidden) {
+  const sh = ensureTab_(name, headers, hidden), old = sh.getLastRow();
+  if (rows.length) {
+    if (rows.length + 1 > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows());
+    sh.getRange(2, 1, rows.length, headers.length).setNumberFormat('@').setValues(rows.map(r => r.map(v => String(v === null || v === undefined ? '' : v))));
+  }
+  if (old > rows.length + 1) sh.getRange(rows.length + 2, 1, old - rows.length - 1, headers.length).clearContent();
+  return sh;
+}
+
+function setStatus_(k, text) { docProps_().setProperty('ST_' + k, text); }
+function getStatus_(k) { return docProps_().getProperty('ST_' + k) || ''; }
+
+/*
+ * A page drawn in one go: cells with their look, merges, lists (data validation), row groups.
+ * g.set(r, c, value, {bg, fc, b, nf, al, wr}); rows and columns from 1.
+ */
+function newGrid_(width) {
+  const g = { width: width, cells: [], merges: [], dv: [], groups: [], big: [] };
+  g.set = (r, c, v, st) => {
+    const row = g.cells[r - 1] = g.cells[r - 1] || [];
+    row[c - 1] = Object.assign({ v: v === null || v === undefined ? '' : v }, st || {});
+  };
+  g.fill = (r, c, n, st) => { for (let i = 0; i < n; i++) g.set(r, c + i, '', st); };
+  g.merge = (r, c, rows, cols) => { if (rows > 1 || cols > 1) g.merges.push([r, c, rows, cols]); };
+  g.rows = () => g.cells.length;
+  return g;
+}
+function writeGrid_(sh, g) {
+  const R = Math.max(g.rows(), 1), W = g.width, old = sh.getLastRow();
+  const pick = (k, dflt) => {
+    const out = [];
+    for (let r = 0; r < R; r++) {
+      const line = [];
+      for (let c = 0; c < W; c++) { const x = (g.cells[r] || [])[c]; line.push(x && x[k] !== undefined ? x[k] : dflt); }
+      out.push(line);
+    }
+    return out;
+  };
+  if (R > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), R - sh.getMaxRows());
+  if (W > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), W - sh.getMaxColumns());
+  const all = sh.getRange(1, 1, Math.max(old, R), Math.max(W, sh.getLastColumn(), 1));
+  all.breakApart();
+  all.setDataValidation(null);
+  try { sh.getRange(1, 1, sh.getMaxRows(), 1).shiftRowGroupDepth(-3); } catch (e) { /* no groups */ }
+  if (old > R) sh.getRange(R + 1, 1, old - R, Math.max(W, sh.getLastColumn(), 1)).clear();
+  const rg = sh.getRange(1, 1, R, W);
+  rg.setNumberFormats(pick('nf', 'General')).setValues(pick('v', '')).setBackgrounds(pick('bg', null)).setFontColors(pick('fc', '#000000'))
+    .setFontWeights(pick('b', 'normal')).setHorizontalAlignments(pick('al', 'left')).setWraps(pick('wr', false))
+    .setVerticalAlignments(pick('va', 'middle'));
+  g.merges.forEach(m => sh.getRange(m[0], m[1], m[2], m[3]).merge());
+  g.big.forEach(x => sh.getRange(x[0], x[1], 1, x[2] || 1).setFontSize(x[3]));
+  g.dv.forEach(x => {
+    const b = SpreadsheetApp.newDataValidation().requireValueInList(x[2].slice(0, 500), true).setAllowInvalid(x[3] !== false);
+    sh.getRange(x[0], x[1], x[4] || 1, 1).setDataValidation(b.build());
+  });
+  // Row groups (the + on the left): [first row, rows] at depth 1, then the deeper ones inside them.
+  g.groups.slice().sort((a, b) => a[2] - b[2]).forEach(x => sh.getRange(x[0], 1, x[1], 1).shiftRowGroupDepth(1));
+  if (g.groups.length) {
+    const pos = SpreadsheetApp.GroupControlTogglePosition;
+    if (pos) sh.setRowGroupControlPosition(pos.BEFORE);
+    sh.collapseAllRowGroups();
+  }
+}
+/* Header cell look. */
+function thSt_(bg) { return { bg: bg || MSG.C.TH, fc: '#ffffff', b: 'bold', al: 'center', wr: true }; }
+
+/* ======== 02_meta.gs ======== */
+/* Meta Graph API, read-only (GET only). The token is pasted once from the menu and kept in User Properties. */
+
+function metaToken_() {
+  const t = PropertiesService.getUserProperties().getProperty('META_TOKEN');
+  if (!t) throw new Error('توكن Meta مش موجود. من المنيو: 💬 Messages Sheet ← 🔑 ربط توكن Meta.');
+  return t;
+}
+function metaUrl_(path, params) {
+  const q = Object.keys(params || {}).map(k => encodeURIComponent(k) + '=' + encodeURIComponent(String(params[k]))).join('&');
+  return 'https://graph.facebook.com/' + (cfgStr_('meta.api_version') || 'v26.0') + '/' + path + (q ? '?' + q : '');
+}
+function metaFetch_(url) {
+  const token = metaToken_();
+  for (let a = 0; a < 3; a++) {
+    const r = UrlFetchApp.fetch(url, { method: 'get', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } });
+    const status = r.getResponseCode();
+    let p;
+    try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Meta رجعت رد مش مفهوم (HTTP ' + status + ').'); }
+    if (status >= 200 && status < 300 && !p.error) return p;
+    const e = p.error || {}, retry = status === 429 || status >= 500 || [1, 2, 4, 17, 32, 613].indexOf(Number(e.code)) >= 0;
+    if (retry && a < 2) { Utilities.sleep((a + 1) * 1500); continue; }
+    throw new Error('Meta' + (e.code ? ' code ' + e.code : '') + ': ' + (e.error_user_msg || e.message || 'طلب فشل'));
+  }
+}
+function metaGet_(path, params) { return metaFetch_(metaUrl_(path, params)); }
+/* Every page of a list. */
+function metaAll_(path, params) {
+  const out = [];
+  let url = metaUrl_(path, Object.assign({ limit: 500 }, params || {})), guard = 0;
+  while (url && guard++ < 200) {
+    const p = metaFetch_(url);
+    (p.data || []).forEach(x => out.push(x));
+    url = p.paging && p.paging.next ? p.paging.next : null;
+  }
+  if (guard >= 200) throw new Error('Meta: صفحات كتير جدًا، التحديث وقف عشان مايبقاش ناقص.');
+  return out;
+}
+/* Messages started in an insights row. */
+function msgsOf_(row) {
+  const a = (row.actions || []).filter(x => x.action_type === MSG.MSG_ACTION)[0];
+  return a ? num_(a.value) : 0;
+}
+
+/* Menu 🔑: paste the token. */
+function msgSetToken() {
+  const ui = SpreadsheetApp.getUi();
+  const a = ui.prompt('ربط توكن Meta', 'الصق الأكسس توكن بتاع الأبليكيشن (نفس اللي في شيت الإعلانات).\nبيتحفظ في حسابك بس، مش في الشيت.', ui.ButtonSet.OK_CANCEL);
+  if (a.getSelectedButton() !== ui.Button.OK) return;
+  const t = String(a.getResponseText() || '').trim();
+  if (!t || /\s/.test(t)) { ui.alert('التوكن مش صحيح.'); return; }
+  PropertiesService.getUserProperties().setProperty('META_TOKEN', t);
+  try {
+    const me = metaGet_('me', { fields: 'id,name' });
+    ui.alert('تمام ✓ التوكن شغال (' + (me.name || me.id) + '). شغّل 🔄 تحديث دلوقتي.');
+  } catch (e) { ui.alert('التوكن اتحفظ بس Meta رفضته: ' + errText_(e)); }
+}
+
+/* ======== 03_meta_sync.gs ======== */
+/*
+ * Meta numbers → hidden tabs:
+ *   Meta Raw: one row per day per ad (messages accounts) or per campaign (sales accounts): spend and messages started.
+ *   Meta Entities: every campaign / ad set / ad of the messages accounts and every campaign of the sales accounts,
+ *   with its name, start, status, and the ad code written in the ad's name (M4, BB1, CS1...).
+ * The first update of a day reads the whole window (35 days); the others read the last 3 days only.
+ */
+const RAW_HEAD = ['Date', 'Account', 'Kind', 'Campaign ID', 'Ad set ID', 'Ad ID', 'Spend', 'Msgs'];
+const ENT_HEAD = ['Level', 'ID', 'Name', 'Campaign ID', 'Ad set ID', 'Account', 'Kind', 'Start', 'Status', 'Code'];
+const IDS_HEAD = ['ID', 'Type', 'Name', 'Campaign ID', 'Ad set ID', 'Account', 'Checked'];
+
+/*
+ * The ad code in an ad's name: "(BB1)" anywhere at the end, or a last part like "| M4".
+ * One to four letters, an optional dash, one to three digits.
+ */
+function adCode_(name) {
+  const s = String(name || '').trim();
+  const m = s.match(/\(\s*([A-Za-z]{1,4}-?\d{1,3})\s*\)\s*$/) || s.match(/(?:^|\|)\s*([A-Za-z]{1,4}-?\d{1,3})\s*$/);
+  return m ? normCode_(m[1]) : '';
+}
+function normCode_(c) { return String(c || '').toUpperCase().replace(/[\s-]/g, ''); }
+
+function syncMeta_() {
+  const today = todayKey_(), since = shiftKey_(today, -(MSG.WINDOW - 1)), props = docProps_();
+  const full = props.getProperty('META_FULL_DAY') !== today || !readRows_(MSG.T.RAW, 1).length;
+  const from = full ? since : shiftKey_(today, -2);
+  const range = JSON.stringify({ since: from, until: today }), fresh = [];
+  msgAccounts_().forEach(acc => {
+    metaAll_('act_' + acc + '/insights', { level: 'ad', time_increment: 1, time_range: range, fields: 'campaign_id,adset_id,ad_id,spend,actions' })
+      .forEach(x => fresh.push([x.date_start, acc, 'msg', String(x.campaign_id), String(x.adset_id), String(x.ad_id), num_(x.spend), msgsOf_(x)]));
+  });
+  salesAccounts_().forEach(acc => {
+    metaAll_('act_' + acc + '/insights', { level: 'campaign', time_increment: 1, time_range: range, fields: 'campaign_id,spend,actions' })
+      .forEach(x => fresh.push([x.date_start, acc, 'sales', String(x.campaign_id), '', '', num_(x.spend), msgsOf_(x)]));
+  });
+  const kept = readRows_(MSG.T.RAW, RAW_HEAD.length).map(r => [anyToKey_(r[0])].concat(r.slice(1)))
+    .filter(r => r[0] >= since && r[0] < from);
+  const all = fresh.concat(kept).sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
+  writeRows_(MSG.T.RAW, RAW_HEAD, all, true);
+  syncEntities_();
+  props.setProperty('META_FULL_DAY', today);
+  setStatus_('META', '✓ ' + nowText_() + (full ? ' (35 يوم)' : ' (آخر 3 أيام)'));
+}
+
+function syncEntities_() {
+  const rows = [];
+  msgAccounts_().forEach(acc => {
+    metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,created_time,effective_status' })
+      .forEach(c => rows.push(['campaign', c.id, c.name, c.id, '', acc, 'msg', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
+    metaAll_('act_' + acc + '/adsets', { fields: 'id,name,campaign_id,start_time,created_time,effective_status' })
+      .forEach(s => rows.push(['adset', s.id, s.name, s.campaign_id, s.id, acc, 'msg', anyToKey_(s.start_time || s.created_time), s.effective_status, '']));
+    metaAll_('act_' + acc + '/ads', { fields: 'id,name,campaign_id,adset_id,created_time,effective_status' })
+      .forEach(a => rows.push(['ad', a.id, a.name, a.campaign_id, a.adset_id, acc, 'msg', anyToKey_(a.created_time), a.effective_status, adCode_(a.name)]));
+  });
+  salesAccounts_().forEach(acc => {
+    metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,created_time,effective_status' })
+      .forEach(c => rows.push(['campaign', c.id, c.name, c.id, '', acc, 'sales', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
+  });
+  writeRows_(MSG.T.ENT, ENT_HEAD, rows.map(r => r.map(v => (v === undefined || v === null ? '' : String(v)))), true);
+}
+
+/* Everything the views need from the hidden tabs, read once. */
+function metaData_() {
+  const ent = readRows_(MSG.T.ENT, ENT_HEAD.length).map(r => ({
+    level: String(r[0]), id: String(r[1]), name: String(r[2]), campaign_id: String(r[3]), adset_id: String(r[4]),
+    account: String(r[5]), kind: String(r[6]), start: anyToKey_(r[7]), status: String(r[8]), code: String(r[9])
+  }));
+  const byId = {};
+  ent.forEach(e => { byId[e.id] = e; });
+  readRows_(MSG.T.IDS, IDS_HEAD.length).forEach(r => {
+    const id = String(r[0]), type = String(r[1]);
+    if (byId[id] || !/^(ad|adset|campaign)$/.test(type)) return;
+    byId[id] = { level: type, id: id, name: String(r[2]), campaign_id: String(r[3]), adset_id: String(r[4]), account: String(r[5]),
+      kind: accountKind_(r[5]), start: '', status: '', code: type === 'ad' ? adCode_(r[2]) : '' };
+  });
+  const raw = readRows_(MSG.T.RAW, RAW_HEAD.length).map(r => ({
+    date: anyToKey_(r[0]), account: String(r[1]), kind: String(r[2]), campaign_id: String(r[3]), adset_id: String(r[4]),
+    ad_id: String(r[5]), spend: num_(r[6]), msgs: num_(r[7])
+  }));
+  return { ent: ent, byId: byId, raw: raw };
+}
+
+/*
+ * IDs the moderators wrote that aren't in Meta Entities (a sales account's ad, an old ad...): asked from Meta one by one
+ * (type, name, parents) and kept in the hidden tab ID Map. An ID Meta doesn't know is asked again the next day.
+ */
+function resolveIds_(ids, byId) {
+  const today = todayKey_();
+  const have = {};
+  readRows_(MSG.T.IDS, IDS_HEAD.length).forEach(r => { have[String(r[0])] = r; });
+  const ask = ids.filter(id => !byId[id] && (!have[id] || (String(have[id][1]) === 'unknown' && anyToKey_(have[id][6]) !== today))).slice(0, 60);
+  if (!ask.length) return 0;
+  ask.forEach(id => {
+    let row;
+    try {
+      const meta = metaGet_(id, { metadata: 1, fields: 'id,name' }), type = String((meta.metadata || {}).type || '');
+      if (type === 'ad') {
+        const a = metaGet_(id, { fields: 'name,campaign_id,adset_id,account_id' });
+        row = [id, 'ad', a.name, a.campaign_id, a.adset_id, a.account_id, today];
+      } else if (type === 'adset') {
+        const a = metaGet_(id, { fields: 'name,campaign_id,account_id' });
+        row = [id, 'adset', a.name, a.campaign_id, id, a.account_id, today];
+      } else if (type === 'campaign') {
+        const a = metaGet_(id, { fields: 'name,account_id' });
+        row = [id, 'campaign', a.name, id, '', a.account_id, today];
+      } else row = [id, 'unknown', '', '', '', '', today];
+    } catch (e) { row = [id, 'unknown', errText_(e).slice(0, 80), '', '', '', today]; }
+    have[id] = row.map(v => (v === undefined || v === null ? '' : String(v)));
+  });
+  writeRows_(MSG.T.IDS, IDS_HEAD, Object.keys(have).map(k => have[k]), true);
+  return ask.length;
+}
+
+/* ======== 04_orders.gs ======== */
+/*
+ * Manual orders = Shopify draft orders (from the Shopify Flow sheet: number, time, products, total) joined by order
+ * number to the moderators' sheet (Ref: platform, source, moderator, ad ID, ad code, delivery status).
+ * A Ref in the moderators' sheet that the Flow sheet doesn't have yet is kept from the moderators' sheet alone.
+ */
+const FLOW_COLS = { num: ['Order Number', 'Name'], created: ['Created At'], products: ['Products', 'Product Name'],
+  total: ['Total Price', 'Order Total Cost', 'Total'], source: ['Source Name'] };
+const MOD_COLS = { date: ['Date'], ref: ['Ref'], total: ['Total'], platform: ['Platform'], source: ['Source of Order'],
+  mod: ['Moderation'], status: ['delivery staut', 'delivery status', 'Status'], ids: ['Ad. ID', 'Ad ID'], code: ['كود الإعلان', 'Ad Code'] };
+
+function sheetIdFromUrl_(url) { const m = String(url || '').match(/\/d\/([A-Za-z0-9_-]{20,})/); return m ? m[1] : String(url || '').trim(); }
+function openTab_(url, tab) {
+  const ss = SpreadsheetApp.openById(sheetIdFromUrl_(url));
+  return ss.getSheetByName(tab) || ss.getSheets()[0];
+}
+function colsOf_(head, spec) {
+  const h = head.map(x => String(x).trim().toLowerCase().replace(/\s+/g, ' '));
+  const out = {};
+  Object.keys(spec).forEach(k => {
+    out[k] = -1;
+    spec[k].some(alt => { const i = h.indexOf(alt.toLowerCase()); if (i >= 0) { out[k] = i; return true; } return false; });
+  });
+  return out;
+}
+/* The last `max` rows of a tab as displayed text (IDs stay whole), with its header row. */
+function tailRows_(sh, max) {
+  const last = sh.getLastRow(), W = Math.max(sh.getLastColumn(), 1);
+  const head = sh.getRange(1, 1, 1, W).getDisplayValues()[0];
+  if (last < 2) return { head: head, rows: [] };
+  const from = Math.max(2, last - max + 1);
+  return { head: head, rows: sh.getRange(from, 1, last - from + 1, W).getDisplayValues() };
+}
+function refOf_(v) { const m = String(v || '').match(/\d{3,}/); return m ? m[0] : ''; }
+
+/* Draft orders of the Flow sheet since `since`: [{ref, created (Date), key, products, total}]. */
+function readFlow_(since) {
+  const t = tailRows_(openTab_(cfgStr_('flow.sheet_url'), cfgStr_('flow.tab')), 9000), c = colsOf_(t.head, FLOW_COLS);
+  if (c.num < 0 || c.created < 0) throw new Error('شيت Shopify Flow: مش لاقي عمود Order Number أو Created At.');
+  const out = [];
+  t.rows.forEach(r => {
+    if (c.source >= 0 && !/draft/i.test(r[c.source])) return;
+    const iso = String(r[c.created]).trim(), d = new Date(iso), key = anyToKey_(iso);
+    if (!key || key < since || isNaN(d.getTime())) return;
+    out.push({ ref: refOf_(r[c.num]), created: d, key: key,
+      products: c.products >= 0 ? String(r[c.products]).trim() : '', total: c.total >= 0 ? num_(r[c.total]) : 0 });
+  });
+  return out.filter(o => o.ref);
+}
+
+/* The moderators' sheet: ref → row. */
+function readMod_() {
+  const t = tailRows_(openTab_(cfgStr_('mod.sheet_url'), cfgStr_('mod.tab')), 4000), c = colsOf_(t.head, MOD_COLS);
+  if (c.ref < 0) throw new Error('شيت المودريتورز: مش لاقي عمود Ref.');
+  const get = (r, k) => (c[k] >= 0 ? String(r[c[k]] || '').trim() : '');
+  const out = {};
+  t.rows.forEach(r => {
+    const ref = refOf_(get(r, 'ref'));
+    if (!ref) return;
+    out[ref] = { ref: ref, key: anyToKey_(get(r, 'date')), total: num_(get(r, 'total')), platform: get(r, 'platform'),
+      source: get(r, 'source'), moderator: get(r, 'mod').split('-')[0].trim(), status: get(r, 'status'),
+      ids: get(r, 'ids'), code: get(r, 'code') };
+  });
+  return out;
+}
+
+/* Flow draft orders + moderators' rows → one list, newest first. */
+function joinOrders_(flow, mod, since) {
+  const seen = {}, out = [];
+  flow.forEach(f => {
+    const m = mod[f.ref];
+    seen[f.ref] = true;
+    out.push(orderFrom_(f, m));
+  });
+  Object.keys(mod).forEach(ref => {
+    const m = mod[ref];
+    if (seen[ref] || !m.key || m.key < since) return;
+    out.push(orderFrom_(null, m));
+  });
+  return out.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : (b.time || 0) - (a.time || 0) || num_(b.ref) - num_(a.ref)));
+}
+function orderFrom_(f, m) {
+  return {
+    ref: (f || m).ref, key: f ? f.key : m.key, time: f ? f.created.getTime() : 0,
+    when: f ? fmt_(f.created, 'dd-MMM HH:mm') : shortDate_(m.key),
+    products: f ? f.products : '', total: f && f.total ? f.total : (m ? m.total : 0), inMod: !!m,
+    platform: m ? m.platform : '', modSource: m ? m.source : '', moderator: m ? m.moderator : '', status: m ? m.status : '',
+    ids: m ? m.ids : '', code: m ? m.code : '', cancelled: !!(m && /cancel|الغاء|إلغاء|ملغ/i.test(m.status))
+  };
+}
+
+/* ======== 05_attrib.gs ======== */
+/*
+ * Where each manual order came from, in this order:
+ *   1) the moderator's decision in Order Review (kept in the hidden tab Review Log);
+ *   2) an ID in the moderators' "Ad. ID" column: ad, ad set or campaign ID, any of them is enough;
+ *   3) the ad code ("كود الإعلان", e.g. M4 / BB1 / CS1) = the code at the end of the ad's name in Meta;
+ *   4) the source the moderator picked: Message from client = Organic, Site = Website, follow up / Upsell = Follow-up.
+ * An order from an ad with no ID or code is "Pending review", with a suggested campaign for the moderator to confirm.
+ */
+const STOP_WORDS = ['sheglam', 'shein', 'messages', 'message', 'massages', 'msg', 'camp', 'abo', 'cbo', 'testing', 'test',
+  'sales', 'scaling', 'scailing', 'the', 'and', 'for', 'with', 'page', 'new', 'offer', 'catalog', 'all', 'product', 'products',
+  'broad', 'copy', 'pcs', 'set', 'pen', 'lab', 'dpa', 'proven', 'videos', 'interests', 'retargeting'];
+
+function toks_(s) {
+  const out = [];
+  String(s || '').toLowerCase().replace(/\bx\d+\b/g, ' ').replace(/[^a-z0-9؀-ۿ]+/g, ' ').split(' ').forEach(w => {
+    if (w.length >= 3 && STOP_WORDS.indexOf(w) < 0 && !/^\d+$/.test(w) && out.indexOf(w) < 0) out.push(w);
+  });
+  return out;
+}
+
+/* The moderator's "Source of Order" → 'ad' or a final source. */
+function modSourceKind_(s) {
+  const t = String(s || '').trim();
+  if (!t) return '';
+  if (/^ads?$/i.test(t) || /إعلان|اعلان/.test(t)) return 'ad';
+  if (/message|msg|رسال|مسج/i.test(t)) return MSG.SRC.ORG;
+  if (/site|موقع/i.test(t)) return MSG.SRC.WEB;
+  if (/follow|upsell|after|متابع/i.test(t)) return MSG.SRC.FOLLOW;
+  return MSG.SRC.OTHER;
+}
+
+/* Lookups built once: ads by code, campaigns spending per day. */
+function attribIndex_(md) {
+  const byCode = {}, day = {}, adDay = {};
+  md.ent.forEach(e => { if (e.level === 'ad' && e.code) (byCode[e.code] = byCode[e.code] || []).push(e); });
+  md.raw.forEach(r => {
+    if (!(r.spend > 0 || r.msgs > 0)) return;
+    if (r.ad_id) adDay[r.ad_id + '|' + r.date] = true;
+    const d = day[r.date] = day[r.date] || {}, x = d[r.campaign_id] = d[r.campaign_id] || { id: r.campaign_id, kind: r.kind, spend: 0, msgs: 0 };
+    x.spend += r.spend; x.msgs += r.msgs;
+  });
+  return { byCode: byCode, day: day, adDay: adDay };
+}
+function campaignName_(md, id) { const e = md.byId[id]; return e ? e.name : id; }
+function kindOf_(md, campaignId, account) {
+  const e = md.byId[campaignId];
+  if (e && e.kind) return e.kind;
+  return account ? accountKind_(account) : 'sales';
+}
+function campaignLabel_(md, id) { return campaignName_(md, id) + '  ·  ' + id; }
+
+/* o (from joinOrders_) gets: final, campaign_id, adset_id, ad_id, adCode, how, and for a pending one a suggestion. */
+function attribute_(o, md, idx, log) {
+  Object.assign(o, { final: '', campaign_id: '', adset_id: '', ad_id: '', adCode: '', how: '', sugg: null, kind: '' });
+  const dec = log[o.ref];
+  if (dec) {
+    o.how = 'review';
+    if (dec.campaign_id) return setCampaign_(o, md, dec.campaign_id);
+    o.final = dec.source || MSG.SRC.OTHER;
+    return o;
+  }
+  let reason = '';
+  const ids = String(o.ids || '').match(/\d{12,20}/g) || [];
+  if (ids.length) {
+    const found = ids.map(id => md.byId[id]).filter(Boolean)
+      .sort((a, b) => ['ad', 'adset', 'campaign'].indexOf(a.level) - ['ad', 'adset', 'campaign'].indexOf(b.level))[0];
+    if (found) {
+      o.how = 'id';
+      setCampaign_(o, md, found.campaign_id, found.account);
+      if (found.level !== 'campaign') o.adset_id = found.adset_id;
+      if (found.level === 'ad') { o.ad_id = found.id; o.adCode = found.code; }
+      return o;
+    }
+    reason = 'الـ ID اللي في شيت المودريتورز مش لاقيه في Meta. ';
+  }
+  const code = normCode_(o.code);
+  let only = null;
+  if (code) {
+    const ads = idx.byCode[code] || [];
+    if (ads.length) {
+      let camps = unique_(ads.map(a => a.campaign_id));
+      if (camps.length > 1) {
+        const spent = camps.filter(c => (idx.day[o.key] || {})[c] || (idx.day[shiftKey_(o.key, -1)] || {})[c]);
+        if (spent.length) camps = spent;
+      }
+      if (camps.length === 1) {
+        const mine = ads.filter(a => a.campaign_id === camps[0]);
+        o.how = 'code';
+        setCampaign_(o, md, camps[0], mine[0].account);
+        o.adCode = code;
+        const sets = unique_(mine.map(a => a.adset_id));
+        if (sets.length === 1) o.adset_id = sets[0];
+        if (mine.length === 1) o.ad_id = mine[0].id;
+        else {
+          // the same creative in several ad sets: the one that spent on the order's day
+          const ran = mine.filter(a => idx.adDay[a.id + '|' + o.key]);
+          if (ran.length === 1) { o.ad_id = ran[0].id; o.adset_id = ran[0].adset_id; }
+        }
+        return o;
+      }
+      only = camps;
+      reason += 'الكود ' + code + ' في أكتر من كامبين. ';
+    } else reason += 'الكود ' + code + ' مش موجود في أسماء الإعلانات. ';
+  }
+  const k = modSourceKind_(o.modSource);
+  if (k && k !== 'ad' && !ids.length && !code) { o.final = k; return o; }
+  // not logged by the moderators at all: still goes to Order Review with a suggestion
+  o.final = o.inMod ? MSG.SRC.PEND : MSG.SRC.NOMOD;
+  o.sugg = suggest_(o, md, idx, only, reason);
+  return o;
+}
+function setCampaign_(o, md, campaignId, account) {
+  o.campaign_id = String(campaignId);
+  o.kind = kindOf_(md, o.campaign_id, account);
+  o.final = o.kind === 'msg' ? MSG.SRC.MSG : MSG.SRC.CONV;
+  return o;
+}
+/* Orders the moderators still have to confirm in Order Review. */
+function needsReview_(o) { return (o.final === MSG.SRC.PEND || o.final === MSG.SRC.NOMOD) && !o.cancelled; }
+function unique_(a) { return a.filter((x, i) => x && a.indexOf(x) === i); }
+
+/*
+ * A campaign for a pending order: the campaigns that spent on the order's day (or the day before) whose name shares
+ * words with the order's products. HIGH: one campaign, 2+ words. MEDIUM: a tie or one word. LOW: no match → the
+ * messages campaign with the most messages that day.
+ */
+function suggest_(o, md, idx, only, reason) {
+  const cand = {};
+  [o.key, shiftKey_(o.key, -1)].forEach(d => Object.keys(idx.day[d] || {}).forEach(id => {
+    const x = idx.day[d][id];
+    const c = cand[id] = cand[id] || { id: id, kind: x.kind, msgs: 0 };
+    c.msgs += x.msgs;
+  }));
+  let list = Object.keys(cand).map(k => cand[k]);
+  if (only && only.length) list = only.map(id => cand[id] || { id: id, kind: kindOf_(md, id), msgs: 0 });
+  const want = toks_(o.products);
+  list.forEach(c => { const t = toks_(campaignName_(md, c.id)); c.score = want.filter(w => t.indexOf(w) >= 0).length; });
+  const best = Math.max.apply(null, list.map(c => c.score).concat([0]));
+  const top = list.filter(c => c.score === best && best > 0).sort((a, b) => (a.kind === b.kind ? b.msgs - a.msgs : a.kind === 'msg' ? -1 : 1));
+  let pick, conf, why;
+  if (top.length === 1 && best >= 2) { pick = top[0]; conf = 'HIGH'; why = 'نفس المنتج، والكامبين صرفت يوم الأوردر'; }
+  else if (top.length) {
+    pick = top[0]; conf = 'MEDIUM';
+    why = top.length > 1 ? 'المنتج في ' + top.length + ' كامبينات: اتأكد من الصح' : 'كلمة من اسم المنتج في اسم الكامبين';
+  } else {
+    pick = list.filter(c => c.kind === 'msg').sort((a, b) => b.msgs - a.msgs)[0] || null;
+    conf = 'LOW';
+    why = pick ? 'مفيش كامبين على المنتج ده، دي أكتر كامبين مسجات يومها' : 'مفيش كامبين صرفت يوم الأوردر';
+  }
+  return pick ? { campaign_id: pick.id, kind: pick.kind, name: campaignName_(md, pick.id), conf: conf, why: reason + why }
+    : { campaign_id: '', kind: '', name: '', conf: conf, why: reason + why };
+}
+
+/* ======== 06_review.gs ======== */
+/*
+ * Order Review (for the moderators) and Manual Orders (every manual order with its final source).
+ * A moderator's ✅ / ❌ + Correct Source in Order Review is saved to the hidden tab Review Log at the next update, and the
+ * order leaves the list. Review Log is the record: the decision there wins over everything else.
+ */
+const LOG_HEAD = ['Order #', 'Decision', 'Source', 'Campaign ID', 'Note', 'At'];
+const REVIEW = { DAYS: 7, FIRST: 6, W: 14, SUGG_COL: 14, RIGHT: ['✅', '❌'], OTHERS: ['Organic', 'Website', 'Follow-up / Upsell', 'Not sure'] }; // = MSG.SRC names
+const ORDERS_FIRST = 4;
+const ORDERS_HEAD = ['Order #', 'Created', 'Status', 'Platform', 'Products', 'Total', 'Mod Source', 'Ad ID / Code (Mod)', 'Final Source',
+  'Ad Code', 'Ad ID', 'Campaign ID', 'Date', 'Ad set ID', 'Suggested Campaign ID', 'Cancelled', 'Kind', 'Moderator'];
+const ORDERS_SHOWN = 12;
+
+function readLog_() {
+  const out = {};
+  readRows_(MSG.T.LOG, LOG_HEAD.length).forEach(r => {
+    out[refOf_(r[0])] = { decision: String(r[1]), source: String(r[2]), campaign_id: String(r[3]).replace(/\D/g, ''), note: String(r[4]), at: anyToKey_(r[5]) };
+  });
+  return out;
+}
+
+/* Decisions typed in Order Review → Review Log. Returns how many were saved. */
+function harvestReview_() {
+  const sh = ss_().getSheetByName(MSG.T.REVIEW);
+  if (!sh || sh.getLastRow() < REVIEW.FIRST) return 0;
+  const rows = sh.getRange(REVIEW.FIRST, 1, sh.getLastRow() - REVIEW.FIRST + 1, REVIEW.W).getDisplayValues();
+  const log = readLog_(), add = [];
+  rows.forEach(r => {
+    const ref = refOf_(r[0]), right = String(r[9]).trim(), correct = String(r[10]).trim(), note = String(r[11]).trim();
+    if (!ref || log[ref]) return;
+    let source = '', cid = '';
+    if (right === '✅') {
+      cid = String(r[REVIEW.SUGG_COL - 1]).replace(/\D/g, '');
+      if (!cid) source = String(r[7]).split('\n')[0].trim();
+    } else if (right === '❌' || correct) {
+      if (!correct) return;
+      const m = correct.match(/(\d{12,20})\s*$/);
+      if (m) cid = m[1];
+      else source = correct === 'Not sure' ? MSG.SRC.OTHER : correct;
+    } else return;
+    add.push([ref, right || '❌', cid ? '' : source, cid, note, todayKey_()]);
+  });
+  if (!add.length) return 0;
+  const all = readRows_(MSG.T.LOG, LOG_HEAD.length).concat(add);
+  writeRows_(MSG.T.LOG, LOG_HEAD, all, true);
+  return add.length;
+}
+
+/* Campaign choices for Correct Source: the campaigns that spent in the last 14 days, messages ones first. */
+function reviewChoices_(md) {
+  const since = shiftKey_(todayKey_(), -13), spend = {};
+  md.raw.forEach(r => { if (r.date >= since && r.spend > 0) spend[r.campaign_id] = (spend[r.campaign_id] || 0) + r.spend; });
+  const ids = Object.keys(spend).sort((a, b) => (kindOf_(md, a) === kindOf_(md, b) ? spend[b] - spend[a] : kindOf_(md, a) === 'msg' ? -1 : 1));
+  return ids.map(id => campaignLabel_(md, id)).concat(REVIEW.OTHERS);
+}
+
+function renderReview_(orders, md) {
+  const C = MSG.C, g = newGrid_(REVIEW.W), today = todayKey_(), log = readLog_();
+  // only the last REVIEW.DAYS days: older orders nobody remembers stay counted as Pending
+  const pending = orders.filter(o => needsReview_(o) && o.key >= shiftKey_(today, 1 - REVIEW.DAYS));
+  const recent = Object.keys(log).map(k => log[k]).filter(x => x.at >= shiftKey_(today, -29));
+  const yes = recent.filter(x => x.decision === '✅').length, judged = recent.filter(x => x.decision === '✅' || x.decision === '❌').length;
+  g.set(1, 1, 'ORDER REVIEW — مين جاب الأوردر ده؟', { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
+  g.fill(1, 2, REVIEW.W - 1, { bg: C.DARK }); g.merge(1, 1, 1, REVIEW.W); g.big.push([1, 1, 1, 14]);
+  g.set(2, 1, 'دي الأوردرات اللي جاية من إعلان ومن غير Ad ID ولا كود في شيت المودريتورز، والأوردرات اللي مش متسجلة في شيت المودريتورز خالص. الشيت بيقترح الكامبين: اختار ✅ لو الاقتراح صح، أو ❌ واختار المصدر الصح من Correct Source. الأوردر بيتشال من هنا في التحديث الجاي. التاب بيعرض آخر 7 أيام بس.',
+    { bg: C.HINT, wr: true, al: 'right' });
+  g.fill(2, 2, REVIEW.W - 1, { bg: C.HINT }); g.merge(2, 1, 1, REVIEW.W);
+  g.set(3, 1, 'Pending', { bg: C.LAB, b: 'bold' }); g.set(3, 2, pending.length, { bg: C.YEL, b: 'bold', al: 'center' });
+  g.set(3, 4, 'Reviewed today', { bg: C.LAB, b: 'bold' }); g.set(3, 5, recent.filter(x => x.at === today).length, { b: 'bold', al: 'center' });
+  g.set(3, 7, 'Suggestion right (30 days)', { bg: C.LAB, b: 'bold' });
+  g.set(3, 8, judged ? yes / judged : '—', { b: 'bold', al: 'center', nf: MSG.NF.PCT, bg: C.GREEN });
+  ['Order #', 'Date / Time', 'Moderator', 'Platform', 'Products', 'Total', 'Mod Sheet Source', 'Suggested Source (السبب)', 'Confidence',
+    'Right?', 'Correct Source', 'Note', 'Status', 'Suggested ID'].forEach((h, i) => g.set(5, i + 1, h, thSt_()));
+  const choices = reviewChoices_(md), CONF = { HIGH: C.GREEN, MEDIUM: C.YEL, LOW: C.LAB };
+  pending.forEach((o, i) => {
+    const r = REVIEW.FIRST + i, s = o.sugg || {};
+    g.set(r, 1, '#' + o.ref, { b: 'bold', al: 'center' });
+    g.set(r, 2, o.when, { al: 'center' });
+    g.set(r, 3, o.moderator, { al: 'center' });
+    g.set(r, 4, o.platform, { al: 'center' });
+    g.set(r, 5, productsList_(o.products), { wr: true });
+    g.set(r, 6, o.total, { nf: MSG.NF.MONEY });
+    g.set(r, 7, !o.inMod ? 'مش متسجل في شيت المودريتورز' : o.modSource + (o.ids || o.code ? '\n' + [o.ids, o.code].filter(Boolean).join(' ') : ''), { al: 'center', wr: true });
+    g.set(r, 8, (s.name || '—') + '\n' + (s.why || ''), { wr: true });
+    g.set(r, 9, s.conf || '', { al: 'center', b: 'bold', bg: CONF[s.conf] || null });
+    g.set(r, 10, '', { al: 'center', bg: C.YEL });
+    g.set(r, 11, '', {});
+    g.set(r, 12, '', { wr: true });
+    g.set(r, 13, 'Pending', { al: 'center', fc: '#8a5a00', b: 'bold' });
+    g.set(r, 14, s.campaign_id || '', { fc: '#9aa0a6', nf: '@' });
+  });
+  if (pending.length) {
+    g.dv.push([REVIEW.FIRST, 10, REVIEW.RIGHT, false, pending.length]);
+    g.dv.push([REVIEW.FIRST, 11, choices, true, pending.length]);
+  } else {
+    g.set(REVIEW.FIRST, 1, '✓ مفيش أوردرات مستنية مراجعة', { b: 'bold', fc: C.FINAL });
+    g.merge(REVIEW.FIRST, 1, 1, 6);
+  }
+  const sh = ensureTab_(MSG.T.REVIEW);
+  writeGrid_(sh, g);
+  sh.setFrozenRows(5);
+  sh.hideColumns(REVIEW.SUGG_COL);
+  [80, 100, 90, 90, 230, 70, 130, 280, 90, 70, 260, 180, 80].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+}
+/* "A x1 | B x2" → one product per line. */
+function productsList_(p) { return String(p || '').split(/\s*\|\s*/).map(x => x.trim()).filter(Boolean).slice(0, 4).join('\n'); }
+
+function renderOrders_(orders) {
+  const C = MSG.C, W = ORDERS_HEAD.length, g = newGrid_(W);
+  g.set(1, 1, 'MANUAL ORDERS — Moderators sheet + Shopify', { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
+  g.fill(1, 2, ORDERS_SHOWN - 1, { bg: C.DARK }); g.merge(1, 1, 1, ORDERS_SHOWN); g.big.push([1, 1, 1, 14]);
+  g.set(2, 1, 'صف لكل أوردر مانيوال (Draft) آخر ' + MSG.WINDOW + ' يوم. الأزرق من شوبيفاي، والبنفسجي من شيت المودريتورز (بيتربطوا برقم الأوردر)، والأخضر المصدر النهائي.',
+    { bg: C.HINT, al: 'right', wr: true });
+  g.fill(2, 2, ORDERS_SHOWN - 1, { bg: C.HINT }); g.merge(2, 1, 1, ORDERS_SHOWN);
+  const group = [C.SHOP, C.SHOP, C.MOD, C.MOD, C.SHOP, C.SHOP, C.MOD, C.MOD, C.FINAL, C.FINAL, C.FINAL, C.FINAL];
+  ORDERS_HEAD.forEach((h, i) => g.set(3, i + 1, h, thSt_(group[i] || C.TH)));
+  orders.forEach((o, i) => {
+    const r = ORDERS_FIRST + i, x = o.cancelled ? { fc: '#9aa0a6' } : {};
+    const fin = o.final === MSG.SRC.PEND ? C.YEL : o.final === MSG.SRC.NOMOD ? C.RED : C.GREEN;
+    [['#' + o.ref, { b: 'bold', al: 'center' }], [o.when, { al: 'center' }], [o.status, { al: 'center', bg: o.cancelled ? C.RED : null }],
+      [o.platform, { al: 'center' }], [productsList_(o.products).replace(/\n/g, ' | '), {}], [o.total, { nf: MSG.NF.MONEY }],
+      [o.modSource, { al: 'center' }], [[o.ids, o.code].filter(Boolean).join(' '), { al: 'center', fc: C.LINK, b: 'bold', nf: '@' }],
+      [o.final, { al: 'center', bg: fin }], [o.adCode, { al: 'center', b: 'bold', fc: C.LINK }], [o.ad_id, { al: 'center', nf: '@' }],
+      [o.campaign_id, { al: 'center', nf: '@' }], [o.key, { nf: '@' }], [o.adset_id, { nf: '@' }],
+      [(o.final === MSG.SRC.PEND || o.final === MSG.SRC.NOMOD) && o.sugg ? o.sugg.campaign_id : '', { nf: '@' }], [o.cancelled ? 1 : '', {}], [o.kind, {}], [o.moderator, {}]
+    ].forEach((v, c) => g.set(r, c + 1, v[0], Object.assign({}, v[1], c < ORDERS_SHOWN ? x : {})));
+  });
+  const sh = ensureTab_(MSG.T.ORDERS);
+  writeGrid_(sh, g);
+  sh.setFrozenRows(3);
+  sh.hideColumns(ORDERS_SHOWN + 1, W - ORDERS_SHOWN);
+  [80, 100, 90, 90, 260, 70, 140, 170, 120, 70, 150, 150].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+}
+
+/* Manual Orders back as objects (for the views drawn on their own, e.g. when the period changes). */
+function readOrdersTab_() {
+  const sh = ss_().getSheetByName(MSG.T.ORDERS);
+  if (!sh || sh.getLastRow() < ORDERS_FIRST) return [];
+  return sh.getRange(ORDERS_FIRST, 1, sh.getLastRow() - ORDERS_FIRST + 1, ORDERS_HEAD.length).getDisplayValues()
+    .filter(r => refOf_(r[0]))
+    .map(r => ({ ref: refOf_(r[0]), total: num_(r[5]), final: r[8], adCode: r[9], ad_id: r[10], campaign_id: r[11], key: r[12],
+      adset_id: r[13], suggested: r[14], cancelled: !!r[15], kind: r[16] }));
+}
+
+/* ======== 07_campaigns_tab.gs ======== */
+/*
+ * Msg Campaigns: the messages campaigns that spent in the period picked in B2 (Today ... This month), each with its ad
+ * sets and ads under a + (row groups), then the conversion campaigns that brought messages, then the other sources.
+ * A campaign that started today is yellow with NEW. Numbers: Meta Raw; orders: Manual Orders.
+ */
+const CAMPS = { W: 14, PERIOD_ROW: 2, PERIOD_COL: 2, MAX_CONV: 15 };
+
+function campaignAgg_(md, orders, from, to) {
+  const agg = {}, kids = {}, add = (k, f) => { const x = agg[k] = agg[k] || { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0 }; f(x); };
+  md.raw.forEach(r => {
+    if (r.date < from || r.date > to) return;
+    const f = x => { x.spend += r.spend; x.msgs += r.msgs; };
+    add('c|' + r.campaign_id, f);
+    if (r.adset_id) { add('s|' + r.adset_id, f); (kids['c|' + r.campaign_id] = kids['c|' + r.campaign_id] || {})[r.adset_id] = true; }
+    if (r.ad_id) { add('a|' + r.ad_id, f); (kids['s|' + r.adset_id] = kids['s|' + r.adset_id] || {})[r.ad_id] = true; }
+  });
+  orders.forEach(o => {
+    if (o.key < from || o.key > to || o.cancelled) return;
+    if ((o.final === MSG.SRC.MSG || o.final === MSG.SRC.CONV) && o.campaign_id) {
+      const f = x => { x.orders += 1; x.rev += num_(o.total); };
+      add('c|' + o.campaign_id, f);
+      if (o.adset_id) add('s|' + o.adset_id, f);
+      if (o.ad_id) add('a|' + o.ad_id, f);
+    } else if ((o.final === MSG.SRC.PEND || o.final === MSG.SRC.NOMOD) && o.suggested) add('c|' + o.suggested, x => { x.pending += 1; });
+  });
+  return { agg: agg, kids: kids };
+}
+
+function renderCampaigns_(md, orders) {
+  const C = MSG.C, W = CAMPS.W, g = newGrid_(W), today = todayKey_(), sh = ensureTab_(MSG.T.CAMPS);
+  let period = sh.getLastRow() >= CAMPS.PERIOD_ROW ? String(sh.getRange(CAMPS.PERIOD_ROW, CAMPS.PERIOD_COL).getValue()).trim() : '';
+  if (MSG.PERIODS.indexOf(period) < 0) period = 'This month';
+  const pr = periodRange_(period, today), from = pr[0], to = pr[1], A = campaignAgg_(md, orders, from, to), agg = A.agg;
+  const z = { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0 }, get = k => agg[k] || z, name = id => campaignName_(md, id);
+
+  // --- header
+  g.set(1, 1, 'CHANCE — MESSAGES CAMPAIGNS', { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
+  g.fill(1, 2, W - 1, { bg: C.DARK }); g.merge(1, 1, 1, W); g.big.push([1, 1, 1, 14]);
+  g.set(2, 1, 'Breakdown', { bg: C.LAB, b: 'bold' });
+  g.set(2, 2, period, { bg: C.BLUE, b: 'bold' });
+  g.dv.push([2, 2, MSG.PERIODS, false]);
+  g.set(2, 3, 'Last Update', { bg: C.LAB, b: 'bold' });
+  g.set(2, 4, getStatus_('LAST') || '—', {}); g.merge(2, 4, 1, 3);
+  g.set(2, 8, 'NEW (أصفر) = كامبين طالعة النهارده   ·   ' + shortDate_(from) + (from === to ? '' : ' → ' + shortDate_(to)), { bg: C.YEL, b: 'bold', al: 'center' });
+  g.fill(2, 9, W - 8, { bg: C.YEL }); g.merge(2, 8, 1, W - 7);
+
+  // --- campaigns of the messages accounts that spent
+  const camps = md.ent.filter(e => e.level === 'campaign' && e.kind === 'msg' && (get('c|' + e.id).spend > 0 || get('c|' + e.id).msgs > 0))
+    .sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : get('c|' + b.id).spend - get('c|' + a.id).spend));
+  const tot = camps.reduce((t, e) => { const x = get('c|' + e.id); t.spend += x.spend; t.msgs += x.msgs; t.orders += x.orders; t.rev += x.rev; t.pending += x.pending; return t; },
+    { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0 });
+  const avgCpm = div_(tot.spend, tot.msgs), avgCpo = div_(tot.spend, tot.orders);
+  const inRange = orders.filter(o => o.key >= from && o.key <= to && !o.cancelled);
+  const notReviewed = orders.filter(needsReview_).length;
+
+  // --- KPI cards
+  const cards = [['SPEND', tot.spend, MSG.NF.MONEY, 1, 2], ['MESSAGES', tot.msgs, MSG.NF.MONEY, 3, 1], ['COST / MSG', avgCpm, MSG.NF.COST, 4, 2],
+    ['MANUAL ORDERS', inRange.length, MSG.NF.INT, 6, 2], ['FROM MSG CAMPAIGNS', tot.orders, MSG.NF.INT, 8, 2], ['COST / ORDER', avgCpo, MSG.NF.MONEY, 10, 1],
+    ['MSG → ORDER', div_(tot.orders, tot.msgs), MSG.NF.PCT, 11, 2], ['NOT REVIEWED', notReviewed, MSG.NF.INT, 13, 2]];
+  cards.forEach(k => {
+    g.set(4, k[3], k[0], { bg: C.LAB, b: 'bold', al: 'center' }); g.fill(4, k[3] + 1, k[4] - 1, { bg: C.LAB }); g.merge(4, k[3], 1, k[4]);
+    g.set(5, k[3], k[1] === '' ? '—' : k[1], { b: 'bold', al: 'center', nf: k[2], bg: k[0] === 'NOT REVIEWED' && k[1] ? C.YEL : null });
+    g.merge(5, k[3], 1, k[4]); g.big.push([5, k[3], k[4], 18]);
+  });
+
+  // --- running message campaigns
+  let r = 7;
+  g.set(r, 1, 'RUNNING MESSAGE CAMPAIGNS', { bg: C.SEC, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: C.SEC }); g.merge(r, 1, 1, W);
+  r++;
+  ['Ad Code', 'Campaign  ›  Ad set  ›  Ad', 'ID', 'Start Date', 'Days', 'Spend', 'Msgs', 'Cost / Msg', 'Orders ✔', 'Pending', 'Msg → Order',
+    'Cost / Order', 'ROAS', 'Status'].forEach((h, i) => g.set(r, i + 1, h, thSt_()));
+  r++;
+  const line = (lvl, e, x, isNew) => {
+    const bg = isNew ? C.YEL : lvl === 0 ? null : lvl === 1 ? '#f8fafd' : null, pre = ['', '↳ ', '      ↳ '][lvl];
+    const cpm = div_(x.spend, x.msgs), cpo = div_(x.spend, x.orders);
+    const good = (v, avg) => (lvl || v === '' || avg === '' ? bg : v <= avg ? C.GREEN : C.RED);
+    const cells = [
+      [lvl === 2 ? e.code : '', { al: 'center', b: 'bold', fc: C.LINK }], [pre + e.name + (isNew ? '   NEW' : ''), { b: lvl === 0 ? 'bold' : 'normal' }],
+      [e.id, { al: 'center', nf: '@', fc: '#555555' }], [shortDate_(e.start), { al: 'center' }], [e.start ? daysBetween_(e.start, today) : '', { al: 'center' }],
+      [x.spend, { nf: MSG.NF.MONEY, b: lvl === 0 ? 'bold' : 'normal' }], [x.msgs, { nf: MSG.NF.MONEY }], [cpm === '' ? '—' : cpm, { nf: MSG.NF.COST, bg: good(cpm, avgCpm) }],
+      [x.orders, { b: 'bold' }], [x.pending || '', { bg: x.pending ? C.YEL : bg }], [x.msgs ? x.orders / x.msgs : '—', { nf: MSG.NF.PCT }],
+      [cpo === '' ? '—' : cpo, { nf: MSG.NF.MONEY, bg: good(cpo, avgCpo) }], [x.spend && x.rev ? x.rev / x.spend : '—', { nf: MSG.NF.RATIO }],
+      [statusText_(e.status), { al: 'center', fc: /ACTIVE/.test(e.status) && !/_/.test(e.status) ? C.FINAL : C.MUTED, b: 'bold' }]
+    ];
+    cells.forEach((v, c) => g.set(r, c + 1, v[0], Object.assign({ bg: bg }, v[1], v[1].bg !== undefined ? { bg: v[1].bg } : {})));
+    r++;
+  };
+  camps.forEach(c => {
+    line(0, c, get('c|' + c.id), c.start === today);
+    const first = r;
+    const sets = Object.keys(A.kids['c|' + c.id] || {}).sort((a, b) => get('s|' + b).spend - get('s|' + a).spend);
+    sets.forEach(sid => {
+      const se = md.byId[sid] || { id: sid, name: sid, start: '', status: '' };
+      line(1, se, get('s|' + sid), false);
+      const adFirst = r;
+      Object.keys(A.kids['s|' + sid] || {}).sort((a, b) => get('a|' + b).spend - get('a|' + a).spend).forEach(aid => {
+        line(2, md.byId[aid] || { id: aid, name: aid, start: '', status: '', code: '' }, get('a|' + aid), false);
+      });
+      if (r > adFirst) g.groups.push([adFirst, r - adFirst, 2]);
+    });
+    if (r > first) g.groups.push([first, r - first, 1]);
+  });
+  if (!camps.length) { g.set(r, 2, 'مفيش كامبين مسجات صرفت في الفترة دي', { fc: C.MUTED }); r++; }
+  const tb = { bg: C.TOT, b: 'bold' };
+  g.fill(r, 1, W, tb);
+  g.set(r, 2, 'TOTAL — ' + camps.length + ' campaigns', tb);
+  [[6, tot.spend, MSG.NF.MONEY], [7, tot.msgs, MSG.NF.MONEY], [8, avgCpm, MSG.NF.COST], [9, tot.orders, MSG.NF.INT], [10, tot.pending || '', MSG.NF.INT],
+    [11, div_(tot.orders, tot.msgs), MSG.NF.PCT], [12, avgCpo, MSG.NF.MONEY], [13, div_(tot.rev, tot.spend), MSG.NF.RATIO]]
+    .forEach(x => g.set(r, x[0], x[1] === '' ? '—' : x[1], Object.assign({ nf: x[2] }, tb)));
+  r++;
+  const idle = md.ent.filter(e => e.level === 'campaign' && e.kind === 'msg' && e.status === 'ACTIVE' && !(get('c|' + e.id).spend > 0)).length;
+  if (idle) {
+    g.set(r, 1, '▸ ' + idle + ' كامبين تانية حالتها ACTIVE في Meta بس ماصرفتش في الفترة دي، فمش محسوبة شغالة', { fc: C.MUTED, al: 'right', bg: C.NOTE });
+    g.fill(r, 2, W - 1, { bg: C.NOTE }); g.merge(r, 1, 1, W); r++;
+  }
+
+  // --- conversion ads that bring messages
+  r++;
+  g.set(r, 1, 'CONVERSION ADS THAT ALSO BRING MESSAGES  (Sales accounts)', { bg: C.CONV, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: C.CONV }); g.merge(r, 1, 1, W);
+  r++;
+  ['', 'Campaign', 'ID', 'Start Date', 'Days', 'Spend', 'Msgs', '', 'Orders ✔', 'Pending', 'Msg → Order', '', '', 'Status'].forEach((h, i) => g.set(r, i + 1, h, thSt_()));
+  r++;
+  const conv = md.ent.filter(e => e.level === 'campaign' && e.kind === 'sales' && get('c|' + e.id).msgs > 0)
+    .sort((a, b) => get('c|' + b.id).msgs - get('c|' + a.id).msgs);
+  const ctot = { spend: 0, msgs: 0, orders: 0, pending: 0 };
+  conv.forEach((e, i) => {
+    const x = get('c|' + e.id);
+    ctot.spend += x.spend; ctot.msgs += x.msgs; ctot.orders += x.orders; ctot.pending += x.pending;
+    if (i >= CAMPS.MAX_CONV) return;
+    [[2, e.name, {}], [3, e.id, { al: 'center', nf: '@', fc: '#555555' }], [4, shortDate_(e.start), { al: 'center' }], [5, e.start ? daysBetween_(e.start, today) : '', { al: 'center' }],
+      [6, x.spend, { nf: MSG.NF.MONEY }], [7, x.msgs, { nf: MSG.NF.MONEY }], [9, x.orders, { b: 'bold' }], [10, x.pending || '', { bg: x.pending ? C.YEL : null }],
+      [11, x.orders / x.msgs, { nf: MSG.NF.PCT }], [14, statusText_(e.status), { al: 'center', b: 'bold', fc: e.status === 'ACTIVE' ? C.FINAL : C.MUTED }]]
+      .forEach(v => g.set(r, v[0], v[1], v[2]));
+    r++;
+  });
+  if (conv.length > CAMPS.MAX_CONV) {
+    g.set(r, 2, '+ ' + (conv.length - CAMPS.MAX_CONV) + ' campaigns more', { fc: C.MUTED }); r++;
+  }
+  g.fill(r, 1, W, tb);
+  g.set(r, 2, 'TOTAL — conversion ads', tb);
+  [[6, ctot.spend, MSG.NF.MONEY], [7, ctot.msgs, MSG.NF.MONEY], [9, ctot.orders, MSG.NF.INT], [10, ctot.pending || '', MSG.NF.INT],
+    [11, div_(ctot.orders, ctot.msgs), MSG.NF.PCT]].forEach(x => g.set(r, x[0], x[1] === '' ? '—' : x[1], Object.assign({ nf: x[2] }, tb)));
+  r += 2;
+
+  // --- other sources
+  g.set(r, 1, 'ALL MANUAL ORDERS BY SOURCE', { bg: C.GRAYSEC, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: C.GRAYSEC }); g.merge(r, 1, 1, W);
+  r++;
+  g.set(r, 2, 'Source', thSt_()); g.set(r, 9, 'Orders', thSt_()); g.set(r, 11, 'Share', thSt_());
+  [1, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14].forEach(c => g.set(r, c, '', thSt_()));
+  r++;
+  [MSG.SRC.MSG, MSG.SRC.CONV, MSG.SRC.ORG, MSG.SRC.WEB, MSG.SRC.FOLLOW, MSG.SRC.PEND, MSG.SRC.NOMOD, MSG.SRC.OTHER].forEach(s => {
+    const n = inRange.filter(o => o.final === s).length;
+    if (!n && s !== MSG.SRC.ORG) return;
+    g.set(r, 2, s, { b: 'bold', bg: s === MSG.SRC.PEND ? C.YEL : null });
+    g.set(r, 9, n, { b: 'bold' });
+    g.set(r, 11, div_(n, inRange.length), { nf: MSG.NF.PCT });
+    r++;
+  });
+
+  writeGrid_(sh, g);
+  sh.setFrozenRows(2);
+  [60, 360, 150, 84, 50, 80, 64, 70, 70, 64, 74, 80, 60, 100].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+}
+function statusText_(s) {
+  const t = String(s || '');
+  if (t === 'ACTIVE') return '● ACTIVE';
+  return t ? t.replace(/_/g, ' ') : '';
+}
+
+/* ======== 08_plan.gs ======== */
+/*
+ * Monthly Plan: the budget of the month, its weekly split, and the tests / campaigns planned.
+ * You type the yellow cells (budget, weekly plan) and the plan rows (product, type, budget / day, start, linked campaign,
+ * result, notes). The gray columns and the actual numbers are filled by every update. The layout is drawn once, so what
+ * you type is never wiped.
+ */
+const PLAN = { FIRST: 16, ROWS: 40, W: 12, WEEK_COLS: [3, 5, 7, 9, 11], TYPES: ['Messages', 'Conversion', 'Setup'],
+  RESULTS: ['⏳ RUNNING', '✅ WINNER', '❌ LOSER', 'PLANNED'] };
+
+function setupPlan_() {
+  const sh = ensureTab_(MSG.T.PLAN);
+  if (String(sh.getRange(1, 1).getValue()).trim()) return sh; // already drawn: keep what's typed
+  const C = MSG.C, g = newGrid_(PLAN.W), lab = { bg: C.LAB, b: 'bold' }, inp = { bg: C.YEL, b: 'bold', nf: MSG.NF.MONEY };
+  g.set(1, 1, 'MESSAGES PLAN', { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' }); g.fill(1, 2, PLAN.W - 1, { bg: C.DARK }); g.merge(1, 1, 1, PLAN.W);
+  g.big.push([1, 1, 1, 14]);
+  g.set(2, 1, 'اكتب البلان أول الشهر في الخانات الصفرا والصفوف تحت. الأعمدة الرمادي والأرقام الفعلية بتتملي لوحدها. أول الشهر الجديد: اعمل نسخة من التاب ده (Duplicate) للأرشيف وامسح الصفوف.',
+    { bg: C.HINT, al: 'right', wr: true });
+  g.fill(2, 2, PLAN.W - 1, { bg: C.HINT }); g.merge(2, 1, 1, PLAN.W);
+  g.set(4, 1, 'BUDGET', { bg: C.SEC, fc: '#ffffff', b: 'bold' }); g.fill(4, 2, PLAN.W - 1, { bg: C.SEC }); g.merge(4, 1, 1, PLAN.W);
+  [[5, 1, 'Planned budget'], [5, 4, 'Days passed'], [5, 7, 'Daily avg (plan)'], [5, 10, 'Remaining / day'],
+    [6, 1, 'Spent so far'], [6, 4, 'Spent %'], [6, 7, 'Actual / day'], [7, 1, 'Pace']].forEach(x => { g.set(x[0], x[1], x[2], lab); g.set(x[0], x[1] + 1, '', lab); g.merge(x[0], x[1], 1, 2); });
+  g.set(5, 3, '', inp);
+  g.merge(7, 3, 1, PLAN.W - 2);
+  g.set(9, 1, 'WEEKLY SPLIT', { bg: '#4b5563', fc: '#ffffff', b: 'bold' }); g.fill(9, 2, PLAN.W - 1, { bg: '#4b5563' }); g.merge(9, 1, 1, PLAN.W);
+  g.set(10, 1, '', thSt_()); g.set(10, 2, 'Week', thSt_());
+  g.set(11, 2, 'Planned', lab); g.set(12, 2, 'Actual', lab);
+  PLAN.WEEK_COLS.forEach(c => {
+    g.set(10, c, '', thSt_()); g.set(10, c + 1, '', thSt_()); g.merge(10, c, 1, 2);
+    g.set(11, c, '', inp); g.set(11, c + 1, '', inp); g.merge(11, c, 1, 2);
+    g.set(12, c, '', { nf: MSG.NF.MONEY }); g.merge(12, c, 1, 2);
+  });
+  g.set(14, 1, 'TESTS & CAMPAIGNS PLAN', { bg: C.SEC, fc: '#ffffff', b: 'bold' }); g.fill(14, 2, PLAN.W - 1, { bg: C.SEC }); g.merge(14, 1, 1, PLAN.W);
+  ['#', 'Product', 'Type', 'Budget / day', 'Start', 'Linked Campaign', 'Spend', 'Cost / Msg', 'Orders', 'Cost / Order', 'Result', 'Decision / Notes']
+    .forEach((h, i) => g.set(15, i + 1, h, thSt_(i >= 6 && i <= 9 ? '#6b7280' : MSG.C.TH)));
+  for (let i = 0; i < PLAN.ROWS; i++) {
+    const r = PLAN.FIRST + i;
+    g.set(r, 1, i + 1, { al: 'center', b: 'bold' });
+    g.set(r, 4, '', { nf: MSG.NF.MONEY }); g.set(r, 5, '', { nf: 'dd-MMM', al: 'center' });
+    [7, 8, 9, 10].forEach(c => g.set(r, c, '', { bg: C.LAB, nf: c === 8 ? MSG.NF.COST : MSG.NF.MONEY }));
+    g.set(r, 11, '', { al: 'center' });
+  }
+  g.dv.push([PLAN.FIRST, 3, PLAN.TYPES, true, PLAN.ROWS]);
+  g.dv.push([PLAN.FIRST, 11, PLAN.RESULTS, true, PLAN.ROWS]);
+  writeGrid_(sh, g);
+  sh.setFrozenRows(2);
+  [34, 230, 100, 84, 80, 300, 80, 74, 64, 84, 110, 240].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  return sh;
+}
+
+/* Fills the actual numbers. */
+function renderPlan_(md, orders) {
+  const sh = setupPlan_(), C = MSG.C, today = todayKey_(), m0 = monthStart_(today), dim = daysInMonth_(today), day = Number(today.slice(8, 10));
+  const monthName = Utilities.formatDate(keyToDate_(today), 'UTC', 'MMMM yyyy');
+  sh.getRange(1, 1).setValue('MESSAGES PLAN — ' + monthName.toUpperCase());
+  const spentOn = (from, to, cid) => md.raw.reduce((t, r) => (r.date >= from && r.date <= to && (cid ? r.campaign_id === cid : r.kind === 'msg') ? t + r.spend : t), 0);
+  const budget = num_(sh.getRange(5, 3).getValue()), spent = spentOn(m0, today);
+  const leftDays = dim - day;
+  sh.getRange(5, 6).setValue(day + ' / ' + dim + '  (' + Math.round(day / dim * 100) + '%)');
+  sh.getRange(5, 9).setValue(budget ? budget / dim : '').setNumberFormat(MSG.NF.MONEY);
+  sh.getRange(5, 12).setValue(budget && leftDays > 0 ? Math.max(0, budget - spent) / leftDays : '').setNumberFormat(MSG.NF.MONEY);
+  sh.getRange(6, 3).setValue(spent).setNumberFormat(MSG.NF.MONEY);
+  const pct = budget ? spent / budget : '', time = day / dim;
+  sh.getRange(6, 6).setValue(pct).setNumberFormat(MSG.NF.PCT).setBackground(pct === '' ? null : pct < time - 0.1 || pct > time + 0.1 ? C.RED : C.GREEN);
+  sh.getRange(6, 9).setValue(spent / day).setNumberFormat(MSG.NF.MONEY);
+  let pace = 'اكتب الميزانية في الخانة الصفرا', bg = C.LAB;
+  if (budget) {
+    const p = Math.round(pct * 100) + '% من الميزانية في ' + Math.round(time * 100) + '% من الشهر';
+    if (pct < time - 0.1) { pace = '⚠️ الصرف أبطأ من البلان: ' + p; bg = C.RED; }
+    else if (pct > time + 0.1) { pace = '⚠️ الصرف أسرع من البلان: ' + p; bg = C.RED; }
+    else { pace = '✓ ماشي على البلان: ' + p; bg = C.GREEN; }
+  }
+  sh.getRange(7, 3).setValue(pace).setBackground(bg).setFontWeight('bold').setHorizontalAlignment('right');
+  // weeks: 1–7, 8–14, 15–21, 22–28, 29–end
+  PLAN.WEEK_COLS.forEach((c, i) => {
+    const a = i * 7 + 1, b = i === 4 ? dim : a + 6;
+    sh.getRange(10, c).setValue('W' + (i + 1) + '  ' + a + '–' + b);
+    if (a > dim) { sh.getRange(12, c).setValue(''); return; }
+    const from = m0.slice(0, 8) + ('0' + a).slice(-2), to = m0.slice(0, 8) + ('0' + b).slice(-2);
+    if (from > today) { sh.getRange(12, c).setValue('').setBackground(C.LAB); return; }
+    const s = spentOn(from, to < today ? to : today), plan = num_(sh.getRange(11, c).getValue());
+    sh.getRange(12, c).setValue(s).setNumberFormat(MSG.NF.MONEY).setBackground(plan ? (s > plan * 1.1 || (to <= today && s < plan * 0.9) ? C.RED : C.GREEN) : null);
+  });
+  // plan rows
+  const rows = sh.getRange(PLAN.FIRST, 1, PLAN.ROWS, PLAN.W).getValues(), shown = sh.getRange(PLAN.FIRST, 6, PLAN.ROWS, 1).getDisplayValues();
+  const out = rows.map((r, i) => {
+    const m = String(shown[i][0]).match(/(\d{12,20})\s*$/);
+    if (!m) return ['', '', '', ''];
+    const cid = m[1], start = anyToKey_(r[4]), from = start && start > m0 ? start : m0;
+    let sp = 0, ms = 0;
+    md.raw.forEach(x => { if (x.campaign_id === cid && x.date >= from && x.date <= today) { sp += x.spend; ms += x.msgs; } });
+    const n = orders.filter(o => o.campaign_id === cid && !o.cancelled && o.key >= from && o.key <= today &&
+      (o.final === MSG.SRC.MSG || o.final === MSG.SRC.CONV)).length;
+    return [sp, ms ? sp / ms : '—', n, n ? sp / n : '—'];
+  });
+  sh.getRange(PLAN.FIRST, 7, PLAN.ROWS, 4).setValues(out);
+  // the campaigns to link: this month's, messages ones first
+  const spend = {};
+  md.raw.forEach(x => { if (x.date >= shiftKey_(today, -30) && x.spend > 0) spend[x.campaign_id] = (spend[x.campaign_id] || 0) + x.spend; });
+  const labels = Object.keys(spend).sort((a, b) => (kindOf_(md, a) === kindOf_(md, b) ? spend[b] - spend[a] : kindOf_(md, a) === 'msg' ? -1 : 1))
+    .map(id => campaignLabel_(md, id));
+  if (labels.length) {
+    sh.getRange(PLAN.FIRST, 6, PLAN.ROWS, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(labels.slice(0, 500), true).setAllowInvalid(true).build());
+  }
+}
+
+/* ======== 09_analysis.gs ======== */
+/*
+ * Msg Analysis (last 30 days): campaign ranking with what to do next, the daily messages and cost per message, and the
+ * manual orders by source week by week, each table with its chart.
+ */
+const ANALYSIS = { W: 10, DAYS: 30 };
+
+/*
+ * What to do with a campaign, against the average of the messages campaigns:
+ * TOO EARLY (under 3 days or 30 messages), STOP (cost / order twice the average, or no order after 3 average orders'
+ * spend), SCALE (cheaper orders and normal messages), FIX CREATIVE (messages 25% dearer), FIX FUNNEL (cheap messages
+ * that don't close), else KEEP.
+ */
+function verdict_(x, avg) {
+  if (x.days < 3 || x.msgs < 30) return 'TOO EARLY';
+  const cpm = x.spend / x.msgs, conv = x.orders / x.msgs, cpo = x.orders ? x.spend / x.orders : Infinity;
+  if ((x.orders && avg.cpo && cpo >= 2 * avg.cpo) || (!x.orders && avg.cpo && x.spend >= 3 * avg.cpo)) return 'STOP';
+  if (avg.cpo && cpo <= 0.9 * avg.cpo && cpm <= 1.1 * avg.cpm) return 'SCALE';
+  if (cpm > 1.25 * avg.cpm) return 'FIX CREATIVE';
+  if (cpm <= avg.cpm && conv < 0.8 * avg.conv) return 'FIX FUNNEL';
+  return 'KEEP';
+}
+
+function renderAnalysis_(md, orders) {
+  const C = MSG.C, W = ANALYSIS.W, g = newGrid_(W), today = todayKey_(), from = shiftKey_(today, -(ANALYSIS.DAYS - 1));
+  const A = campaignAgg_(md, orders, from, today), get = k => A.agg[k] || { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0 };
+  g.set(1, 1, 'MESSAGES ANALYSIS — last ' + ANALYSIS.DAYS + ' days', { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
+  g.fill(1, 2, W - 1, { bg: C.DARK }); g.merge(1, 1, 1, W); g.big.push([1, 1, 1, 14]);
+  g.set(2, 1, shortDate_(from) + ' → ' + shortDate_(today) + '   ·   الألوان مقارنة بمتوسط كامبينات المسجات', { fc: C.MUTED });
+  g.merge(2, 1, 1, W);
+
+  // ranking
+  const camps = md.ent.filter(e => e.level === 'campaign' && e.kind === 'msg' && get('c|' + e.id).spend > 0)
+    .sort((a, b) => get('c|' + b.id).spend - get('c|' + a.id).spend);
+  const t = camps.reduce((s, e) => { const x = get('c|' + e.id); s.spend += x.spend; s.msgs += x.msgs; s.orders += x.orders; return s; }, { spend: 0, msgs: 0, orders: 0 });
+  const avg = { cpm: t.msgs ? t.spend / t.msgs : 0, conv: t.msgs ? t.orders / t.msgs : 0, cpo: t.orders ? t.spend / t.orders : 0 };
+  let r = 4;
+  g.set(r, 1, 'CAMPAIGN RANKING — what to do next', { bg: C.SEC, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: C.SEC }); g.merge(r, 1, 1, W);
+  r++;
+  ['Campaign', 'Campaign ID', 'Best Ad (code)', 'Spend', 'Msgs', 'Cost / Msg', 'Msg → Order', 'Cost / Order', 'Days to 1st order', 'Verdict']
+    .forEach((h, i) => g.set(r, i + 1, h, thSt_()));
+  r++;
+  const VCOL = { 'SCALE': C.GREEN, 'KEEP': C.BLUE, 'FIX FUNNEL': C.YEL, 'FIX CREATIVE': C.YEL, 'STOP': C.RED, 'TOO EARLY': C.LAB };
+  camps.forEach(e => {
+    const x = get('c|' + e.id), mine = orders.filter(o => o.campaign_id === e.id && !o.cancelled && (o.final === MSG.SRC.MSG || o.final === MSG.SRC.CONV));
+    const byCode = {};
+    mine.forEach(o => { if (o.adCode) byCode[o.adCode] = (byCode[o.adCode] || 0) + 1; });
+    let best = Object.keys(byCode).sort((a, b) => byCode[b] - byCode[a])[0] || '';
+    if (!best) {
+      const ads = md.ent.filter(a => a.level === 'ad' && a.campaign_id === e.id && a.code).sort((a, b) => get('a|' + b.id).msgs - get('a|' + a.id).msgs);
+      best = ads.length && get('a|' + ads[0].id).msgs ? ads[0].code : '—';
+    }
+    const first = mine.map(o => o.key).sort()[0], days = e.start ? daysBetween_(e.start, today) : 99;
+    const cpm = div_(x.spend, x.msgs), conv = div_(x.orders, x.msgs), cpo = div_(x.spend, x.orders), v = verdict_(Object.assign({ days: days }, x), avg);
+    [[e.name, { b: 'bold' }], [e.id, { al: 'center', nf: '@', fc: '#555555' }], [best, { al: 'center', b: 'bold', fc: C.LINK }],
+      [x.spend, { nf: MSG.NF.MONEY }], [x.msgs, { nf: MSG.NF.MONEY }],
+      [cpm === '' ? '—' : cpm, { nf: MSG.NF.COST, bg: cpm === '' ? null : cpm <= avg.cpm ? C.GREEN : C.RED }],
+      [conv === '' ? '—' : conv, { nf: MSG.NF.PCT, bg: conv === '' ? null : conv >= avg.conv ? C.GREEN : C.RED }],
+      [cpo === '' ? '—' : cpo, { nf: MSG.NF.MONEY, bg: cpo === '' || !avg.cpo ? null : cpo <= avg.cpo ? C.GREEN : C.RED }],
+      [first && e.start ? Math.max(0, daysBetween_(e.start, first)) : '—', { al: 'center' }], [v, { al: 'center', b: 'bold', bg: VCOL[v] }]]
+      .forEach((c, i) => g.set(r, i + 1, c[0], c[1]));
+    r++;
+  });
+  g.set(r, 1, 'SCALE = أوردرات أرخص من المتوسط · FIX FUNNEL = مسجات رخيصة بس قليل منها بيتقفل، يعني المشكلة في الرد · FIX CREATIVE = المسجات نفسها غالية · STOP = تكلفة الأوردر ضعف المتوسط أو مفيش أوردرات · TOO EARLY = أقل من 3 أيام أو 30 مسج',
+    { fc: C.MUTED, wr: true, al: 'right' });
+  g.merge(r, 1, 1, W);
+  r += 2;
+
+  // daily
+  const dailyTop = r;
+  g.set(r, 1, 'DAILY — messages campaigns', { bg: C.SEC, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, 5, { bg: C.SEC }); g.merge(r, 1, 1, 6);
+  r++;
+  ['Date', 'Spend', 'Msgs', 'Cost / Msg', 'Orders', 'Cost / Order'].forEach((h, i) => g.set(r, i + 1, h, thSt_()));
+  const dailyHead = r;
+  r++;
+  for (let i = ANALYSIS.DAYS - 1; i >= 0; i--) {
+    const d = shiftKey_(today, -i);
+    let sp = 0, ms = 0;
+    md.raw.forEach(x => { if (x.date === d && x.kind === 'msg') { sp += x.spend; ms += x.msgs; } });
+    const n = orders.filter(o => o.key === d && !o.cancelled && o.final === MSG.SRC.MSG).length;
+    [[Utilities.formatDate(keyToDate_(d), 'UTC', 'dd-MMM'), { al: 'center', nf: '@' }], [sp, { nf: MSG.NF.MONEY }], [ms, { nf: MSG.NF.MONEY }],
+      [ms ? sp / ms : 0, { nf: MSG.NF.COST }], [n, {}], [n ? sp / n : 0, { nf: MSG.NF.MONEY }]].forEach((c, j) => g.set(r, j + 1, c[0], c[1]));
+    r++;
+  }
+  const dailyEnd = r - 1;
+  r++;
+
+  // weekly by source
+  const SRCS = [MSG.SRC.MSG, MSG.SRC.CONV, MSG.SRC.ORG, MSG.SRC.WEB, MSG.SRC.FOLLOW, MSG.SRC.PEND, MSG.SRC.OTHER];
+  g.set(r, 1, 'MANUAL ORDERS BY SOURCE — per week', { bg: C.SEC, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, SRCS.length, { bg: C.SEC }); g.merge(r, 1, 1, SRCS.length + 1);
+  r++;
+  ['Week'].concat(SRCS).forEach((h, i) => g.set(r, i + 1, h, thSt_()));
+  const weekHead = r;
+  r++;
+  for (let w = 4; w >= 0; w--) {
+    const a = shiftKey_(today, -(w * 7 + 6)), b = shiftKey_(today, -w * 7);
+    g.set(r, 1, Utilities.formatDate(keyToDate_(a), 'UTC', 'dd-MMM') + ' → ' + Utilities.formatDate(keyToDate_(b), 'UTC', 'dd-MMM'), { nf: '@' });
+    SRCS.forEach((s, i) => g.set(r, i + 2, orders.filter(o => o.key >= a && o.key <= b && !o.cancelled &&
+      (o.final === s || (s === MSG.SRC.PEND && o.final === MSG.SRC.NOMOD))).length, {}));
+    r++;
+  }
+  const weekEnd = r - 1;
+
+  const sh = ensureTab_(MSG.T.ANALYSIS);
+  writeGrid_(sh, g);
+  [320, 150, 110, 90, 80, 90, 90, 90, 100, 110].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  // charts (drawn again every update)
+  if (typeof Charts === 'undefined') return;
+  sh.getCharts().forEach(c => sh.removeChart(c));
+  sh.insertChart(sh.newChart().setChartType(Charts.ChartType.COMBO)
+    .addRange(sh.getRange(dailyHead, 1, dailyEnd - dailyHead + 1, 1)).addRange(sh.getRange(dailyHead, 3, dailyEnd - dailyHead + 1, 2))
+    .setOption('title', 'Daily messages & cost per message').setOption('seriesType', 'bars')
+    .setOption('series', { 0: { type: 'bars', targetAxisIndex: 0, color: '#93b4f5' }, 1: { type: 'line', targetAxisIndex: 1, color: '#e37400' } })
+    .setOption('width', 760).setOption('height', 320).setPosition(dailyTop, 8, 0, 0).build());
+  sh.insertChart(sh.newChart().setChartType(Charts.ChartType.COLUMN).addRange(sh.getRange(weekHead, 1, weekEnd - weekHead + 1, SRCS.length + 1))
+    .setOption('title', 'Manual orders by source — per week').setOption('isStacked', true)
+    .setOption('colors', ['#1d4ed8', '#0f766e', '#f9ab00', '#34a853', '#9aa0a6', '#f4cccc', '#d7aefb'])
+    .setOption('width', 760).setOption('height', 320).setPosition(weekHead, SRCS.length + 3, 0, 0).build());
+}
+
+/* ======== 10_menu.gs ======== */
+/* Menu, first setup, the hourly update, and redrawing Msg Campaigns when the period changes. */
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('💬 Messages Sheet')
+    .addItem('🔄 تحديث دلوقتي', 'msgUpdateNow')
+    .addItem('🔑 ربط توكن Meta', 'msgSetToken')
+    .addSeparator()
+    .addItem('⚙️ الإعداد أول مرة (التابات + التحديث كل ساعة)', 'msgSetup')
+    .addToUi();
+}
+
+/* The tabs in their order, Settings filled, the hourly trigger, then a first update. */
+function msgSetup() {
+  ensureSettings_();
+  [MSG.T.CAMPS, MSG.T.REVIEW, MSG.T.PLAN, MSG.T.ANALYSIS, MSG.T.ORDERS].forEach(t => ensureTab_(t));
+  setupPlan_();
+  ensureTab_(MSG.T.RAW, RAW_HEAD, true); ensureTab_(MSG.T.ENT, ENT_HEAD, true);
+  ensureTab_(MSG.T.IDS, IDS_HEAD, true); ensureTab_(MSG.T.LOG, LOG_HEAD, true);
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'msgHourly').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('msgHourly').timeBased().everyHours(1).create();
+  msgUpdateNow();
+}
+
+function msgUpdateNow() {
+  const res = runUpdate_();
+  try { SpreadsheetApp.getUi().alert(res); } catch (e) { /* no UI (trigger) */ }
+}
+function msgHourly() { runUpdate_(); }
+
+/*
+ * One update: decisions from Order Review → Meta → orders (Flow + moderators) → where each came from → every tab.
+ * A part that fails (Meta down, a sheet not shared) is reported and the rest still runs on what's there.
+ */
+function runUpdate_() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return 'في تحديث شغال دلوقتي، استنى دقيقة.';
+  const notes = [];
+  try {
+    CFG_ = null;
+    ensureSettings_();
+    const saved = harvestReview_();
+    if (saved) notes.push('✓ اتحفظ ' + saved + ' مراجعة من Order Review');
+    try { syncMeta_(); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e)); }
+    const since = shiftKey_(todayKey_(), -(MSG.WINDOW - 1));
+    let orders = null;
+    try {
+      const flow = readFlow_(since), mod = readMod_();
+      orders = joinOrders_(flow, mod, since);
+      notes.push('✓ ' + orders.length + ' أوردر مانيوال آخر ' + MSG.WINDOW + ' يوم');
+    } catch (e) { notes.push('✗ الأوردرات: ' + errText_(e)); }
+    let md = metaData_();
+    if (orders) {
+      const ids = [];
+      orders.forEach(o => (String(o.ids || '').match(/\d{12,20}/g) || []).forEach(id => { if (!md.byId[id] && ids.indexOf(id) < 0) ids.push(id); }));
+      try { if (ids.length && resolveIds_(ids, md.byId)) md = metaData_(); } catch (e) { notes.push('✗ IDs: ' + errText_(e)); }
+      const idx = attribIndex_(md), log = readLog_();
+      orders.forEach(o => attribute_(o, md, idx, log));
+      renderOrders_(orders);
+      renderReview_(orders, md);
+    }
+    const shown = readOrdersTab_();
+    setStatus_('LAST', nowText_());
+    renderCampaigns_(md, shown);
+    renderPlan_(md, shown);
+    renderAnalysis_(md, shown);
+    notes.push('✓ التابات اتحدثت ' + nowText_());
+  } catch (e) {
+    notes.push('✗ ' + errText_(e));
+  } finally {
+    lock.releaseLock();
+  }
+  return notes.join('\n');
+}
+
+/* Simple trigger: a new period in Msg Campaigns (B2) redraws that tab from what's already in the sheet. */
+function onEdit(e) {
+  try {
+    const sh = e && e.range && e.range.getSheet();
+    if (!sh || sh.getName() !== MSG.T.CAMPS || e.range.getRow() !== CAMPS.PERIOD_ROW || e.range.getColumn() !== CAMPS.PERIOD_COL) return;
+    renderCampaigns_(metaData_(), readOrdersTab_());
+  } catch (err) { /* the next hourly update redraws it */ }
+}

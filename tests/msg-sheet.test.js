@@ -1,0 +1,307 @@
+/* شيت تتبع المسجات: الكود الجديد في msg-sheet/src على شيت وهمي و Meta وهمية. */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { load } = require('./harness');
+const { FakeSpreadsheet } = require('./fake-google');
+
+const MOD_ID = '15sZE1_MONGOabmEpYzMcGITEYsBLIARYOad3Xy3so4M', FLOW_ID = '15rkiOnnON-nobcGxq1ct5tHnocrvS79f454xkQQg6Ys';
+const A1 = '1354948596094660', A2 = '1980884485605243';
+const C1 = '23861079431450793', S1 = '23861220652650793', AD1 = '23861220652670793', AD2 = '23861220652660793';
+const C2 = '23861257554290793', S2 = '23861257554300793', AD3 = '23861257554310793';
+const C3 = '120250399209600297';
+const MOD_HEAD = ['Date', 'Ref', 'Total', 'Platform', 'Source of Order', 'Moderation', 'final', 'difference', 'delivery staut', 'note', 'Ad. ID', 'كود الإعلان'];
+const FLOW_HEAD = ['Order ID', 'Order Number', 'Customer Name', 'Total Price', 'Created At', 'Products', 'Source Name'];
+
+function builder() {
+  const calls = [];
+  const b = new Proxy({}, { get: (_, k) => (k === 'build' ? () => calls.slice() : (...a) => { calls.push([k, a]); return b; }) });
+  return b;
+}
+
+function env(opt) {
+  const doc = {}, user = { META_TOKEN: 'TOKEN' }, alerts = [], requests = [];
+  const store = o => ({ getProperty: k => (k in o ? o[k] : null), setProperty: (k, v) => { o[k] = String(v); }, deleteProperty: k => { delete o[k]; } });
+  const active = new FakeSpreadsheet('Messages');
+  const mod = new FakeSpreadsheet('new mod version', MOD_ID), flow = new FakeSpreadsheet('Shopify Orders', FLOW_ID);
+  const files = { [MOD_ID]: mod, [FLOW_ID]: flow };
+  let c;
+  const reply = url => {
+    requests.push(url);
+    const acc = (url.match(/act_(\d+)/) || [])[1], today = c.todayKey_();
+    if (/\/insights\?/.test(url)) {
+      const lvl = (url.match(/level=(\w+)/) || [])[1];
+      return { data: (opt.raw || []).filter(r => r.acc === acc && (lvl === 'ad' ? r.ad : !r.ad)).map(r => ({
+        date_start: r.date || today, campaign_id: r.c, adset_id: r.s, ad_id: r.ad, spend: String(r.spend),
+        actions: [{ action_type: 'onsite_conversion.messaging_conversation_started_7d', value: String(r.msgs) }] })) };
+    }
+    const list = (url.match(/act_\d+\/(campaigns|adsets|ads)\?/) || [])[1];
+    if (list) return { data: ((opt.ent || {})[acc + '|' + list] || []) };
+    const obj = (url.match(/\/v[\d.]+\/(\d+)\?/) || [])[1];
+    if (obj && (opt.objects || {})[obj]) {
+      const o = opt.objects[obj];
+      return /metadata=1/.test(url) ? { id: obj, name: o.name, metadata: { type: o.type } } : o;
+    }
+    if (obj) return { error: { code: 100, message: 'Unsupported get request' } };
+    return { id: 'me', name: 'Me' };
+  };
+  const response = url => { const body = reply(url); return { getResponseCode: () => (body.error ? 400 : 200), getContentText: () => JSON.stringify(body) }; };
+  const triggers = [];
+  c = load('msg-sheet', {
+    SpreadsheetApp: {
+      getActive: () => active,
+      openById: id => { if (!files[id]) throw new Error('not found ' + id); return files[id]; },
+      newDataValidation: builder,
+      GroupControlTogglePosition: { BEFORE: 'BEFORE', AFTER: 'AFTER' },
+      getUi: () => ({ alert: m => { alerts.push(m); } }),
+    },
+    PropertiesService: { getDocumentProperties: () => store(doc), getUserProperties: () => store(user) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    UrlFetchApp: { fetch: url => response(url) },
+    Charts: { ChartType: { COLUMN: 'COLUMN', COMBO: 'COMBO' } },
+    ScriptApp: {
+      getProjectTriggers: () => triggers.slice(), deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1),
+      newTrigger: fn => { const b = { timeBased: () => b, everyHours: () => b, create: () => { const t = { getHandlerFunction: () => fn }; triggers.push(t); return t; } }; return b; },
+    },
+  });
+  const today = c.todayKey_(), iso = (d, h) => d + 'T' + String(h).padStart(2, '0') + ':00:00Z';
+  flow.addSheet('orders', [FLOW_HEAD].concat((opt.flow || []).map(f => ['gid://shopify/Order/' + f.ref, ' #' + f.ref, 'x', String(f.total), ' ' + iso(f.date || today, f.h || 10),
+    ' ' + f.products, f.source || ' shopify_draft_order'])));
+  const md = d => { const p = (d || today).split('-'); return Number(p[1]) + '/' + Number(p[2]) + '/' + p[0]; };
+  mod.addSheet('Sheet1', [MOD_HEAD].concat((opt.mod || []).map(m => [md(m.date), m.ref, String(m.total || 500), m.platform || 'Messenger', m.source,
+    (m.who || 'Radwa') + '-500', '500', '', m.status || 'on hold', '', m.ids || '', m.code || ''])));
+  return { c, active, alerts, requests, triggers, today, user, doc };
+}
+
+/* حساب مسجات فيه كامبينتين (واحدة طالعة النهارده) وحساب بيع فيه كامبين بتجيب مسجات. */
+function base(extra) {
+  return Object.assign({
+    ent: {
+      [A1 + '|campaigns']: [{ id: C1, name: 'Message camp Marshmallow puff lip blur | Messages | CBO', start_time: '2026-11-23T09:09:46+0200', effective_status: 'ACTIVE' },
+        { id: C2, name: 'Sheglam Sunspell Freckle & Flush Pen | Messages | ABO', start_time: 'TODAY', effective_status: 'ACTIVE' },
+        { id: '23860000000000001', name: 'Old idle | Messages', start_time: '2026-09-01T09:00:00+0200', effective_status: 'ACTIVE' }],
+      [A1 + '|adsets']: [{ id: S1, name: 'Broad | Women | 18:65 | EG', campaign_id: C1, start_time: '2026-12-01T09:00:00+0200', effective_status: 'ACTIVE' },
+        { id: S2, name: 'Broad', campaign_id: C2, start_time: 'TODAY', effective_status: 'ACTIVE' }],
+      [A1 + '|ads']: [{ id: AD1, name: 'Reels | VoiceOver | M4', campaign_id: C1, adset_id: S1, created_time: '2026-12-01T09:00:00+0200', effective_status: 'ACTIVE' },
+        { id: AD2, name: 'Reels | UGC | M5', campaign_id: C1, adset_id: S1, created_time: '2026-12-01T09:00:00+0200', effective_status: 'ACTIVE' },
+        { id: AD3, name: 'Vid | Influencer review | Hajer | (SP1)', campaign_id: C2, adset_id: S2, created_time: 'TODAY', effective_status: 'ACTIVE' }],
+      [A2 + '|campaigns']: [{ id: C3, name: 'Scaling | Catalog | Sheglam page | CBO', start_time: '2026-10-09T09:00:00+0200', effective_status: 'ACTIVE' }],
+    },
+    raw: [{ acc: A1, c: C1, s: S1, ad: AD1, spend: 100, msgs: 10 }, { acc: A1, c: C1, s: S1, ad: AD2, spend: 50, msgs: 5 },
+      { acc: A1, c: C2, s: S2, ad: AD3, spend: 30, msgs: 3 }, { acc: A2, c: C3, spend: 200, msgs: 4 }],
+    flow: [{ ref: '1001', products: 'Sheglam Marshmallow Puff Lip Blur Pen x1', total: 575, h: 9 },
+      { ref: '1002', products: 'Sheglam Sunspell Freckle & Flush Pen x1', total: 650, h: 10 },
+      { ref: '1003', products: 'Shein Muge Leen Lip Set 12 Pcs x1', total: 890, h: 11 },
+      { ref: '1004', products: 'Sheglam Marshmallow Puff Lip Blur Pen x1', total: 575, h: 12, source: ' 4655075' },
+      { ref: '1005', products: 'Sheglam Marshmallow Puff Lip Blur Pen x2', total: 1150, h: 13 }],
+    mod: [{ ref: '1001', source: 'ad', code: 'M4' }, { ref: '1002', source: 'ad' }, { ref: '1003', source: 'Message from client' },
+      { ref: '1005', source: 'ad', ids: AD1, status: 'cancell bef shipment' }, { ref: '1006', source: 'ad', ids: C3, total: 720 }],
+  }, extra || {});
+}
+/* الحاجات اللي بتاريخ النهارده: TODAY في البيانات → تاريخ النهارده الحقيقي */
+function withToday(opt, today) {
+  const s = JSON.stringify(opt).replace(/"TODAY"/g, JSON.stringify(today + 'T08:00:00+0200'));
+  return JSON.parse(s);
+}
+function run(opt) {
+  const probe = env({});
+  const e = env(withToday(opt, probe.today));
+  e.c.msgSetup();
+  return e;
+}
+const tabRows = (e, name, first) => {
+  const sh = e.active.getSheetByName(name);
+  return sh.getRange(first, 1, Math.max(1, sh.getLastRow() - first + 1), sh.getLastColumn()).getDisplayValues();
+};
+
+test('كود الإعلان من اسمه: (BB1) في الآخر أو آخر جزء بعد |', () => {
+  const { c } = env({});
+  assert.equal(c.adCode_('Vid | Influencer review | Hajerlayth | (BB3)'), 'BB3');
+  assert.equal(c.adCode_('Vid | EGC | Support  (CS2)'), 'CS2');
+  assert.equal(c.adCode_('Reels | VoiceOver | M4'), 'M4');
+  assert.equal(c.adCode_('Broad | Women| 18:65 | EG'), '');
+  assert.equal(c.adCode_('New video 2'), '');
+  assert.equal(c.normCode_(' ad-001 '), 'AD001');
+});
+
+test('مصدر المودريتور: ad / Message from client / Site / follow up', () => {
+  const { c } = env({});
+  assert.equal(c.modSourceKind_('ad'), 'ad');
+  assert.equal(c.modSourceKind_('Ad'), 'ad');
+  assert.equal(c.modSourceKind_('Message from client'), 'Organic');
+  assert.equal(c.modSourceKind_('msg basket'), 'Organic');
+  assert.equal(c.modSourceKind_('Site'), 'Website');
+  assert.equal(c.modSourceKind_('follow up'), 'Follow-up / Upsell');
+  assert.equal(c.modSourceKind_('Upsell'), 'Follow-up / Upsell');
+  assert.equal(c.modSourceKind_('mass flash sale'), 'Other');
+});
+
+test('البريك داون: النهارده وامبارح وآخر 3 و 7 و 14 يوم والشهر ده', () => {
+  const { c } = env({});
+  const p = x => Array.from(c.periodRange_(x, '2026-12-10'));
+  assert.deepEqual(p('Today'), ['2026-12-10', '2026-12-10']);
+  assert.deepEqual(p('Yesterday'), ['2026-12-09', '2026-12-09']);
+  assert.deepEqual(p('Last 3 days'), ['2026-12-08', '2026-12-10']);
+  assert.deepEqual(p('Last 7 days'), ['2026-12-04', '2026-12-10']);
+  assert.deepEqual(p('Last 14 days'), ['2026-11-27', '2026-12-10']);
+  assert.deepEqual(p('This month'), ['2026-12-01', '2026-12-10']);
+});
+
+test('كل أوردر مانيوال بيتنسب: بالكود، بالـ ID، بالأورجانيك، والإعلان من غير ID بيروح للمراجعة', () => {
+  const e = run(base());
+  const rows = tabRows(e, 'Manual Orders', 4), by = {};
+  rows.forEach(r => { by[r[0]] = r; });
+  assert.ok(!by['#1004'], 'أوردر الموقع مش مانيوال');
+  assert.equal(by['#1001'][8], 'Msg campaign');
+  assert.equal(by['#1001'][9], 'M4');
+  assert.equal(by['#1001'][10], AD1, 'كود الإعلان بيجيب الـ Ad ID كامل من غير تقريب');
+  assert.equal(by['#1001'][11], C1);
+  assert.equal(by['#1002'][8], 'Pending review');
+  assert.equal(by['#1002'][14], C2, 'الاقتراح: كامبين نفس المنتج');
+  assert.equal(by['#1003'][8], 'Organic');
+  assert.equal(by['#1005'][15], '1', 'الأوردر الملغي متعلم');
+  assert.equal(by['#1006'][8], 'Conversion ad', 'ID كامبين بيع = إعلان كونفرجن');
+  assert.equal(by['#1006'][11], C3);
+  // المراجعة: أوردر 1002 بس، بالاقتراح HIGH
+  const review = tabRows(e, 'Order Review', 6);
+  assert.equal(review.length, 1);
+  assert.equal(review[0][0], '#1002');
+  assert.equal(review[0][8], 'HIGH');
+  assert.match(review[0][7], /Sunspell/);
+});
+
+test('أوردر draft مش متسجل في شيت المودريتورز: بيروح للمراجعة ومعاه اقتراح', () => {
+  const b = base();
+  b.flow = b.flow.concat([{ ref: '1007', products: 'Sheglam Sunspell Freckle & Flush Pen x1', total: 650, h: 14 }]);
+  const e = run(b);
+  const by = {};
+  tabRows(e, 'Manual Orders', 4).forEach(r => { by[r[0]] = r; });
+  assert.equal(by['#1007'][8], 'Not in mod sheet');
+  assert.equal(by['#1007'][14], C2, 'الاقتراح محفوظ في العمود المخفي');
+  const review = tabRows(e, 'Order Review', 6), r = review.find(x => x[0] === '#1007');
+  assert.ok(r, 'الأوردر ظاهر في Order Review');
+  assert.equal(r[6], 'مش متسجل في شيت المودريتورز');
+  assert.match(r[7], /Sunspell/);
+  assert.equal(review.length, 2);
+});
+
+test('تاب الكامبينات: الكامبين الطالعة النهارده صفرا و NEW، والأد سيتس والإعلانات تحت +', () => {
+  const e = run(base());
+  const sh = e.active.getSheetByName('Msg Campaigns'), rows = tabRows(e, 'Msg Campaigns', 1);
+  const at = name => rows.findIndex(r => r[1].indexOf(name) >= 0) + 1;
+  const sun = at('Sunspell'), marsh = at('Marshmallow');
+  assert.match(rows[sun - 1][1], /NEW$/);
+  assert.equal(sh.attr(sun, 2).bg, '#fff2cc');
+  assert.doesNotMatch(rows[marsh - 1][1], /NEW/);
+  assert.notEqual(sh.attr(marsh, 2).bg, '#fff2cc');
+  assert.equal(rows[marsh - 1][2], C1);
+  assert.equal(rows[marsh - 1][8], '1', 'أوردر 1001 بس: 1005 ملغي');
+  assert.equal(rows[sun - 1][9], '1', 'أوردر 1002 مستني مراجعة على Sunspell');
+  // تحت Marshmallow: الأد سيت (عمق 1) وتحته الإعلانات (عمق 2)
+  assert.equal(sh.getRowGroupDepth(marsh), 0);
+  assert.equal(sh.getRowGroupDepth(marsh + 1), 1);
+  assert.match(rows[marsh][1], /Broad \| Women/);
+  assert.equal(rows[marsh][2], S1);
+  assert.equal(sh.getRowGroupDepth(marsh + 2), 2);
+  assert.equal(rows[marsh + 1][0], 'M4');
+  assert.equal(rows[marsh + 1][2], AD1);
+  assert.equal(sh.groupControl, 'BEFORE');
+  // الكامبين الـ ACTIVE اللي ماصرفتش مش في الجدول
+  assert.equal(at('Old idle'), 0);
+  assert.ok(rows.some(r => /1 كامبين تانية حالتها ACTIVE/.test(r[0])));
+  // كامبين البيع في جدول الكونفرجن بأوردرها
+  const conv = at('Scaling | Catalog');
+  assert.equal(rows[conv - 1][8], '1');
+});
+
+test('تغيير الفترة بيرسم تاب الكامبينات تاني: امبارح مفيش صرف', () => {
+  const e = run(base());
+  const sh = e.active.getSheetByName('Msg Campaigns');
+  sh.getRange(2, 2).setValue('Yesterday');
+  e.c.onEdit({ range: sh.getRange(2, 2) });
+  const rows = tabRows(e, 'Msg Campaigns', 1);
+  assert.equal(rows[1][1], 'Yesterday');
+  assert.ok(rows.some(r => /مفيش كامبين مسجات صرفت/.test(r[1])));
+});
+
+test('✅ في Order Review بيتحفظ والأوردر بيتنسب للكامبين المقترحة', () => {
+  const e = run(base());
+  const sh = e.active.getSheetByName('Order Review');
+  sh.getRange(6, 10).setValue('✅');
+  e.c.msgUpdateNow();
+  const log = e.active.getSheetByName('Review Log').getRange(2, 1, 1, 4).getDisplayValues()[0];
+  assert.equal(log[0], '1002');
+  assert.equal(log[3], C2);
+  const by = {};
+  tabRows(e, 'Manual Orders', 4).forEach(r => { by[r[0]] = r; });
+  assert.equal(by['#1002'][8], 'Msg campaign');
+  assert.equal(by['#1002'][11], C2);
+  assert.match(tabRows(e, 'Order Review', 6)[0][0], /مفيش أوردرات مستنية/);
+});
+
+test('❌ + مصدر تاني من القايمة (Organic أو كامبين تانية)', () => {
+  const e = run(base({ mod: base().mod.concat([{ ref: '1007', source: 'ad' }]), flow: base().flow.concat([{ ref: '1007', products: 'Concealer x1', total: 300, h: 14 }]) }));
+  const sh = e.active.getSheetByName('Order Review'), rows = tabRows(e, 'Order Review', 6);
+  const r1007 = rows.findIndex(r => r[0] === '#1007') + 6, r1002 = rows.findIndex(r => r[0] === '#1002') + 6;
+  sh.getRange(r1007, 10).setValue('❌'); sh.getRange(r1007, 11).setValue('Organic');
+  sh.getRange(r1002, 10).setValue('❌'); sh.getRange(r1002, 11).setValue('Message camp Marshmallow puff lip blur | Messages | CBO  ·  ' + C1);
+  e.c.msgUpdateNow();
+  const by = {};
+  tabRows(e, 'Manual Orders', 4).forEach(r => { by[r[0]] = r; });
+  assert.equal(by['#1007'][8], 'Organic');
+  assert.equal(by['#1002'][11], C1);
+});
+
+test('ID مش في حساب المسجات: بيتسأل من Meta مرة واحدة ويتحفظ في ID Map', () => {
+  const AD9 = '120251700582500299', C9 = '120251700582500297';
+  const e = run(base({ mod: base().mod.concat([{ ref: '1008', source: 'ad', ids: AD9 }]), flow: base().flow.concat([{ ref: '1008', products: 'Powder Balm x1', total: 720 }]),
+    objects: { [AD9]: { type: 'ad', name: 'Powder | Video 1', campaign_id: C9, adset_id: '120251700582500298', account_id: A2 } } }));
+  const by = {};
+  tabRows(e, 'Manual Orders', 4).forEach(r => { by[r[0]] = r; });
+  assert.equal(by['#1008'][8], 'Conversion ad');
+  assert.equal(by['#1008'][11], C9);
+  assert.equal(by['#1008'][10], AD9);
+  const asked = e.requests.filter(u => u.indexOf('/' + AD9 + '?') >= 0).length;
+  e.c.msgUpdateNow();
+  assert.equal(e.requests.filter(u => u.indexOf('/' + AD9 + '?') >= 0).length, asked, 'المرة التانية من ID Map');
+});
+
+test('البلان: الأرقام الفعلية للكامبين المربوطة، والميزانية والصرف', () => {
+  const e = run(base());
+  const sh = e.active.getSheetByName('Monthly Plan');
+  sh.getRange(5, 3).setValue(31000);
+  sh.getRange(16, 2).setValue('Marshmallow');
+  sh.getRange(16, 6).setValue('Message camp Marshmallow puff lip blur | Messages | CBO  ·  ' + C1);
+  e.c.msgUpdateNow();
+  const row = sh.getRange(16, 7, 1, 4).getValues()[0];
+  assert.equal(row[0], 150);
+  assert.equal(row[1], 10);
+  assert.equal(row[2], 1);
+  assert.equal(row[3], 150);
+  assert.equal(sh.getRange(6, 3).getValue(), 180, 'صرف حسابات المسجات بس');
+  assert.equal(sh.getRange(5, 9).getValue(), 1000);
+  assert.equal(sh.getRange(16, 2).getValue(), 'Marshmallow', 'اللي اتكتب بإيد مااتمسحش');
+});
+
+test('التحليل: ترتيب الكامبينات بالـ ID وأحسن كود ورسمتين', () => {
+  const e = run(base());
+  const sh = e.active.getSheetByName('Msg Analysis'), rows = tabRows(e, 'Msg Analysis', 1);
+  const m = rows.find(r => /Marshmallow/.test(r[0]));
+  assert.equal(m[1], C1);
+  assert.equal(m[2], 'M4');
+  assert.equal(sh.getCharts().length, 2);
+});
+
+test('الإعداد: التريجر كل ساعة مرة واحدة بس', () => {
+  const e = run(base());
+  e.c.msgSetup();
+  assert.equal(e.triggers.filter(t => t.getHandlerFunction() === 'msgHourly').length, 1);
+});
+
+test('شيت مش متشاف: الباقي بيكمل والرسالة بتقول إيه اللي وقع', () => {
+  const e = run(base());
+  const set = e.active.getSheetByName('Settings'), rows = set.getRange(2, 1, set.getLastRow() - 1, 1).getValues().map(r => r[0]);
+  set.getRange(rows.indexOf('mod.sheet_url') + 2, 2).setValue('https://docs.google.com/spreadsheets/d/NOPE_NOPE_NOPE_NOPE_NOPE_1/edit');
+  const res = e.c.runUpdate_();
+  assert.match(res, /✗ الأوردرات/);
+  assert.match(res, /✓ التابات اتحدثت/);
+});
