@@ -732,17 +732,17 @@ function anaDrawWatch_(g, r, list) {
 }
 
 /*
- * Today's CHECKLIST, campaign by campaign (44_checklist.gs): under each check (UTMs, Exclude Refused, No Engaged View) every
- * running Meta campaign that fails it, its account, and what's wrong (one thing a line), from the last review.
+ * Today's CHECKLIST, campaign by campaign (44_checklist.gs): under each check (UTMs, Exclude Refused, No Engaged View, Losing)
+ * every running campaign that fails it, its account, and what's wrong (one thing a line), from the last review (Losing: now).
  */
 function anaDrawChecklist_(g, r) {
   const R = ANA.R, saved = checkSaved_(), rows = checkRows_();
-  const items = CHECK_ITEMS.map(it => ({ key: it[0], title: it[1], x: saved && (saved.items || []).find(y => y.key === it[0]), rows: rows[it[0]] || [] }));
+  const items = CHECK_ITEMS.map(it => Object.assign({ key: it[0], title: checkTitle_(it) }, checkNow_(it, saved, rows)));
   let open = null;
   try { open = checkTasks_(); } catch (e) { open = null; }
   const n = items.reduce((s, it) => s + (it.x && !it.x.off ? it.x.bad || 0 : 0), 0) + (open ? open.length : 0);
-  r = anaHead_(g, r, '✅ التشيك ليست (' + n + ')', null, 'كل كامبين شغالة في Meta فيها مشكلة في التشيك ليست بتاع Today، بند بند، والعدد بالكامبين زي Today، وفي الآخر التاسكات اللي ماخلصتش. ' +
-    'الكامبينات بتتراجع لوحدها أول تحديث في اليوم وكل 3 ساعات، والتاسكات مع كل تحديث' + (saved && saved.at ? '، آخر مراجعة ' + saved.at : '، ولسه ماتراجعتش') + '.');
+  r = anaHead_(g, r, '✅ التشيك ليست (' + n + ')', null, 'كل كامبين شغالة فيها مشكلة في التشيك ليست بتاع Today، بند بند، والعدد بالكامبين زي Today، وفي الآخر التاسكات اللي ماخلصتش. ' +
+    'الكامبينات بتتراجع لوحدها أول تحديث في اليوم وكل 3 ساعات، و Losing والتاسكات مع كل تحديث' + (saved && saved.at ? '، آخر مراجعة ' + saved.at : '، ولسه ماتراجعتش') + '.');
   items.forEach(it => {
     const x = it.x, state = !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط: ' + x.off : x.error && !x.bad ? '✗ ماتقراش: ' + x.error
       : x.bad ? '❌ ' + x.bad + ' ' + x.unit + ' من ' + x.total + (x.error ? ' (من المراجعة اللي قبلها، آخر قراية فشلت)' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : '✅ مفيش ' + x.unit + ' شغالة';

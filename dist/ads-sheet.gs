@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.102.0',
+  VERSION: '1.103.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -67,6 +67,7 @@ const SETTINGS_SPEC = [
   ['accounts.messages_only', '1354948596094660', 'حسابات Meta اللي شغالة على كامبينات مسجات بس (Chance 26)، مفصولة بفاصلة، و - = مفيش: مفيش عنها أي مشكلة ولا أكشن (فانل ولا رؤاس ولا بنشمارك)، ومكانها 💬، ومفيش أوردرات مانيول ولا DIRECT عليها لحد ما أوردرات المسجات تتتبع. باقي الأرقام زي ما هي'],
   ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS & NEW TESTING في Today: اختيار الكامبينات بقى بإيدك من الليستة الصفرا تحت كل جزء. الكلمات دي اتاخدت مرة واحدة بس أول مرة، عشان الجدول مايبدأش فاضي'],
   ['checklist.utm', 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}', 'التشيك ليست في Today: الـ UTMs اللي لازم تبقى في كل إعلان شغال في Meta (المسجات كمان)، كل اسم بقيمته وبأي ترتيب'],
+  ['checklist.loss_limit', '2000', 'التشيك ليست في Today (بند Losing): أي كامبين شغالة دلوقتي وخسرانة أكتر من كده (جنيه) من أول الشهر بتطلع بالأحمر'],
   ['checklist.exclude_audience', 'refused', 'التشيك ليست في Today: الأوديانس اللي لازم تبقى Exclude في كل أد سيت شغالة في Meta (جزء من اسمها، كبير أو صغير، أو الـ ID بتاعها)'],
   ['meta.api_version', 'v26.0', 'نسخة Graph API'],
   ['meta.purchase_actions', 'offsite_conversion.fb_pixel_purchase,purchase,omni_purchase', 'أول نوع موجود بس بيتحسب'],
@@ -3549,15 +3550,15 @@ function todayClosing_(g, today, sum, rows, gap) {
  * The first time (no TODAY_PICKS yet) they start from the campaigns the names used to pick (offers.keywords and "new
  * testing" / "new product"), so the table isn't empty; after that nothing is picked by name.
  * Each campaign a row, its name a link to its row in Meta Campaigns (MCP.LINKS, fixed in place by todayOfferRelink_), and
- * a TOTAL row under each part. Numbers OVERALL, since each campaign started: spend from Meta itself up to yesterday
- * (TODAY_PICK_LIFE, refreshPickLife_: Ads Raw has only the days the sheet read) + today's from Ads Raw, else Ads Raw's every
- * day; orders and sales = the Shopify orders whose UTM is the campaign's (like Duplication; DIRECT isn't shared out here),
- * CPP = spend ÷ orders, Shopify ROAS = sales ÷ spend, AOV = sales ÷ orders. Returns the last row.
+ * a TOTAL row under each part. Numbers of THIS MONTH only (its 1st up to today), not since each campaign started (that was
+ * before 1.103.0): spend from Ads Raw (every day of the month is there), orders and sales = the Shopify orders of the
+ * month whose UTM is the campaign's (like Duplication; DIRECT isn't shared out here), CPP = spend ÷ orders, Shopify ROAS =
+ * sales ÷ spend, AOV = sales ÷ orders. Returns the last row.
  */
 const TODAY_OFFERS = {
   TEST_RX: /new[\s_-]*test(ing)?|new[\s_-]*products?/i, OFFER: '#fde68a', TEST: '#c7d2fe', START: '2000-01-01',
   CELLS: 'TODAY_OFFER_CELLS', SIG: 'TODAY_OFFER_SIG', LINK_FC: '#1155cc',
-  PICKS: 'TODAY_PICKS', PICK_CELLS: 'TODAY_PICK_CELLS', LIFE: 'TODAY_PICK_LIFE', OFF_MS: 24 * 3600000,
+  PICKS: 'TODAY_PICKS', PICK_CELLS: 'TODAY_PICK_CELLS', OFF_MS: 24 * 3600000,
   PARTS: [['offers', 'OFFERS'], ['tests', 'NEW TESTING']], ADD: '#fff2cc'
 };
 /* [label, regex] for each word of offers.keywords: spaces / _ / - in between are the same, and so is a plural (bundle = Bundles). */
@@ -3599,13 +3600,16 @@ function todayPickLabel_(c, dupNames, accName) {
 
 function todayOffers_(g, r, title, from, to) {
   const S = TODAY, at = todayOfferRows_(), cells = [], now = Date.now(), props = PropertiesService.getDocumentProperties();
-  // Every day the sheet has, read once (the same full read Meta Campaigns does), so the overall numbers cost one pass.
+  // Every day the sheet has, read once (the same full read Meta Campaigns does): every campaign it knows (to pick from), and
+  // the numbers of this month.
   rawRows_(APP.T.ADS, ADS_HEADERS.length);
   if (ss_().getSheetByName(APP.T.ORDERS)) rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length);
-  const d = dupData_(TODAY_OFFERS.START, to), spent = new Set(), spentNow = {}, byKey = new Map(), msg = msgAccounts_();
+  const month = dupData_(to.slice(0, 8) + '01', to), inMonth = new Map();
+  ['META', 'TIKTOK'].forEach(p => month[p].camps.forEach(c => inMonth.set(p + '|' + c.id, c.sum)));
+  const d = dupData_(TODAY_OFFERS.START, to), spent = new Set(), byKey = new Map(), msg = msgAccounts_();
   recentRows_(APP.T.ADS, ADS_HEADERS.length, 1, asKey_, from).forEach(a => {
     const day = asKey_(a[0]);
-    if (day >= from && day <= to && num_(a[10]) > 0 && a[4]) { spent.add(a[1] + '|' + a[4]); spentNow[a[1] + '|' + a[4]] = (spentNow[a[1] + '|' + a[4]] || 0) + num_(a[10]); }
+    if (day >= from && day <= to && num_(a[10]) > 0 && a[4]) spent.add(a[1] + '|' + a[4]);
   });
   ['META', 'TIKTOK'].forEach(p => d[p].camps.forEach(c => { if (c.name) byKey.set(p + '|' + c.id, Object.assign(c, { plat: p })); }));
   const running = Array.from(byKey.values()).filter(c => c.on || spent.has(c.plat + '|' + c.id));
@@ -3626,22 +3630,15 @@ function todayOffers_(g, r, title, from, to) {
   if (changed) todayPicksSave_(picks);
   if (gone.length) setStatus_('TODAY_PICKS', 'اتشالت لوحدها (واقفة 24 ساعة): ' + gone.join('، '));
 
-  // Spend since each started: Meta's own up to yesterday + today's from Ads Raw, when Meta's has been read today.
-  let life = {};
-  try { life = JSON.parse(propGetBig_(TODAY_OFFERS.LIFE) || '{}'); } catch (e) { life = {}; }
-  const lifeOk = life.day === todayKey_() && life.by ? life.by : {};
-  const numsOf = x => {
-    const c = byKey.get(x.key), id = x.key.split('|').slice(1).join('|');
-    const sum = c ? c.sum : dupZero_(), metaLife = x.key.indexOf('META|') === 0 && typeof lifeOk[id] === 'number';
-    return { spend: metaLife ? lifeOk[id] + (spentNow[x.key] || 0) : sum.spend, orders: sum.utm, rev: sum.rev };
-  };
+  // This month's numbers (none this month: 0).
+  const numsOf = x => { const sum = inMonth.get(x.key) || dupZero_(); return { spend: sum.spend, orders: sum.utm, rev: sum.rev }; };
 
   const W = 7;
   g.set(r, 1, title, { bg: S.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
   g.fill(r, 2, W - 1, { bg: S.DARK });
   g.merge(r, 1, 1, W);
   r++;
-  ['شيل ✓', 'CAMPAIGN', 'AMOUNT SPENT (OVERALL)', 'ORDERS (SHOPIFY UTM)', 'CPP', 'SHOPIFY ROAS', 'AOV']
+  ['شيل ✓', 'CAMPAIGN', 'AMOUNT SPENT (THIS MONTH)', 'ORDERS (SHOPIFY UTM)', 'CPP', 'SHOPIFY ROAS', 'AOV']
     .forEach((h, i) => g.set(r, 1 + i, h, { bg: S.YELLOW, b: 'bold', al: 'center', va: 'middle' }));
   r++;
   const numbers = (t, st) => {
@@ -3748,34 +3745,6 @@ function todayPickEdit(e) {
 function ensureTodayPickTrigger_(have) {
   if (have.indexOf('todayPickEdit') >= 0) return;
   ScriptApp.newTrigger('todayPickEdit').forSpreadsheet(ss_()).onEdit().create();
-}
-/*
- * EXT.live: each picked Meta campaign's spend since it started up to yesterday, from Meta (Ads Raw has only the days the
- * sheet read), once a day and when a pick is new: TODAY_PICK_LIFE {day, sig, by: {campaign id: spend}}.
- */
-function refreshPickLife_() {
-  const picks = todayPicks_();
-  if (!picks) return;
-  const meta = picks.offers.concat(picks.tests).filter(x => x.key.indexOf('META|') === 0 && x.acc);
-  const today = todayKey_(), sig = sha_(JSON.stringify(meta.map(x => x.key).sort()));
-  let old = {};
-  try { old = JSON.parse(propGetBig_(TODAY_OFFERS.LIFE) || '{}'); } catch (e) { old = {}; }
-  if (old.day === today && old.sig === sig) return;
-  if (!meta.length) { propSetBig_(TODAY_OFFERS.LIFE, JSON.stringify({ day: today, sig: sig, by: {} })); return; }
-  const byAcc = {}, out = {}, yest = shiftKey_(today, -1);
-  meta.forEach(x => { (byAcc[x.acc] = byAcc[x.acc] || []).push(x.key.split('|').slice(1).join('|')); });
-  let ok = true;
-  Object.keys(byAcc).forEach(acc => {
-    try {
-      const ids = byAcc[acc];
-      ids.forEach(id => { out[id] = 0; });
-      metaAll_('act_' + acc + '/insights', { level: 'campaign', fields: 'campaign_id,spend', limit: 500,
-        time_range: JSON.stringify({ since: shiftKey_(today, -1095), until: yest }),
-        filtering: JSON.stringify([{ field: 'campaign.id', operator: 'IN', value: ids }]) })
-        .forEach(r => { if (r.campaign_id && String(r.campaign_id) in out) out[String(r.campaign_id)] += num_(r.spend); });
-    } catch (e) { ok = false; byAcc[acc].forEach(id => { delete out[id]; }); console.error('pick life: ' + errText_(e)); }
-  });
-  propSetBig_(TODAY_OFFERS.LIFE, JSON.stringify({ day: today, sig: ok ? sig : '', by: out }));
 }
 /*
  * After Meta Campaigns is drawn (its rows move with every draw and with the period in B2): the campaign links in Today's
@@ -4007,7 +3976,7 @@ function writeToday_() {
   const shown = Utilities.formatDate(noon, 'UTC', 'dd-MMM-yyyy'), month = Utilities.formatDate(noon, 'UTC', 'MMM-yyyy');
   const gap = todayCardRows_(), cards = gap && todayCardsReady_(), view = cards ? todayCardCells_(g) : gap ? todayCardNote_(g) : null;
   let left = todayClosing_(g, today, sum, rows, gap) + 2;
-  try { left = todayOffers_(g, left, 'OFFERS & NEW TESTING — OVERALL (من أول ما الكامبين بدأت لحد ' + shown + ')', today, today) + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
+  try { left = todayOffers_(g, left, 'OFFERS & NEW TESTING — ' + month.toUpperCase() + ' (من أول الشهر لحد ' + shown + ')', today, today) + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
   try { todayChecklist_(g, left); } catch (e) { console.error('today checklist: ' + errText_(e)); } // column G, next to the balances
   todayCampaignWarning_(g, todayStockCover_(g, todayBalances_(g, left, today) + 1, today) + 1);
   let r = todaySlots_(g, 1, today) + 1;
@@ -10625,17 +10594,17 @@ function anaDrawWatch_(g, r, list) {
 }
 
 /*
- * Today's CHECKLIST, campaign by campaign (44_checklist.gs): under each check (UTMs, Exclude Refused, No Engaged View) every
- * running Meta campaign that fails it, its account, and what's wrong (one thing a line), from the last review.
+ * Today's CHECKLIST, campaign by campaign (44_checklist.gs): under each check (UTMs, Exclude Refused, No Engaged View, Losing)
+ * every running campaign that fails it, its account, and what's wrong (one thing a line), from the last review (Losing: now).
  */
 function anaDrawChecklist_(g, r) {
   const R = ANA.R, saved = checkSaved_(), rows = checkRows_();
-  const items = CHECK_ITEMS.map(it => ({ key: it[0], title: it[1], x: saved && (saved.items || []).find(y => y.key === it[0]), rows: rows[it[0]] || [] }));
+  const items = CHECK_ITEMS.map(it => Object.assign({ key: it[0], title: checkTitle_(it) }, checkNow_(it, saved, rows)));
   let open = null;
   try { open = checkTasks_(); } catch (e) { open = null; }
   const n = items.reduce((s, it) => s + (it.x && !it.x.off ? it.x.bad || 0 : 0), 0) + (open ? open.length : 0);
-  r = anaHead_(g, r, '✅ التشيك ليست (' + n + ')', null, 'كل كامبين شغالة في Meta فيها مشكلة في التشيك ليست بتاع Today، بند بند، والعدد بالكامبين زي Today، وفي الآخر التاسكات اللي ماخلصتش. ' +
-    'الكامبينات بتتراجع لوحدها أول تحديث في اليوم وكل 3 ساعات، والتاسكات مع كل تحديث' + (saved && saved.at ? '، آخر مراجعة ' + saved.at : '، ولسه ماتراجعتش') + '.');
+  r = anaHead_(g, r, '✅ التشيك ليست (' + n + ')', null, 'كل كامبين شغالة فيها مشكلة في التشيك ليست بتاع Today، بند بند، والعدد بالكامبين زي Today، وفي الآخر التاسكات اللي ماخلصتش. ' +
+    'الكامبينات بتتراجع لوحدها أول تحديث في اليوم وكل 3 ساعات، و Losing والتاسكات مع كل تحديث' + (saved && saved.at ? '، آخر مراجعة ' + saved.at : '، ولسه ماتراجعتش') + '.');
   items.forEach(it => {
     const x = it.x, state = !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط: ' + x.off : x.error && !x.bad ? '✗ ماتقراش: ' + x.error
       : x.bad ? '❌ ' + x.bad + ' ' + x.unit + ' من ' + x.total + (x.error ? ' (من المراجعة اللي قبلها، آخر قراية فشلت)' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : '✅ مفيش ' + x.unit + ' شغالة';
@@ -12024,22 +11993,41 @@ function econStoreRoas_(aov) {
  * refreshChecklist_ (EXT.live) the first update of each day and every CHECK.EVERY_MS after, kept in CHECKLIST; which ones
  * are wrong goes to Health, and every failing campaign with its account and what's wrong to CHECKLIST_ROWS (the tab Analysis
  * shows them under its ✅ التشيك ليست part). Read-only on Meta. More checks are added to CHECK_ITEMS as the owner asks for them.
- *  - UTMs: every ACTIVE Meta ad (messages campaigns too) has the URL parameters of checklist.utm (each name with its value,
+ *  - UTMs: every ACTIVE Meta ad (not of a messages campaign: checkIsMsg_; from 1.103.0) has the URL parameters of checklist.utm (each name with its value,
  *    in any order) in its URL parameters (url_tags) or its link. Counted by campaign: a campaign with one ad without them is
  *    one problem.
  *  - Exclude Refused: every ACTIVE Meta ad set excludes the audience of checklist.exclude_audience (a part of its name, or
  *    its ID; "refused" = the customers who refused their order) in its targeting (excluded_custom_audiences).
  *  - No Engaged View: no ACTIVE Meta ad set has an engaged-view window in its attribution (attribution_spec without
  *    ENGAGED_VIDEO_VIEW: "Engaged-view: None" in Ads Manager). An ad set with no attribution at all (messages, traffic) is fine.
- *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs, the messages campaigns too.
+ *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs; No Engaged View without the messages
+ *    campaigns (they have no attribution window to set), Exclude Refused with them.
+ *  - Losing > 2000 (checklist.loss_limit): every campaign running now (Meta and TikTok, not messages) that lost more than
+ *    that this month (its 1st up to now): كسبان / خسران of Meta Campaigns' «الشهر ده» (checkLosing_), checked live each
+ *    time Today or Analysis is drawn (CHECK_ITEMS' 4th = live).
  *  - Open Tasks: the tasks of the Actions tab that aren't done yet (checkTasks_), read live each time Today is drawn.
  */
 const CHECK = { KEY: 'CHECKLIST', EVERY_MS: 3 * 3600000, OK: '#b7e1cd', BAD: '#f4c7c3', WAIT: '#e5e7eb', COL: 7,
-  FIELDS: 'id,name,campaign_id,campaign{name},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}',
-  SET_FIELDS: 'id,name,campaign_id,campaign{name},targeting,attribution_spec', ROWS: 'CHECKLIST_ROWS', TASKS: 'Open Tasks' };
-/* [key, title on the sheet, function → {bad: [names], total, unit}]. */
+  FIELDS: 'id,name,campaign_id,campaign{name,objective},adset{destination_type,optimization_goal},creative{url_tags,object_story_spec{link_data{link},video_data{call_to_action}},asset_feed_spec{link_urls}}',
+  SET_FIELDS: 'id,name,campaign_id,campaign{name,objective},destination_type,optimization_goal,targeting,attribution_spec', ROWS: 'CHECKLIST_ROWS', TASKS: 'Open Tasks' };
+/* [key, title on the sheet, function → {bad: [names], rows, total, unit}, live (from the sheet's tabs, checked every draw)]. */
 const CHECK_ITEMS = [['utm', 'UTMs', () => checkUtm_()], ['audience', 'Exclude Refused', () => checkAudience_()],
-  ['attribution', 'No Engaged View', () => checkAttribution_()]];
+  ['attribution', 'No Engaged View', () => checkAttribution_()], ['loss', 'Losing', () => checkLosing_(), true]];
+/* An item's title on the sheet: Losing has its limit in it (Losing > 2000). */
+function checkTitle_(it) { return it[0] === 'loss' ? it[1] + ' > ' + checkLossLimit_() : it[1]; }
+function checkLossLimit_() { const v = cfgNum_('checklist.loss_limit'); return v !== null && v >= 0 ? v : 2000; }
+
+/*
+ * A messages campaign (its orders come from the chat: no UTMs, no attribution window to set): its account is a messages
+ * one, its objective is messages, its ad set sends to Messenger / WhatsApp / Instagram Direct or optimizes for
+ * conversations, or its name says Messages (مسجات).
+ */
+function checkIsMsg_(accId, camp, set) {
+  const c = camp || {}, x = set || {};
+  return isMsgAccount_(accId) || /MESSAGES/i.test(String(c.objective || '')) ||
+    /MESSENGER|WHATSAPP|INSTAGRAM_DIRECT|MESSAGING/i.test(String(x.destination_type || '')) || /CONVERSATIONS/i.test(String(x.optimization_goal || '')) ||
+    /\bmessages?\b|مسج/i.test(String(c.name || ''));
+}
 let CHECK_SETS_ = null; // the ad sets of one refreshChecklist_ (both checks read them once)
 
 /* URL parameters of a link or of "a=1&b=2": {name (lower case): value}. */
@@ -12073,7 +12061,7 @@ function checkUtm_() {
   accounts_('META').forEach(acc => {
     metaAll_('act_' + acc.id + '/ads', { fields: CHECK.FIELDS, effective_status: JSON.stringify(['ACTIVE']), limit: 200 }).forEach(ad => {
       const id = String(ad.campaign_id || ''), name = (ad.campaign || {}).name || id;
-      if (!id) return;
+      if (!id || checkIsMsg_(acc.id, ad.campaign, ad.adset)) return;
       const c = camps[id] = camps[id] || { camp: name, acc: acc.name || acc.id, n: 0, bad: 0, miss: {} };
       c.n++;
       const have = {};
@@ -12100,7 +12088,7 @@ function checkSets_() {
   try {
     const out = [];
     accounts_('META').forEach(acc => metaAll_('act_' + acc.id + '/adsets', { fields: CHECK.SET_FIELDS, effective_status: JSON.stringify(['ACTIVE']), limit: 100 })
-      .forEach(x => { x.acc = acc.name || acc.id; out.push(x); }));
+      .forEach(x => { x.acc = acc.name || acc.id; x.accId = acc.id; out.push(x); }));
     CHECK_SETS_ = out;
   } catch (e) { CHECK_SETS_ = { error: e }; throw e; }
   return CHECK_SETS_;
@@ -12109,11 +12097,11 @@ function checkSets_() {
  * The ad sets → {bad: [campaign names], rows: [{camp, acc, why}], total: campaigns, unit}: a campaign with one ad set that
  * fails ok(set) is one problem. why: how many of its running ad sets fail, then detail(set) of each (one a line, at most 5).
  */
-function checkByCampaign_(ok, word, detail) {
+function checkByCampaign_(ok, word, detail, noMsg) {
   const camps = {}, order = [];
   checkSets_().forEach(x => {
     const id = String(x.campaign_id || ''), name = (x.campaign || {}).name || id;
-    if (!id) return;
+    if (!id || (noMsg && checkIsMsg_(x.accId, x.campaign, x))) return;
     const c = camps[id] = camps[id] || { camp: name, acc: x.acc || '', n: 0, bad: [] };
     c.n++;
     if (ok(x)) return;
@@ -12138,7 +12126,42 @@ function checkAudience_() {
 function checkAttribution_() {
   const engaged = x => (x.attribution_spec || []).filter(a => /ENGAGED/i.test(String(a.event_type || '')) && Number(a.window_days || 0) > 0);
   return checkByCampaign_(x => !engaged(x).length, 'فيها Engaged-view',
-    x => ' (' + engaged(x).map(a => Number(a.window_days) + (Number(a.window_days) === 1 ? ' يوم' : ' أيام')).join('، ') + ')');
+    x => ' (' + engaged(x).map(a => Number(a.window_days) + (Number(a.window_days) === 1 ? ' يوم' : ' أيام')).join('، ') + ')', true);
+}
+
+/*
+ * Losing: every campaign running now (an ACTIVE ad on Meta, delivering on TikTok; not a messages one) that lost more than
+ * checklist.loss_limit this month: what its Shopify orders of the month leave by where each stands now (UTM and its share
+ * of the DIRECT estimate, like كسبان / خسران in Meta Campaigns) − its spend. The most lost first.
+ */
+function checkLosing_() {
+  const lim = checkLossLimit_(), today = todayKey_(), from = today.slice(0, 8) + '01';
+  if (!econStore_().ok) return { bad: [], rows: [], total: 0, unit: 'كامبين', off: 'مفيش تكاليف (تاب ' + ECON.TAB + ')' };
+  const D = dupData_(from, today), accs = accounts_('META').concat(accounts_('TIKTOK')), out = [], tax = 1 + taxRate_();
+  const accName = id => { const a = accs.find(x => String(x.id) === String(id)); return a ? a.name || a.id : String(id || ''); };
+  let total = 0;
+  ['META', 'TIKTOK'].forEach(p => D[p].camps.forEach(n => {
+    if (!n.on || checkIsMsg_(n.acc, { name: n.name })) return;
+    total++;
+    const s = n.sum, tg = econCampTarget_(p, n.id, n.acc), unit = tg && typeof tg.contrib === 'number' && isFinite(tg.contrib) ? tg.contrib : 0;
+    const dirAll = p === 'META' ? s.direct || 0 : 0, dirN = p === 'META' ? Math.min(s.dirN || 0, dirAll) : 0;
+    const left = s.econC + Math.max(s.utm - s.econN, 0) * unit + (dirN > 0 ? s.dirC || 0 : 0) + Math.max(dirAll - dirN, 0) * unit;
+    const profit = left - s.spend * tax;
+    if (!(profit < -lim)) return;
+    out.push({ camp: n.name + (p === 'TIKTOK' ? ' (TikTok)' : ''), acc: accName(n.acc), lost: -profit,
+      why: 'خسرانة ' + Math.round(-profit).toLocaleString('en-US') + ' جنيه من أول الشهر' +
+        '\nصرف ' + Math.round(s.spend).toLocaleString('en-US') + ' و ' + s.utm + ' أوردر UTM' + '\nلسه شغالة: وقّفها أو غيّر فيها' });
+  }));
+  out.sort((a, b) => b.lost - a.lost);
+  return { bad: out.map(x => x.camp), rows: out, total: total, unit: 'كامبين' };
+}
+/* An item as it stands now: a live one checked again (it reads only the sheet), the others from the last review. */
+function checkNow_(it, saved, rows) {
+  if (!it[3]) return { x: saved && (saved.items || []).find(y => y.key === it[0]), rows: rows[it[0]] || [] };
+  try {
+    const v = it[2]();
+    return { x: { key: it[0], title: it[1], bad: v.bad.length, total: v.total, unit: v.unit, off: v.off || '' }, rows: v.rows || [] };
+  } catch (e) { console.error('checklist ' + it[0] + ': ' + errText_(e)); return { x: { key: it[0], title: it[1], bad: 0, total: 0, unit: '', error: errText_(e) }, rows: [] }; }
 }
 
 /* EXT.live: the checks, the first update of the day and every CHECK.EVERY_MS after (force: now). */
@@ -12155,13 +12178,13 @@ function refreshChecklist_(force) {
       const x = it[2]();
       out.items.push({ key: it[0], title: it[1], bad: x.bad.length, total: x.total, unit: x.unit, off: x.off || '' });
       rows[it[0]] = x.rows || [];
-      health.push(it[1] + ': ' + (x.off ? x.off : x.bad.length ? '❌ ' + x.bad.length + ' ' + x.unit + ' من ' + x.total + ' — ' + x.bad.slice(0, 15).join('، ') +
+      health.push(checkTitle_(it) + ': ' + (x.off ? x.off : x.bad.length ? '❌ ' + x.bad.length + ' ' + x.unit + ' من ' + x.total + ' — ' + x.bad.slice(0, 15).join('، ') +
         (x.bad.length > 15 ? ' و ' + (x.bad.length - 15) + ' كمان' : '') : x.total ? '✅ ' + x.total + ' ' + x.unit + ' كلها تمام' : 'مفيش ' + (x.none || x.unit + ' شغالة')));
     } catch (e) {
       const prev = old && (old.items || []).find(y => y.key === it[0]);
       out.items.push(Object.assign({ key: it[0], title: it[1], bad: 0, total: 0, unit: '' }, prev || {}, { error: errText_(e) }));
       rows[it[0]] = oldRows[it[0]] || []; // the last campaigns it found stay, with the error
-      health.push(it[1] + ': ✗ ' + errText_(e));
+      health.push(checkTitle_(it) + ': ✗ ' + errText_(e));
     }
   });
   props.setProperty(CHECK.KEY, JSON.stringify(out));
@@ -12197,10 +12220,10 @@ function todayChecklist_(g, r) {
   g.set(r, C, 'CHECKLIST ✓', Object.assign({ bg: TODAY.DARK, fc: '#ffffff', b: 'bold' }, mid));
   r++;
   CHECK_ITEMS.forEach(it => {
-    const x = saved && (saved.items || []).find(y => y.key === it[0]);
+    const x = checkNow_(it, saved, {}).x;
     const bg = !x || x.off ? CHECK.WAIT : x.bad ? CHECK.BAD : x.error ? CHECK.WAIT : CHECK.OK;
     // The title stands out (bold); the number of problems on the row under it.
-    g.set(r, C, it[1], Object.assign({ bg: bg, b: 'bold' }, mid));
+    g.set(r, C, checkTitle_(it), Object.assign({ bg: bg, b: 'bold' }, mid));
     g.set(r + 1, C, !x ? 'لسه ماتراجعش' : x.off ? 'مش متظبط' : x.bad ? '❌ ' + x.bad + ' ' + x.unit : x.error ? '✗ ماتقراش' : '✅ تمام', Object.assign({ bg: bg }, mid));
     r += 2;
   });
@@ -12285,8 +12308,8 @@ const EXT = {
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
   live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
-    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshPickLife_(), () => refreshChecklist_(false)],
-  today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_(), () => refreshPickLife_()],
+    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshChecklist_(false)],
+  today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
   menu: [['📦 تحديث المنتجات والستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]
 };
