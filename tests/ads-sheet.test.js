@@ -3627,28 +3627,34 @@ test('ربط الإعلانات من غير "مش معروف": صفحة محدش
   assert.deepEqual([tt.source, tt.product], ['NAME', 'SHEGLAM Pore No More Primer']);
 });
 
-test('التعادل من تاب تكلفة المنتجات: ثابت على أوردرات المنتج في آخر 90 يوم، والمرتجع، وكسبان / خسران', () => {
+test('التعادل بطريقة شيت الحدود: من أوردرات الكامبين في الشهر اللي فات (20 أو أكتر)، وإلا حساب الإعلان، وإلا المتجر كله؛ والمرتجع برسوم الرجوع بس، والتغليف على المتسلّم، وكسبان / خسران بحالة كل أوردر', () => {
   const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  // الشهر اللي فات لحد آخر يوم ناضج (13 يوم قبل إمبارح): الأوردرات القديمة كلها في آخر يوم فيه، فالأرقام مابتتغيرش مع تاريخ النهارده
+  const w = probe.c.econWindows_(today), M = w.M.to, span = probe.c.econSpan_(w.M.from, w.M.to);
+  const rspan = M >= w.W.from && M <= w.W.to ? probe.c.econSpan_(w.W.from, w.W.to) : span;
   const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
     adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
-  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total || 400, ' ' + d(n) + 'T10:00:00+03:00',
+  const flow = (id, day, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total || 400, ' ' + day + 'T10:00:00+03:00',
     B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items || 'Lip Oil x1', '4655075'];
-  const rows = [], orders = [];
+  const rows = [], orders = [], st = {};
   let oid = 1;
+  // K1: 100 في اليوم وأوردر بـ 400 كل يوم من 1 لـ 13: 6 اتسلّموا و 1 رجع و 1 اتلغى و 2 اتشحنوا لسه و 3 لسه من غير حالة. K2: 50 في اليوم من غير أوردرات
+  const now = { 13: 'D', 12: 'D', 11: 'D', 10: 'D', 9: 'D', 8: 'D', 7: 'R', 6: 'C', 5: 'S', 4: 'S' };
   for (let n = 1; n <= 17; n++) {
-    rows.push(ad(n, 'K1', '1200000000111', 100)); orders.push(flow(oid++, n, '1200000000111')); // أوردر في اليوم بـ 400
-    rows.push(ad(n, 'K2', '1200000000211', 50)); // بتصرف من غير أوردرات: التعادل من المنتج لوحده
+    rows.push(ad(n, 'K1', '1200000000111', 100), ad(n, 'K2', '1200000000211', 50));
+    if (n <= 13) { const id = oid++; orders.push(flow(id, d(n), '1200000000111')); if (now[n]) st[id] = now[n]; }
   }
-  // أوردرات قديمة (من 14 لـ 45 يوم) حالتها معروفة: نسبة تسليم المتجر ونسبة المرتجع من اللي ماتسلمش
-  const st = {};
-  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999')); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  // الشهر اللي فات: 25 أوردر لـ K1 بـ 400 (20 اتسلّموا و 5 رجعوا)، و 20 أوردر من إعلان مش معروف بـ 700 (قطعتين): 10 اتسلّموا و 5 رجعوا و 5 اتلغوا
+  for (let i = 0; i < 25; i++) { const id = oid++; orders.push(flow(id, M, '1200000000111')); st[id] = i < 20 ? 'D' : 'R'; }
+  for (let i = 0; i < 20; i++) { const id = oid++; orders.push(flow(id, M, '1200000000999', 'Lip Oil x2', 700)); st[id] = i < 10 ? 'D' : i < 15 ? 'R' : 'C'; }
   const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
     activeAds: { [A1]: ['1200000000111', '1200000000211'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
   e.c.setupAll();
-  // أرقام سهلة للحسبة: الشحن 79 وشحن المرتجع 59 (الافتراضي 76.4 و 53.7 من تقرير الحسابات؛ 79.0 عشان الـ 79 القديمة بتتغير لوحدها لـ 76.4)
+  // أرقام سهلة للحسبة: شحن بوسطة 80، ورسوم الرجوع 40 (كل اللي الأوردر اللي رجع بيخسره)، والتغليف 20 (الافتراضي 76.4 و 53.7 و 15.4)، ومن غير حد أدنى للرؤاس
   const setKey = (k, val) => { const S = e.ss.getSheetByName('Settings'); S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val); };
-  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); e.c.resetCaches_();
+  setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.c.liveTick(); // الشيت شغال بإعلاناته قبل ما التاب يتلصق
   // تاب تكلفة المنتجات اتعمل فاضي ومكتوب فيه تلصق إيه
   const ct = e.ss.getSheetByName('تكلفة المنتجات');
   assert.match(String(ct.getRange(1, 1).getValue()), /الصق هنا تاب «تكلفة المنتجات»/);
@@ -3663,77 +3669,113 @@ test('التعادل من تاب تكلفة المنتجات: ثابت على أ
   e.c.resetCaches_();
   const costs = e.c.econCosts_();
   assert.deepEqual([costs.count, Array.from(costs.bad)], [1, ['Bad Shampoo']], 'التكلفة اللي مش أقل من السعر غلط ومش بتتاخد');
-  // المتجر: 30 اتسلم و 6 رجعوا و 4 اتلغوا قبل الشحن → التسليم 75%، واللي رجع بعد الشحن 60% من اللي ماتسلمش
-  const store = e.c.econStore_();
-  assert.deepEqual([store.ok, store.known, store.d, store.share], [true, 40, 0.75, 0.6]);
-  // أوردر Lip Oil بـ 400: التسليم من المنتج (25 أوردر) 80%، والمرتجع (1 − 0.8) × 0.6 = 12%
-  // والتغليف 15.4 للأوردر (بيضيع مع المرتجع كمان)، وشحن المرتجع 59: 0.8 × (400 − 150 − 79 − 15.4) − 0.12 × (59 + 15.4) = 115.55 قبل الإعلان
-  const one = e.c.econOrder_(['gid://shopify/Order/1', '', '', 'META', '', 'Lip Oil', 'Lip Oil x1', 400]);
-  assert.equal(Math.round(one.contrib * 100) / 100, 115.55);
-  assert.equal(one.pieces, 1);
-  // قطعتين: باكينج واحد للأوردر كله (مش 2)
-  const two = e.c.econOrder_(['gid://shopify/Order/2', '', '', 'META', '', 'Lip Oil', 'Lip Oil x2', 700]);
-  assert.equal(two.pieces, 2);
-  assert.equal(Math.round(two.contrib * 100) / 100, Math.round((0.8 * (700 - 300 - 79 - 15.4) - 0.12 * (79 - 20 + 15.4)) * 100) / 100);
-  // المنتج لوحده: السعر + شحن العميل (85 لو مفيش أوردرات شوبيفاي) = 385، بيسيب 103.55، بس الرؤاس ماينزلش عن 4: أقصى تكلفة 385 ÷ 4 = 96.25
-  assert.equal(Math.round(e.c.breakEven_(e.c.products_().find(p => p.name === 'Lip Oil')) * 100) / 100, 96.25);
+  assert.equal(e.c.econStore_().ok, true);
+  // أوردر Lip Oil بـ 400 لو اتسلّم: 400 − 150 − 80 − 20 = 150. قطعتين بـ 700: باكينج واحد للأوردر كله (مش 2): 700 − 300 − 80 − 20 = 300
+  const one = e.c.econOrder_(['gid://shopify/Order/9001', '', '', 'META', '', 'Lip Oil', 'Lip Oil x1', 400]);
+  assert.deepEqual([one.value, one.goods, one.pieces, one.code, one.m, one.lost], [400, 150, 1, '', 150, 40]);
+  const two = e.c.econOrder_(['gid://shopify/Order/9002', '', '', 'META', '', 'Lip Oil', 'Lip Oil x2', 700]);
+  assert.deepEqual([two.pieces, two.m], [2, 300]);
+  // K1 من أوردراتها هي (25): التسليم 20 ÷ 25 = 80%، والمرتجع 5 ÷ 20 = 25% من اللي اتسلّم، واتسلّم من اللي اتشحن 20 ÷ 25 = 80%
+  const ref = e.c.econRefOf_('META', 'K1', A1);
+  assert.deepEqual([ref.who, ref.rate, ref.rd, ref.ps], ['أوردرات الكامبين نفسها', 0.8, 0.25, 0.8]);
+  // أوردر بحالته دلوقتي: اتسلّم 150، رجع − 40 (رسوم الرجوع)، اتلغى 0، اتشحن لسه 0.8 × 150 − 0.2 × 40 = 112، من غير حالة 0.8 × (150 − 0.25 × 40) = 112
+  assert.deepEqual(['D', 'R', 'C', 'S', ''].map(code => Math.round(e.c.econLeft_(Object.assign({}, one, { code }), ref) * 100) / 100), [150, -40, 0, 112, 112]);
+  // كامبين من غير أوردرات في حساب من غير أوردرات: المتجر كله (45 أوردر: 30 اتسلّم و 10 رجع و 5 اتلغى): متوسط المتسلّم 500 والبضاعة 200
+  // والمرتجع 10 ÷ 30 × 40 = 13.33 → 186.67 للمتسلّم × 30 ÷ 45 = 124.44، ومتوسط الأوردر المسجّل 24000 ÷ 45 = 533.33 → رؤاس 4.29
+  const store = e.c.econCampTarget_('META', 'K9', A3);
+  assert.deepEqual([store.ref.who, store.parts.n, store.parts.d, store.parts.r, Math.round(store.parts.be * 100) / 100, Math.round(store.cpa * 100) / 100,
+    Math.round(store.v * 100) / 100], ['أوردرات المتجر كله', 45, 30, 10, 186.67, 124.44, 4.29]);
+  // المنتج (Products والمنتجات): أوردرات Lip Oil لوحده في الشهر اللي فات، هنا هي هي أوردرات المتجر
+  assert.equal(Math.round(e.c.breakEven_(e.c.products_().find(p => p.name === 'Lip Oil')) * 100) / 100, 124.44);
   const sh = e.ss.getSheetByName('Meta Campaigns');
   sh.getRange('B2').setValue('آخر 14 يوم');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   const v = sh.getDataRange().getValues(), row = name => v.find(r => String(r[4]).trim() === name);
   const K1 = row('Lip Oil | K1'), K2 = row('Lip Oil | K2');
-  // K1: من أوردرات Lip Oil في آخر 90 يوم (17 + 40 = 57 أوردر بـ 400): 400 ÷ 115.55 = 3.46، أقل من 4 فبقى 4 (be.min_roas)، وتعادل CPP = 400 ÷ 4
-  // 13 يوم: صرف 1300 و 13 أوردر → CPP = 100، والكسبان (باللي الأوردر بيسيبه فعلًا) = 13 × 115.55 − 1300 = 202.15 (من غير ضريبة)
-  assert.deepEqual(K1.slice(12, 17), [4, 4, 100, 100, 202]);
+  // K1: 400 − 150 − 80 − 20 − 5 ÷ 20 × 40 = 140 للمتسلّم × 80% = تعادل CPP 112، وتعادل ROAS = 400 ÷ 112 = 3.57
+  // 13 يوم: صرف 1300 و 13 أوردر → ROAS 4 و CPP 100 (تحت التعادل)، والكسبان = 6 × 150 − 40 + 0 + 2 × 112 + 3 × 112 − 1300 = 120
+  assert.deepEqual(K1.slice(12, 17), [4, 3.57, 100, 112, 120]);
   assert.deepEqual([K1[5], K2[5]], ['Lip Oil', 'Lip Oil'], 'المنتج من اسم الكامبين');
-  // K2: من غير أوردرات، نفس تعادل منتجها (مش من أوردراتها هي)، و CPP فاضي، والخسارة = الصرف
-  assert.deepEqual(K2.slice(12, 17), [0, 4, '', 100, -650]);
-  // الأد سيت والإعلان نفس السلة
+  // K2: مالهاش أوردرات، فتعادلها من أوردرات حساب الإعلان (هنا هي أوردرات K1)، و CPP فاضي، والخسارة = الصرف
+  assert.deepEqual(K2.slice(12, 17), [0, 3.57, '', 112, -650]);
+  // الأد سيت والإعلان زي الكامبين بتاعتهم
   const set = v.find(r => /Set K1/.test(String(r[4])));
-  assert.deepEqual(set.slice(13, 17), [4, 100, 100, 202]);
+  assert.deepEqual(set.slice(13, 17), [3.57, 100, 112, 120]);
   // الحسبة خطوة بخطوة في ملاحظة على خانة تعادل ROAS
   const k1r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K1') + 1, k2r = v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K2') + 1;
   const n1 = sh.attr(k1r, 14).note, n2 = sh.attr(k2r, 14).note;
-  assert.match(n1, /^التعادل: أوردرات Lip Oil في آخر 90 يوم \(57 أوردر\)/);
-  assert.match(n1, /متوسط الأوردر: 400 .* من 57 أوردر في آخر 90 يوم/, 'التعادل من أوردرات المنتج في آخر 90 يوم');
-  assert.match(n1, /− البضاعة: 150 \(1 قطعة/);
-  assert.match(n1, /− التغليف: 15\.4 \(باكينج واحد للأوردر\)/);
-  assert.match(n1, /= لو اتسلم: 155\.6/);
-  assert.match(n1, /× نسبة التسليم 80% = 124\.5/);
-  assert.match(n1, /− اللي بيرجع بعد الشحن 12% × \(شحن المرتجع 59 \+ التغليف 15\.4\) = 8\.9/);
-  assert.match(n1, /= الأوردر بيسيب قبل الإعلان: 115\.6/);
-  assert.match(n1, /تعادل ROAS = 400 ÷ 115\.6 = 3\.46، أقل من 4 فبقى 4\nتعادل CPP = 400 ÷ 4 = 100/);
-  assert.equal(n2, n1, 'نفس المنتج = نفس التعادل');
+  // نسبة التسليم: الكامبين من آخر 14 يوم ناضجين لو فيهم 20 أوردر أو أكتر (زي شيت الحدود)، والحساب والمتجر من الشهر نفسه
+  const steps = (who, rs) => ['التعادل: ' + who + ' ' + span + ' (25 أوردر، 20 اتسلّم)', 'متوسط الأوردر المتسلّم: 400 (فيه شحن العميل)، 20 اتسلّم من 25 أوردر ' + span,
+    '− البضاعة: 150 (1 قطعة في المتوسط)', '− شحن بوسطة: 80', '− التغليف: 20 (للأوردر المتسلّم)', '− نصيبه من المرتجع: 5 رجع ÷ 20 اتسلّم × رسوم الرجوع 40 = 10',
+    '= التعادل للمتسلّم (أقصى إعلان للأوردر اللي بيتسلّم): 140', '× نسبة التسليم 80% (20 اتسلّم من 25 أوردر ' + rs + ')',
+    '= أقصى تكلفة للأوردر المسجّل في شوبيفاي: 112', 'تعادل CPP = 112', 'تعادل ROAS = متوسط الأوردر المسجّل 400 ÷ 112 = 3.57'].join('\n');
+  assert.equal(n1, steps('أوردرات الكامبين نفسها', rspan) + '\n\nكسبان / خسران = كل أوردر بحالته دلوقتي − الصرف: 13 أوردر UTM (6 اتسلّم، 1 رجع، 1 اتلغى، 5 لسه مفتوح)');
+  assert.equal(n2, steps('أوردرات حساب الإعلان', span));
+  assert.match(String(v[2][0]), /أوردرات الكامبين نفسها لو 20 أو أكتر، وإلا أوردرات حساب الإعلان، وإلا المتجر كله/);
   // الفترة اللي في B2 مابتغيرش التعادل
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   const K1y = sh.getDataRange().getValues().find(r => String(r[4]).trim() === 'Lip Oil | K1');
-  assert.deepEqual([K1y[13], K1y[15]], [4, 100]);
-  assert.equal(sh.attr(k1r, 14).note, n1);
+  // إمبارح: أوردر من غير حالة (112) − 100
+  assert.deepEqual(K1y.slice(13, 17), [3.57, 100, 112, 12]);
+  assert.equal(sh.attr(k1r, 14).note.split('\n').slice(0, 11).join('\n'), n1.split('\n').slice(0, 11).join('\n'));
   assert.equal(sh.attr(4, 14).note || '', '', 'العنوان من غير ملاحظة');
 });
 
-test('تعادل ROAS و تعادل CPP ثابتين: نفس الرقم مهما كانت الفترة في B2 (أوردرات المنتج في آخر 90 يوم)، وكسبان / خسران بفلوس أوردرات الفترة نفسها', () => {
-  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+test('فرق التحصيل (costs.collection_pct): فاضي = 0 زي تقرير ديسمبر، و 1.7% زي شيت الحدود بيتطرح من قيمة الأوردر المتسلّم', () => {
+  const probe = env(), M = probe.c.econWindows_(probe.c.todayKey_()).M.to, B = '(blank)';
+  const flow = id => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, 400, ' ' + M + 'T10:00:00+03:00', B, B, B, B, B, 'facebook', 'x', '1200000000999', 'Facebook', 'Lip Oil x1', '4655075'];
+  const orders = [], st = {};
+  for (let i = 1; i <= 25; i++) { orders.push(flow(i)); st[i] = i <= 20 ? 'D' : 'R'; }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), orders, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
+  e.c.setupAll();
+  const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
+  assert.ok(S.getDataRange().getValues().some(r => r[0] === 'costs.collection_pct' && r[1] === ''), 'الخانة موجودة في Settings وفاضية');
+  setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0');
+  e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
+    ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
+    ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
+  e.c.resetCaches_(); e.c.liveTick();
+  const at = val => {
+    setKey('costs.collection_pct', val); e.c.resetCaches_();
+    const t = e.c.econCampTarget_('META', '', '');
+    return [e.c.econCfg_().coll, Math.round(t.parts.be * 100) / 100, Math.round(t.cpa * 100) / 100, e.c.econNote_(t.parts, t)];
+  };
+  // فاضي: (400 − 150 − 80 − 20 − 5 ÷ 20 × 40) × 80% = 112، ومفيش سطر فرق تحصيل في الملاحظة
+  const none = at('');
+  assert.deepEqual(none.slice(0, 3), [0, 140, 112]);
+  assert.doesNotMatch(none[3], /فرق التحصيل/);
+  // 1.7% من 400 = 6.8 أقل للمتسلّم: 133.2 × 80% = 106.56، ومكتوبة 1.7% أو 0.017 أو 1.7 نفس الحاجة
+  ['1.7%', '0.017', '1.7'].forEach(val => {
+    const x = at(val);
+    assert.deepEqual(x.slice(0, 3), [0.017, 133.2, 106.56], val);
+    assert.match(x[3], /\n− فرق التحصيل 1\.7%: 6\.8\n/, val);
+  });
+});
+
+test('تعادل ROAS و تعادل CPP ثابتين: نفس الرقم مهما كانت الفترة في B2 (أوردرات الكامبين في الشهر اللي فات)، وكسبان / خسران بفلوس أوردرات الفترة نفسها', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)', M = probe.c.econWindows_(today).M.to;
   const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
     adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
-  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T10:00:00+03:00',
+  const flow = (id, day, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + day + 'T10:00:00+03:00',
     B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
-  const rows = [], orders = [];
+  const rows = [], orders = [], st = {};
   let oid = 1;
-  // كل يوم صرف 150 وأوردر بـ 400 (قطعة)، وإمبارح الأوردر كان أكبر: 700 (قطعتين)
+  // كل يوم صرف 150 وأوردر بـ 400 (قطعة)، وإمبارح الأوردر كان أكبر: 700 (قطعتين)، ولسه من غير حالة
   for (let n = 1; n <= 17; n++) {
     rows.push(ad(n, 'K3', '1200000000311', 150));
-    orders.push(n === 1 ? flow(oid++, n, '1200000000311', 'Lip Oil x2', 700) : flow(oid++, n, '1200000000311', 'Lip Oil x1', 400));
+    orders.push(n === 1 ? flow(oid++, d(n), '1200000000311', 'Lip Oil x2', 700) : flow(oid++, d(n), '1200000000311', 'Lip Oil x1', 400));
   }
-  const st = {};
-  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999', 'Lip Oil x1', 400)); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  // الشهر اللي فات: 25 أوردر لـ K3 بـ 400: 20 اتسلّموا و 5 رجعوا
+  for (let i = 0; i < 25; i++) { const id = oid++; orders.push(flow(id, M, '1200000000311', 'Lip Oil x1', 400)); st[id] = i < 20 ? 'D' : 'R'; }
   const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
     activeAds: { [A1]: ['1200000000311'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
-  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.c.liveTick(); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
   const ct = e.ss.getSheetByName('تكلفة المنتجات');
   ct.getRange(1, 1, 2, 9).setValues([
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
@@ -3743,60 +3785,62 @@ test('تعادل ROAS و تعادل CPP ثابتين: نفس الرقم مهما
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   const v = sh.getDataRange().getValues(), r = v.findIndex(x => String(x[4]).trim() === 'Lip Oil | K3'), K3 = v[r];
-  // التعادل من أوردرات Lip Oil في آخر 90 يوم: 17 + 40 = 57 أوردر (واحد بـ 700 و 56 بـ 400): متوسط 405.26 بيسيب 117.66
-  // تعادل ROAS = 405.26 ÷ 117.66 = 3.44، تعادل CPP = 117.66. إمبارح: صرف 150 وأوردر واحد بـ 700 → ROAS 4.67 (أخضر)، و CPP 150 (أحمر)
-  // والكسبان بفلوس الأوردر نفسه: 0.8 × (700 − 300 − 79 − 15.4) − 0.12 × (59 + 15.4) = 235.55 − 150 = 86
-  assert.deepEqual(K3.slice(12, 17), [4.67, 3.44, 150, 118, 86]);
+  // التعادل من أوردرات K3 في الشهر اللي فات: (400 − 150 − 80 − 20 − 5 ÷ 20 × 40) × 80% = 112، ورؤاس 400 ÷ 112 = 3.57.
+  // إمبارح: صرف 150 وأوردر واحد بـ 700 → ROAS 4.67 (أخضر)، و CPP 150 (أحمر)
+  // والكسبان بفلوس الأوردر نفسه بنسب الكامبين (لسه من غير حالة): 0.8 × (700 − 300 − 80 − 20 − 0.25 × 40) − 150 = 232 − 150 = 82
+  assert.deepEqual(K3.slice(12, 17), [4.67, 3.57, 150, 112, 82]);
   assert.equal(sh.attr(r + 1, 13).bg, '#d9ead3', 'الرؤاس أخضر');
   assert.equal(sh.attr(r + 1, 15).bg, '#f4cccc', 'الـ CPP أحمر: فوق تعادل CPP الثابت');
-  assert.match(sh.attr(r + 1, 14).note, /^التعادل: أوردرات Lip Oil في آخر 90 يوم \(57 أوردر\)[\s\S]*من 57 أوردر في آخر 90 يوم/);
+  assert.match(sh.attr(r + 1, 14).note, /^التعادل: أوردرات الكامبين نفسها .* \(25 أوردر، 20 اتسلّم\)\n/);
   // فترة تانية: نفس التعادل بالظبط، والأرقام اللي جنبه بس هي اللي بتتغير
   const note = sh.attr(r + 1, 14).note;
   ['آخر 14 يوم', 'النهارده', 'آخر 7 أيام'].forEach(p => {
     sh.getRange('B2').setValue(p);
     e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
     const x = sh.getDataRange().getValues()[r];
-    assert.deepEqual([x[13], x[15]], [3.44, 118], p);
+    assert.deepEqual([x[13], x[15]], [3.57, 112], p);
     assert.equal(sh.attr(r + 1, 14).note.split('\n').slice(0, 11).join('\n'), note.split('\n').slice(0, 11).join('\n'), p);
   });
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
-  // أقل تعادل 5 (be.min_roas): الرؤاس 4.67 تحته فأحمر، بس الأوردر لسه سايب فلوس (65): الكسبان برتقاني مش أخضر، والملاحظة بتقول ليه
+  // أقل تعادل 5 (be.min_roas): الرؤاس 4.67 تحته فأحمر، بس الأوردر لسه سايب فلوس (82): الكسبان برتقاني مش أخضر، والملاحظة بتقول ليه
   setKey('be.min_roas', '5'); e.c.resetCaches_(); e.c.liveTick();
   const v2 = sh.getDataRange().getValues(), r2 = v2.findIndex(x => String(x[4]).trim() === 'Lip Oil | K3');
-  assert.deepEqual(v2[r2].slice(12, 17), [4.67, 5, 150, 81, 86]);
+  assert.deepEqual(v2[r2].slice(12, 17), [4.67, 5, 150, 80, 82]);
   assert.equal(sh.attr(r2 + 1, 13).bg, '#f4cccc', 'الرؤاس أحمر');
   assert.equal(sh.attr(r2 + 1, 17).fc, '#b45f06', 'الكسبان برتقاني');
-  assert.match(sh.attr(r2 + 1, 14).note, /كسبان 86 قبل المصاريف الثابتة، بس الرؤاس 4\.67 تحت الحد الأدنى 5 \(be\.min_roas في Settings\)$/);
+  assert.match(sh.attr(r2 + 1, 14).note, /تعادل ROAS = متوسط الأوردر المسجّل 400 ÷ 112 = 3\.57، أقل من 5 \(be\.min_roas\) فبقى 5\nتعادل CPP = 400 ÷ 5 = 80/);
+  assert.match(sh.attr(r2 + 1, 14).note, /كسبان 82 قبل المصاريف الثابتة، بس الرؤاس 4\.67 تحت الحد الأدنى 5 \(be\.min_roas في Settings\)$/);
 });
 
 test('الواقفة الكويسة (🔁) بتتراجع على أرقام آخر 14 يوم قدام نفس التعادل الثابت اللي الصف بيعرضه', () => {
-  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)', M = probe.c.econWindows_(today).M.to;
   const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
     adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
-  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T10:00:00+03:00',
+  const flow = (id, day, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + day + 'T10:00:00+03:00',
     B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
-  const rows = [], orders = [];
+  const rows = [], orders = [], st = {};
   let oid = 1;
   // K4 واقفة من 4 أيام: صرفت 105 في اليوم من يوم 4 لـ 17. أيام 14 لـ 17 أوردرين كبار (700، قطعتين) كل يوم، وأيام 4 لـ 7 أوردر صغير (400)، وأيام 8 لـ 13 مفيش
   for (let n = 4; n <= 17; n++) {
     rows.push(ad(n, 'K4', '1200000000411', 105));
-    if (n >= 14) [0, 1].forEach(() => orders.push(flow(oid++, n, '1200000000411', 'Lip Oil x2', 700)));
-    else if (n <= 7) orders.push(flow(oid++, n, '1200000000411', 'Lip Oil x1', 400));
+    if (n >= 14) [0, 1].forEach(() => orders.push(flow(oid++, d(n), '1200000000411', 'Lip Oil x2', 700)));
+    else if (n <= 7) orders.push(flow(oid++, d(n), '1200000000411', 'Lip Oil x1', 400));
   }
-  const st = {};
-  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999', 'Lip Oil x1', 400)); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  // الشهر اللي فات: 25 أوردر لـ K4 بـ 400: 20 اتسلّموا و 5 اتلغوا قبل الشحن (مفيش مرتجع)
+  for (let i = 0; i < 25; i++) { const id = oid++; orders.push(flow(id, M, '1200000000411', 'Lip Oil x1', 400)); st[id] = i < 20 ? 'D' : 'C'; }
   const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders, activeAds: { [A1]: [] },
     stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
-  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.c.liveTick(); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
   e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
     ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
   e.c.liveTick(); e.c.liveTick();
-  // التعادل الثابت: أوردرات Lip Oil في آخر 90 يوم (4 × 400 و 8 × 700 و 40 × 400 = 52 أوردر): متوسط 446.15 بيسيب 134.01 → 3.33
+  // التعادل الثابت من أوردرات K4 في الشهر اللي فات: (400 − 150 − 80 − 20) × 80% = 120 → 400 ÷ 120 = 3.33
   // القرار (آخر 21 يوم): صرف 1470 و 12 أوردر برؤاس 4.9 فوقه، وآخر أيام صرفتها (3.81) فوقه كمان: "كانت كويسة"
   const tree = e.c.mcTree_(), K4 = tree.camps.find(c => c.id === 'K4');
   e.c.mcJudgeAll_(tree.camps, e.c.products_(), {}, {}, new Set());
@@ -3997,27 +4041,28 @@ test('المؤشر (القرار) على آخر 7 أيام كاملة قدام �
   assert.equal(C1()[1], '🟠');
 });
 
-test('كسبان / خسران فيه التقديري (أوردرات DIRECT بنصيب الصف): كل أوردر بقيمته وبضاعته، وبرتقاني لو كسبان بالتقديري بس', () => {
-  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)';
+test('كسبان / خسران فيه التقديري (أوردرات DIRECT بنصيب الصف): كل أوردر بحالته، وبرتقاني لو كسبان بالتقديري بس', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)', M = probe.c.econWindows_(today).M.to;
   const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
     adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
-  const flow = (id, n, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T10:00:00+03:00',
+  const flow = (id, day, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + day + 'T10:00:00+03:00',
     B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
-  const direct = (id, n, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d(n) + 'T11:00:00+03:00',
+  const direct = (id, day, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + day + 'T11:00:00+03:00',
     B, B, B, B, B, B, B, B, 'Direct(Chancestoreegy)', items, '4655075'];
-  const rows = [], orders = [];
+  const rows = [], orders = [], st = {};
   let oid = 1;
   // K6 إمبارح: صرف 300، أوردر UTM بـ 700 (قطعتين)، وأوردرين DIRECT بـ 400 (قطعة) والإعلان ده لوحده اللي صرف إمبارح: التقديري كله ليه
   rows.push(ad(1, 'K6', '1200000000611', 300));
-  orders.push(flow(oid++, 1, '1200000000611', 'Lip Oil x2', 700), direct(oid++, 1, 'Lip Oil x1', 400), direct(oid++, 1, 'Lip Oil x1', 400));
-  const st = {};
-  for (let i = 0; i < 40; i++) { const id = oid++; orders.push(flow(id, 20 + (i % 20), '1200000000999', 'Lip Oil x1', 400)); st[id] = i < 30 ? 'D' : i < 36 ? 'R' : 'C'; }
+  orders.push(flow(oid++, d(1), '1200000000611', 'Lip Oil x2', 700), direct(oid++, d(1), 'Lip Oil x1', 400), direct(oid++, d(1), 'Lip Oil x1', 400));
+  // الشهر اللي فات: 25 أوردر لـ K6 بـ 400: 20 اتسلّموا و 5 رجعوا (هما كمان أوردرات المتجر كله)
+  for (let i = 0; i < 25; i++) { const id = oid++; orders.push(flow(id, M, '1200000000611', 'Lip Oil x1', 400)); st[id] = i < 20 ? 'D' : 'R'; }
   const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
     activeAds: { [A1]: ['1200000000611'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
-  setKey('costs.shipping', '79.0'); setKey('costs.return_shipping', '59'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  e.c.liveTick(); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
   e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
     ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
@@ -4026,15 +4071,15 @@ test('كسبان / خسران فيه التقديري (أوردرات DIRECT ب�
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   const v = sh.getDataRange().getValues(), r = v.findIndex(x => String(x[4]).trim() === 'Lip Oil | K6'), K6 = v[r];
-  // أوردر الـ UTM بيسيب 235.55 (زي ما هو)، وكل أوردر DIRECT بـ 400 بيسيب 0.8 × (400 − 150 − 79 − 15.4) − 0.12 × (59 + 15.4) = 115.55
-  // الكسبان = 235.55 + 2 × 115.55 − 300 = 166.65 (من غير ضريبة). من غير التقديري: 235.55 − 300 = −64
-  // الرؤاس والـ CPP بأوردرات الـ UTM بس: 2.33 تحت التعادل الثابت 3.44 (أوردرات Lip Oil في آخر 90 يوم: 43 أوردر)، و CPP 300 فوق 118
+  // أوردر الـ UTM (لسه من غير حالة) بنسب الكامبين: 0.8 × (700 − 300 − 80 − 20 − 0.25 × 40) = 232، وكل أوردر DIRECT بنسب المتجر:
+  // 0.8 × (400 − 150 − 80 − 20 − 10) = 112. الكسبان = 232 + 2 × 112 − 300 = 156. من غير التقديري: 232 − 300 = −68
+  // الرؤاس والـ CPP بأوردرات الـ UTM بس: 2.33 تحت التعادل الثابت 3.57، و CPP 300 فوق 112
   // (الدوبليكيشن: 2 أوردر على Meta و 3 في شوبيفاي بالتقديري = −50%)
-  assert.deepEqual(K6.slice(9, 17), [1, 2, -0.5, 2.33, 3.44, 300, 118, 167]);
+  assert.deepEqual(K6.slice(9, 17), [1, 2, -0.5, 2.33, 3.57, 300, 112, 156]);
   assert.equal(sh.attr(r + 1, 13).bg, '#f4cccc', 'الرؤاس أحمر');
   assert.equal(sh.attr(r + 1, 17).fc, '#b45f06', 'كسبان بالتقديري بس: برتقاني');
-  assert.match(sh.attr(r + 1, 14).note, /\nكسبان \/ خسران فيه التقديري: 2 أوردر من غير مصدر بيسيبوا 231 \(بنصيب الصف منهم\)\. من غير التقديري: -64\nكسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة 64$/);
-  assert.match(String(v[2][0]), /كسبان \/ خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه فعلًا قبل الإعلان، الـ UTM والتقديري/);
+  assert.match(sh.attr(r + 1, 14).note, /\n\nكسبان \/ خسران = كل أوردر بحالته دلوقتي − الصرف: 1 أوردر UTM \(0 اتسلّم، 0 رجع، 0 اتلغى، 1 لسه مفتوح\)\nكسبان \/ خسران فيه التقديري: 2 أوردر من غير مصدر بيسيبوا 224 \(بنصيب الصف منهم\)\. من غير التقديري: -68\nكسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة 68$/);
+  assert.match(String(v[2][0]), /كسبان \/ خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، كل أوردر بحالته دلوقتي/);
 });
 
 test('Today: التشيك ليست فيها Exclude Refused (كل أد سيت شغالة عاملة Exclude لأوديانس الريفيوزد) و No Engaged View (الأتريبيوشن Engaged-view: None)', () => {

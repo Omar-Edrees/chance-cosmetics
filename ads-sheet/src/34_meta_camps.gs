@@ -493,22 +493,15 @@ function mcTree_() {
     t.spend += num_(r[9]); t.imp += num_(r[10]); t.reach += num_(r[11]); t.clicks += num_(r[12]); t.v3 += num_(r[13]);
   });
   // Shopify orders of each window: the order's ad, else its ad set (utm_term), else its campaign.
-  // Each order's economics too (43_unit_econ.gs): what it leaves before ads, for the row's break-even from its real basket.
   const keys = Object.keys(wins), since = keys.reduce((m, k) => (wins[k].from < m ? wins[k].from : m), '9999');
-  const econOk = econStore_().ok;
   if (keys.length && ss_().getSheetByName(APP.T.ORDERS)) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, since).forEach(o => {
     if (o[3] !== 'META') return;
     const d = asKey_(o[2]), in_ = keys.filter(k => d >= wins[k].from && d <= wins[k].to);
     if (!in_.length) return;
     const a = ads.get(String(o[14] || '')), s = a ? sets.get(a.set) : sets.get(String(o[17] || ''));
     const c = a ? camps.get(a.camp) : s ? camps.get(s.camp) : camps.get(String(o[16] || ''));
-    const x = econOk && (a || s || c) ? econOrder_(o) : null;
     [a, s, c].forEach(n => {
-      if (n) in_.forEach(k => {
-        const t = n.w[k];
-        t.orders++; t.revenue += num_(o[7]);
-        if (x) { t.econN = (t.econN || 0) + 1; t.econV = (t.econV || 0) + x.value; t.econC = (t.econC || 0) + x.contrib; t.econG = (t.econG || 0) + x.goods; t.econP = (t.econP || 0) + x.pieces; t.econD = (t.econD || 0) + x.d; t.econR = (t.econR || 0) + x.r; t.econK = (t.econK || 0) + x.dk; t.econL = (t.econL || 0) + x.rl; }
-      });
+      if (n) in_.forEach(k => { const t = n.w[k]; t.orders++; t.revenue += num_(o[7]); });
     });
   });
   // Running now, and the product: each ad's from the Ad Map, an ad set's / campaign's = most spend.
@@ -607,34 +600,26 @@ function fetchMcCatalogKinds_(campIds) {
 }
 
 /*
- * Break-even of a row: {v: ROAS, aov, cpa (cost per Shopify order on the ad spend), contrib (what an order leaves before
- * ads), real, loss, src}. ref = the account's 14-day stats (the last fallback). FIXED: it never depends on the period in B2
- * or on the row's own few orders, only on its product's last 90 days (econBasket_, worked out once a day), so a product's
- * break-even is the same on every row and every day of the week. From the first that's there (43_unit_econ.gs):
- *  1) its product's store orders of the last 90 full days (ECON.BE_MIN or more, every channel): their average order value,
- *     goods and delivery; a catalog row: the orders of catalog ads.
- *  2) its product alone (تاب تكلفة المنتجات, or the Products tab's own numbers).
- *  3) the whole store's orders of the last 90 days (a page with many products, unmapped).
- *  4) the store's costs in Settings, and be.roas only when there are no costs at all.
- * Never a ROAS under be.min_roas (4 at Chance): econTarget_ raises it to that.
+ * Break-even of a campaign (its ad sets and ads show the same): {v: ROAS, aov, cpa (the most a Shopify order may cost on the
+ * ad spend), contrib (the same before be.min_roas), real, loss, src, parts}. ref = the account's 14-day stats (the last
+ * fallback). FIXED: worked out once a day (econRef_), never from the period in B2. The owner's way (43_unit_econ.gs, his tab
+ * «تجربة» in the limits sheet): from the last closed month's mature orders,
+ *  1) the campaign's own when ECON.REF_MIN or more (the delivery rate from its last 14 mature days when 20 or more there),
+ *  2) else its ad account's, 3) else the whole store's;
+ *  4) no orders with a status to go by: its product alone (تاب تكلفة المنتجات, or the Products tab's own numbers), then
+ *     the store's costs in Settings, and be.roas only when there are no costs at all;
  *  5) the account's 14-day ROAS: not a break-even (real false), only so the decision has something to go by.
+ * Never a ROAS under be.min_roas: econTarget_ raises it to that.
  */
 function mcTarget_(n, prods, ref) {
-  const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), tax = 1 + taxRate_();
-  const B = econBasket_(), span = 'في آخر ' + ECON.BE_DAYS + ' يوم';
-  if (B) {
-    const t = n.product === APP.CATALOG ? econBasketTarget_(B.cat, 'أوردرات إعلانات الكتالوج في آخر ' + ECON.BE_DAYS + ' يوم', span)
-      : n.product ? econBasketTarget_(B.by[norm_(n.product)], 'أوردرات ' + n.product + ' في آخر ' + ECON.BE_DAYS + ' يوم', span) : null;
-    if (t) return t;
-  }
+  const t = econCampTarget_(n.tiktok ? 'TIKTOK' : 'META', String(n.id || ''), String(n.acc || ''));
+  if (t) return t;
+  const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), tax = 1 + taxRate_(), F = beFloor_();
   const e = breakEvenRaw_(p);
   if (e && e.econ) return Object.assign(econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : '') + ' (القطعة لوحدها)'), { parts: e.parts });
-  const st = B ? econBasketTarget_(B.all, 'أوردرات المتجر كله في آخر ' + ECON.BE_DAYS + ' يوم', span) : null;
-  if (st) return st;
   const aov = p && p.price ? p.price : all.orders > 0 ? all.revenue / all.orders : ref.aov;
   if (e && e.contrib > 0 && aov) return econTarget_(e.contrib, aov, 'تعادل ' + n.product);
   const b = beRoasRaw_(aov || 0);
-  const F = beFloor_();
   if (b.v && aov > 0) return econTarget_(aov * tax / b.v, aov, 'تعادل المتجر');
   if (b.v) return { v: Math.max(b.v, F), aov: aov, cpa: 0, contrib: 0, real: true, src: 'تعادل المتجر' };
   return ref.roas ? { v: Math.max(ref.roas, F), aov: aov || ref.aov, real: false, src: 'متوسط الحساب 14 يوم (مفيش تكاليف)' } : { v: null, aov: aov, src: '' };
@@ -728,9 +713,9 @@ function mcGoodMin_() { return Math.max(MC.MIN_ORDERS, cfgNum_('rules.winner_min
 
 /*
  * The break-even a row shows for a period (s = its sums there, dupData_): {tg, be, N}. Always the row's fixed one
- * (mcTarget_: its product's last 90 days), the same whatever the period: only the numbers next to it change. be = false on
- * a messages row, or when the only target is the account's average (no costs). N = the period's orders with their
- * economics (for كسبان / خسران).
+ * (mcTarget_: its campaign's orders of the last closed month, else its account's, else the store's), the same whatever the
+ * period: only the numbers next to it change. be = false on a messages row, or when the only target is the account's
+ * average (no costs). N = the period's orders with their economics (for كسبان / خسران).
  */
 function mcShownTarget_(n, s) {
   const t = n.target || {}, be = !(n.verdict && n.verdict.code === '💬') && !!t.real;
@@ -921,14 +906,14 @@ function mcLifeOf_(L, lists) {
 }
 /*
  * Shopify orders and sales of every Meta campaign since the first order in the sheet: {campaign id: {orders, revenue}}.
- * The orders older than ECON.RATE_DAYS days are counted once a day (the whole Orders Raw and Ads Raw: the slowest reads of
+ * The orders older than ECON.RECENT_DAYS days are counted once a day (the whole Orders Raw and Ads Raw: the slowest reads of
  * the tab) and kept (MCP.LIFE_SHOP), again when Orders Raw was read whole again (ORDERS_HASH) or their number changed;
  * the newer ones (the rows an update rewrites, and read already for the break-even) are added every time.
  */
 function mcLifeShop_() {
   const out = {}, osh = ss_().getSheetByName(APP.T.ORDERS);
   if (!osh) return out;
-  const today = todayKey_(), cut = shiftKey_(today, -ECON.RATE_DAYS), adCamp = new Map();
+  const today = todayKey_(), cut = shiftKey_(today, -ECON.RECENT_DAYS), adCamp = new Map();
   const add = (by, o) => {
     if (o[3] !== 'META') return;
     const c = adCamp.get(String(o[14] || '')) || String(o[16] || '');
@@ -1032,17 +1017,17 @@ function mcJudgeAll_(camps, prods, stock, budgets, msg) {
   const byAcc = {}, refOf = {};
   camps.forEach(c => { (byAcc[c.acc] = byAcc[c.acc] || []).push(c); });
   Object.keys(byAcc).forEach(id => { refOf[id] = mcStats_(accSum(byAcc[id])[14]); });
-  const judge = (n, acc) => {
+  const judge = (n, acc, tg) => {
     n.budget = budgets[n.id] || 0;
     const ref = refOf[acc];
-    n.target = mcTarget_(n, prods, ref);
+    n.target = tg || mcTarget_(n, prods, ref); // an ad set or ad: its campaign's break-even
     // A messages-only account (accounts.messages_only): its ads bring chats, not store orders, so Shopify ROAS doesn't judge them.
     n.verdict = msg.has(String(acc)) ? { code: '💬', word: MC.WORDS[n.level]['💬'], metric: '',
       reason: 'حساب مسجات: الأوردرات بتيجي من الشات ومش متتبعة، فمش بيتحكم عليها بـ Shopify ROAS' } : mcJudge_(n, n.target, ref, stock);
   };
   camps.forEach(c => {
     judge(c, c.acc);
-    c.kids.sort(mcBySpend_).forEach(s => { judge(s, c.acc); s.kids.sort(mcBySpend_).forEach(a => judge(a, c.acc)); });
+    c.kids.sort(mcBySpend_).forEach(s => { judge(s, c.acc, c.target); s.kids.sort(mcBySpend_).forEach(a => judge(a, c.acc, c.target)); });
     if (!c.budget) { const sum = c.kids.filter(s => s.active && s.budget > 0).reduce((x, s) => x + s.budget, 0); c.budget = sum; c.budgetSum = sum > 0; }
   });
   camps.sort((a, b) => (MC.ORDER[a.verdict.code] - MC.ORDER[b.verdict.code]) || mcBySpend_(a, b));
@@ -1116,6 +1101,9 @@ function writeMetaCamps_() {
     if (!c) mcMergeNew_(tree.camps, [d], d.acc, true); else mcMergeNew_(c.kids, d.kids, c.acc, false);
   }));
   tree.camps.forEach(c => mcNewBudgets_(c, budgets));
+  // The new rows get their campaign's break-even too (a new campaign: its ad account's, else the whole store's).
+  const fill = (n, tg) => { if (n.fresh) n.target = tg; n.kids.forEach(k => fill(k, tg)); };
+  tree.camps.forEach(c => fill(c, c.fresh ? mcTarget_(c, prods, { roas: null, aov: null }) : c.target));
   const looks = dups.map(dup => {
     const look = new Map();
     ['META', 'TIKTOK'].forEach(p => { const walk = n => { look.set(p + '|' + n.level + '|' + n.id, n.sum); n.kids.forEach(walk); }; dup[p].camps.forEach(walk); });
@@ -1284,9 +1272,10 @@ function writeMetaCamps_() {
     if (dupR !== null) num(12, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupBg(dupR) });
     else num(12, '', '@');
     // The break-even and what the period left after the ads, before the fixed costs (mcShownTarget_): كسبان = what the
-    // period's orders leave − the spend with the tax: the UTM ones and the estimate (DIRECT, its share), each order its own
-    // value and goods (an order without them: the row's basket, unit). A break-even with no order value to go by (be.roas
-    // typed by hand, no orders) has no تعادل CPP and no كسبان: blank, not 0. ROAS and CPP stay on the UTM orders.
+    // period's orders leave − the spend (with the tax, if any): the UTM ones and the estimate (DIRECT, its share), each order
+    // by where it stands now (econLeft_: delivered, returned, cancelled, open at the row's rates), its own value and goods
+    // (an order without them: the row's break-even, unit). A break-even with no order value to go by (be.roas typed by
+    // hand, no orders) has no تعادل CPP and no كسبان: blank, not 0. ROAS and CPP stay on the UTM orders.
     const t17 = n.target || {}, shown = mcShownTarget_(n, s), tg = shown.tg, be = shown.be, N = shown.N;
     const roas = ratio(s.rev, s.spend), T = tg.v, cpp = ratio(s.spend, s.utm), cpa = tg.cpa > 0 ? tg.cpa : null;
     x.note = tg.real ? econNote_(tg.parts, tg) : '';
@@ -1303,6 +1292,8 @@ function writeMetaCamps_() {
     const utmLeft = left(s.utm, N, s.econC), dirLeft = left(dirAll, dirEcon, s.dirC || 0);
     const profit = be && (s.spend > 0 || s.utm > 0 || dirAll > 0) && known ? utmLeft + dirLeft - adTax : null;
     // What the estimate brought, in the note: the profit with it and without it.
+    if (typeof profit === 'number' && N > 0) x.note += (x.note ? '\n\n' : '') + 'كسبان / خسران = كل أوردر بحالته دلوقتي − الصرف: ' + N + ' أوردر UTM (' + s.stD + ' اتسلّم، ' +
+      s.stR + ' رجع، ' + s.stC + ' اتلغى، ' + s.stO + ' لسه مفتوح)';
     if (typeof profit === 'number' && dirAll >= 0.05) x.note += (x.note ? '\n' : '') + 'كسبان / خسران فيه التقديري: ' + Math.round(dirAll * 10) / 10 +
       ' أوردر من غير مصدر بيسيبوا ' + Math.round(dirLeft) + ' (بنصيب الصف منهم). من غير التقديري: ' + Math.round(profit - dirLeft);
     // On the be.min_roas floor the row can leave money and still be under the ROAS you want; or it's in profit only thanks to the
@@ -1322,12 +1313,13 @@ function writeMetaCamps_() {
   };
   const warn = econWarn_();
   const paint = (pi, put, note) => {
-    const per = pers[pi], pd = pdataOf(pi);
+    const per = pers[pi], pd = pdataOf(pi), ew = econWindows_();
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
-      'تعادل ROAS و تعادل CPP ثابتين: مابيتغيروش مع الفترة اللي في B2، بيتحسبوا مرة في اليوم على منتج الصف من أوردرات المتجر بتاعته في آخر ' + ECON.BE_DAYS + ' يوم (' + ECON.BE_MIN + ' أوردرات أو أكتر: متوسط الأوردر والبضاعة ونسبة التسليم؛ الكتالوج من أوردرات إعلانات الكتالوج)، وإلا من تكلفة المنتج لوحده (تاب ' + ECON.TAB + ')، وإلا أوردرات المتجر كله في آخر ' + ECON.BE_DAYS + ' يوم: بعد البضاعة والشحن والتغليف (' + packPiece_() + ' للأوردر، باكينج واحد مهما كان فيه كام قطعة) والمرتجع ونسبة التسليم' + (taxRate_() ? ' والضريبة' : '') + (beFloor_() ? '، وماينزلش عن ' + beFloor_() : '') + '. ' +
-      'CPP = الصرف' + (taxRate_() ? ' (من غير الضريبة)' : '') + ' ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه فعلًا قبل الإعلان، الـ UTM والتقديري (كل أوردر بقيمته وبضاعته، والتقديري بنصيب الصف منه) − الصرف' + (taxRate_() ? ' بالضريبة' : '') + '، قبل المصاريف الثابتة، وبرتقاني لو كسبان بالتقديري بس. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
+      'تعادل ROAS و تعادل CPP ثابتين: مابيتغيروش مع الفترة اللي في B2، بيتحسبوا مرة في اليوم بطريقة شيت الحدود من أوردرات الشهر اللي فات اللي حالتها بانت (' + econSpan_(ew.M.from, ew.M.to) + '): أوردرات الكامبين نفسها لو ' + ECON.REF_MIN + ' أو أكتر، وإلا أوردرات حساب الإعلان، وإلا المتجر كله، والأد سيتس والإعلانات زي الكامبين بتاعتهم. ' +
+      'التعادل للمتسلّم = متوسط الأوردر المتسلّم − البضاعة − شحن بوسطة − التغليف (' + packPiece_() + ' للأوردر المتسلّم) − نصيبه من المرتجع (اللي رجع ÷ اللي اتسلّم × رسوم الرجوع)، × نسبة التسليم = تعادل CPP (أقصى تكلفة للأوردر المسجّل في شوبيفاي)، وتعادل ROAS = متوسط الأوردر المسجّل ÷ تعادل CPP' + (taxRate_() ? ' بالضريبة' : '') + (beFloor_() ? '، وماينزلش عن ' + beFloor_() + ' (be.min_roas)' : '') + '. الحساب بالأرقام في نوت خانة تعادل ROAS. ' +
+      'CPP = الصرف' + (taxRate_() ? ' (من غير الضريبة)' : '') + ' ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، كل أوردر بحالته دلوقتي (اتسلّم: اللي سابه فعلًا، رجع: − رسوم الرجوع، اتلغى: 0، لسه مفتوح: بنسب الصف)، الـ UTM والتقديري (بنصيب الصف منه) − الصرف' + (taxRate_() ? ' بالضريبة' : '') + '، قبل المصاريف الثابتة، وبرتقاني لو كسبان بالتقديري بس. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', warn ? { fc: '#991b1b', bg: '#fde2e2', b: 'bold' } : { fc: '#374151' });
     pcards.forEach(c => cardCells(c, dups[pi], put));

@@ -23,11 +23,12 @@ const DUP = { TAB: 'Duplication', HIGH: 0.2 };
 function dupRate_(pixel, shop) { return pixel > 0 ? (pixel - shop) / pixel : null; }
 
 /* rev: the UTM orders' sales (Today's offers table, ROAS in Meta Campaigns); imp and clicks for CPM / CTR / conversion. */
-/* econ*: the UTM orders' own economics (43_unit_econ.gs) summed, for Meta Campaigns' break-even and profit of the period. */
-/* dir*: the same for the estimate (DIRECT, each order's share): how many have their economics, their value and what they leave. */
+/* econN / econC: how many UTM orders have their economics (43_unit_econ.gs) and what they leave before the ads, each by where */
+/* it stands now (econLeft_), for Meta Campaigns' كسبان / خسران; stD / stR / stC / stO: of them delivered, returned, cancelled, */
+/* still open. dirN / dirC: the same for the estimate (DIRECT, each order's share). */
 function dupZero_() {
   return { spend: 0, pixel: 0, utm: 0, direct: 0, rev: 0, imp: 0, clicks: 0,
-    econN: 0, econV: 0, econC: 0, econG: 0, econP: 0, econD: 0, econR: 0, econK: 0, econL: 0, dirN: 0, dirV: 0, dirC: 0 };
+    econN: 0, econC: 0, stD: 0, stR: 0, stC: 0, stO: 0, dirN: 0, dirC: 0 };
 }
 
 /*
@@ -51,7 +52,8 @@ function dupData_(from, to) {
   const make = (pl, map, level, id, name, acc, parent) => {
     let n = map.get(id);
     if (!n) {
-      n = { key: level + '|' + id, level: level, id: id, name: name || id, acc: acc, kids: [], t: dupZero_() };
+      // camp: the campaign it's in (an ad set's and an ad's break-even is their campaign's: econRefOf_).
+      n = { key: level + '|' + id, level: level, id: id, name: name || id, acc: acc, kids: [], t: dupZero_(), camp: level === 'campaign' ? id : (parent && parent.camp) || '' };
       map.set(id, n);
       if (parent) parent.kids.push(n);
     }
@@ -78,10 +80,10 @@ function dupData_(from, to) {
 
   // Shopify orders.
   const directs = [];
+  let eok = false;
+  try { eok = econStore_().ok; } catch (e) { eok = false; }
   if (ss_().getSheetByName(APP.T.ORDERS)) {
     const known = metaIdsOf_();
-    let eok = false;
-    try { eok = econStore_().ok; } catch (e) { eok = false; }
     recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
       const d = asKey_(o[2]), p = o[3];
       if (!d || d < from || d > to) return;
@@ -94,19 +96,24 @@ function dupData_(from, to) {
       n.t.utm++; n.t.rev += num_(o[7]);
       const x = eok ? econOrder_(o) : null;
       if (x) {
-        const t = n.t;
-        t.econN++; t.econV += x.value; t.econC += x.contrib; t.econG += x.goods; t.econP += x.pieces; t.econD += x.d; t.econR += x.r; t.econK += x.dk; t.econL += x.rl;
+        // What it leaves by where it stands now; an open one at its campaign's rates (the row's break-even).
+        const t = n.t, cn = P[p].camps.get(n.camp), ref = econRefOf_(p, n.camp, cn ? cn.acc : '');
+        t.econN++; t.econC += econLeft_(x, ref);
+        if (x.code === 'D') t.stD++; else if (x.code === 'R') t.stR++; else if (x.code === 'C') t.stC++; else t.stO++;
       }
     });
   }
+  let storeRef = null;
+  try { storeRef = eok ? econRefOf_('', '', '') : null; } catch (e) { storeRef = null; }
   directs.forEach(x => {
     const list = dayAds[x.d] || [], same = list.filter(y => y.product && y.product === x.product), use = same.length ? same : list;
     const tot = use.reduce((s, y) => s + y.spend, 0);
     if (!(tot > 0)) { P.META.directLost++; return; }
+    const left = x.x ? econLeft_(x.x, storeRef) : 0; // an open one at the store's rates: it has no campaign of its own
     use.forEach(y => {
       const f = y.spend / tot, t = y.n.t;
       t.direct += f;
-      if (x.x) { t.dirN += f; t.dirV += f * x.x.value; t.dirC += f * x.x.contrib; }
+      if (x.x) { t.dirN += f; t.dirC += f * left; }
     });
   });
 

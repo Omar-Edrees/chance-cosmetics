@@ -5,14 +5,15 @@ function beRoas_(aov) {
   return x;
 }
 /*
- * The store's break-even ROAS before the floor: from the cost tab and the last 30 days' orders, else the costs in Settings,
- * and be.roas only when there are no costs at all (it's no fixed number: every row and product has its own).
+ * The store's break-even ROAS before the floor: from the cost tab and the store's orders of the last closed month (econRef_),
+ * else the costs in Settings, and be.roas only when there are no costs at all (it's no fixed number: every row and product
+ * has its own).
  */
 function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
-  // The cost tab and the last 30 days' orders first (the customer's shipping fee, the returns, one packing per order).
+  // The cost tab and the store's orders first (the goods, the returns, one packing per delivered order, the delivery rate).
   const e = econStoreRoas_(aov);
-  if (e) return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات آخر ' + ECON.BASKET_DAYS + ' يوم' };
+  if (e) { const w = econWindows_(); return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات المتجر ' + econSpan_(w.M.from, w.M.to) }; }
   const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_(); // one packing per order
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {
