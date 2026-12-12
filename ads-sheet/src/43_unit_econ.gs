@@ -10,6 +10,9 @@
  *    paid another way, not money lost) − its share of the returns: returned ÷ delivered × the return fee Bosta takes on a
  *    returned order (costs.return_shipping, the owner's «رسوم الرجوع»). An order cancelled before shipping costs nothing; a
  *    returned piece is sold again.
+ *  − the fixed costs' share of one delivered order (econFixed_, from 1.104.0): costs.fixed_per_order, else worked out from
+ *    be.roas (the whole store's break-even ROAS after the fixed costs, 5.5) so the store's break-even comes out be.roas
+ *    exactly; empty both = before the fixed costs (the limits sheet's way).
  *  تعادل CPP, the most one PLACED Shopify order may cost (the CPP column) = التعادل للمتسلّم × delivered ÷ placed.
  *  تعادل ROAS = the placed orders' average value ÷ تعادل CPP, never under be.min_roas.
  *
@@ -132,6 +135,7 @@ function econNote_(x, tg) {
   if (c.coll) lines.push('− فرق التحصيل ' + pct(c.coll) + ': ' + f(x.coll));
   lines.push('− نصيبه من المرتجع' + (x.est ? ' (المتجر)' : '') + ': ' + x.r + ' رجع ÷ ' + x.d + ' اتسلّم × رسوم الرجوع ' + f(c.ret) +
     (c.other ? ' + ' + f(c.other) : '') + ' = ' + f(x.share));
+  if (x.fix) lines.push('− نصيبه من المصاريف الثابتة: ' + f(x.fix) + ' (' + econFixedSrc_() + ')');
   lines.push('= التعادل للمتسلّم (أقصى إعلان للأوردر اللي بيتسلّم): ' + f(x.be));
   if (!(x.be > 0)) { lines.push('الأوردر بيخسر حتى من غير إعلان'); return lines.join('\n'); }
   lines.push('× نسبة التسليم ' + pct(x.rate) + ' (' + x.rfrom + ')');
@@ -285,12 +289,34 @@ function econOrderOf_(o, st) {
  * yet (or no status yet) = the row's delivery rate, like its break-even. ref = econRefOf_.
  */
 function econLeft_(x, ref) {
-  if (x.code === 'D') return x.m;
+  const m = x.m - econFixed_(); // after its share of the fixed costs, like the break-even
+  if (x.code === 'D') return m;
   if (x.code === 'R') return -x.lost;
   if (x.code === 'C') return 0;
   if (!ref) return 0;
-  if (x.code === 'S') return ref.ps * x.m - (1 - ref.ps) * x.lost;
-  return ref.rate * (x.m - ref.rd * x.lost);
+  if (x.code === 'S') return ref.ps * m - (1 - ref.ps) * x.lost;
+  return ref.rate * (m - ref.rd * x.lost);
+}
+
+/*
+ * The fixed costs' share of one delivered order (salaries, rent...): costs.fixed_per_order when typed, else what makes the
+ * whole store's break-even ROAS (its orders of the last closed month) come out be.roas: the store's التعادل للمتسلّم −
+ * its placed AOV ÷ (be.roas × its delivery rate). 0 when neither is there (before the fixed costs, the limits sheet's way).
+ */
+function econFixed_() {
+  if (ECON_.fix !== undefined) return ECON_.fix;
+  ECON_.fix = 0;
+  const typed = cfgNum_('costs.fixed_per_order');
+  if (typed !== null) return (ECON_.fix = Math.max(0, typed));
+  const T = cfgNum_('be.roas'), ref = T > 0 ? econRefOf_('', '', '') : null;
+  if (!ref) return 0;
+  const c = econCfg_(), g = ref.g, V = g.v / g.d, be = V - g.g / g.d - c.ship - c.other - c.pack - c.coll * V - ref.rd * c.lost;
+  const fix = be - (g.p / g.n) * (1 + taxRate_()) / (T * ref.rate);
+  return (ECON_.fix = fix > 0 ? Math.round(fix * 10) / 10 : 0);
+}
+/* Where the fixed costs' share comes from, for the notes. */
+function econFixedSrc_() {
+  return cfgNum_('costs.fixed_per_order') !== null ? 'costs.fixed_per_order' : 'عشان تعادل المتجر كله يبقى ' + cfgNum_('be.roas') + ' (be.roas)';
 }
 
 /* The windows of a day (today when none): M = the last closed month's mature days, W = the last 14 mature days. */
@@ -407,11 +433,11 @@ function econPick_(R, g, win, who) {
 }
 /* A break-even from a reference (econRefOf_): econTarget_ (what a placed order may cost, its value) with the steps for the note. */
 function econRefTarget_(ref) {
-  const c = econCfg_(), g = ref.g, V = g.v / g.d, G = g.g / g.d, share = ref.rd * c.lost, coll = c.coll * V;
-  const be = V - G - c.ship - c.other - c.pack - coll - share, aov = g.p / g.n;
+  const c = econCfg_(), g = ref.g, V = g.v / g.d, G = g.g / g.d, share = ref.rd * c.lost, coll = c.coll * V, fix = econFixed_();
+  const be = V - G - c.ship - c.other - c.pack - coll - share - fix, aov = g.p / g.n;
   const src = ref.who + ' ' + ref.span + ' (' + g.n + ' أوردر، ' + g.d + ' اتسلّم)';
   return Object.assign(econTarget_(be * ref.rate, aov, src), { ref: ref,
-    parts: { n: g.n, d: g.d, r: g.r, span: ref.span, value: V, goods: G, pieces: g.k / g.d, coll: coll, share: share, be: be, rate: ref.rate,
+    parts: { n: g.n, d: g.d, r: g.r, span: ref.span, value: V, goods: G, pieces: g.k / g.d, coll: coll, share: share, fix: fix, be: be, rate: ref.rate,
       rfrom: ref.rdel + ' اتسلّم من ' + ref.rn + ' أوردر ' + ref.rspan, aov: aov } });
 }
 /* A campaign's break-even (Meta Campaigns; its ad sets and ads show the same), or null without orders to go by. */
@@ -442,11 +468,11 @@ function econProduct_(p) {
   const store = econRefOf_('', '', ''), own = it && it.delivery !== null && it.orders >= ECON.MIN_PRODUCT_ORDERS;
   const rate = own ? it.delivery : store ? store.rate : cfgNum_('rates.delivery');
   if (!(rate > 0)) return null;
-  const value = price + st.fee, rd = store ? store.rd : 0, share = rd * c.lost, coll = c.coll * value;
-  const be = value - cost - c.ship - c.other - c.pack - coll - share, span = R ? econSpan_(R.M.from, R.M.to) : '';
+  const value = price + st.fee, rd = store ? store.rd : 0, share = rd * c.lost, coll = c.coll * value, fix = econFixed_();
+  const be = value - cost - c.ship - c.other - c.pack - coll - share - fix, span = R ? econSpan_(R.M.from, R.M.to) : '';
   return { value: value, contrib: be * rate, econ: true, est: !it || it.est, src: name + ' من سعره وتكلفته',
     parts: { est: true, price: price, fee: st.fee, n: store ? store.g.n : 0, d: store ? store.g.d : 0, r: store ? store.g.r : 0, span: span, value: value,
-      goods: cost, pieces: 1, coll: coll, share: share, be: be, rate: rate, aov: value,
+      goods: cost, pieces: 1, coll: coll, share: share, fix: fix, be: be, rate: rate, aov: value,
       rfrom: own ? 'من تاب ' + ECON.TAB + ': ' + it.orders + ' أوردر' : store ? 'المتجر: ' + store.rdel + ' اتسلّم من ' + store.rn + ' أوردر ' + store.rspan : 'rates.delivery' } };
 }
 
@@ -467,6 +493,6 @@ function econTarget_(contrib, aov, src) {
 function econStoreRoas_(aov) {
   const ref = econRefOf_('', '', ''), c = econCfg_();
   if (!ref || !(aov > 0) || !(ref.g.v > 0)) return null;
-  const be = aov - aov * ref.g.g / ref.g.v - c.ship - c.other - c.pack - c.coll * aov - ref.rd * c.lost, cpa = be * ref.rate;
+  const be = aov - aov * ref.g.g / ref.g.v - c.ship - c.other - c.pack - c.coll * aov - ref.rd * c.lost - econFixed_(), cpa = be * ref.rate;
   return cpa > 0 ? aov * (1 + taxRate_()) / cpa : null;
 }

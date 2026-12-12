@@ -18,7 +18,9 @@ function settingsAddMissing_() {
  */
 const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', '79', '76.4'], ['costs.ad_tax_pct', '0.14', '0'],
   // Same value, the new description (1.102.0: a returned order loses its return fee, no packing; packing on delivered only).
-  ['costs.return_shipping', '53.7', '53.7'], ['costs.packaging_piece', '15.4', '15.4']];
+  ['costs.return_shipping', '53.7', '53.7'], ['costs.packaging_piece', '15.4', '15.4'],
+  // 1.104.0: be.roas = the store's break-even after the fixed costs, each row gets its own from it (the new description).
+  ['be.roas', '5.5', '5.5']];
 function settingsMigrate_(st) {
   const last = st.getLastRow();
   if (last < 2) return;

@@ -3761,6 +3761,21 @@ test('فرق التحصيل (costs.collection_pct): فاضي = 0 زي تقرير
     assert.deepEqual(x.slice(0, 3), [0.017, 133.2, 106.56], val);
     assert.match(x[3], /\n− فرق التحصيل 1\.7%: 6\.8\n/, val);
   });
+
+  // be.roas = تعادل المتجر كله بعد المصاريف الثابتة: نصيب الأوردر المتسلّم منها = 140 − 400 ÷ (5 × 80%) = 40، يتطرح من تعادل كل صف،
+  // فالمتجر بيطلع 5 بالظبط، والأوردر المتسلّم في كسبان / خسران بيسيب 150 − 40 = 110
+  setKey('costs.collection_pct', ''); setKey('be.roas', '5'); e.c.resetCaches_();
+  assert.equal(e.c.econFixed_(), 40);
+  let t = e.c.econCampTarget_('META', '', '');
+  assert.deepEqual([Math.round(t.parts.be * 100) / 100, Math.round(t.cpa * 100) / 100, Math.round(t.v * 100) / 100], [100, 80, 5]);
+  assert.match(e.c.econNote_(t.parts, t), /\n− نصيبه من المصاريف الثابتة: 40 \(عشان تعادل المتجر كله يبقى 5 \(be\.roas\)\)\n= التعادل للمتسلّم .*: 100\n/);
+  assert.equal(e.c.econLeft_({ code: 'D', m: 150, lost: 40 }, null), 110);
+  assert.equal(e.c.beRoas_(400).v, 5, 'تعادل المتجر في Actions و Analysis و تعادل الحسابات');
+  // costs.fixed_per_order مكتوب بإيد بيكسب: 30 → (140 − 30) × 80% = 88
+  setKey('costs.fixed_per_order', '30'); e.c.resetCaches_();
+  t = e.c.econCampTarget_('META', '', '');
+  assert.deepEqual([e.c.econFixed_(), Math.round(t.cpa * 100) / 100], [30, 88]);
+  assert.match(e.c.econNote_(t.parts, t), /− نصيبه من المصاريف الثابتة: 30 \(costs\.fixed_per_order\)/);
 });
 
 test('تعادل ROAS و تعادل CPP ثابتين: نفس الرقم مهما كانت الفترة في B2 (أوردرات الكامبين في الشهر اللي فات)، وكسبان / خسران بفلوس أوردرات الفترة نفسها', () => {
