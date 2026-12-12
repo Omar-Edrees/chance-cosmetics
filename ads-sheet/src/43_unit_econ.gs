@@ -10,9 +10,9 @@
  *    paid another way, not money lost) − its share of the returns: returned ÷ delivered × the return fee Bosta takes on a
  *    returned order (costs.return_shipping, the owner's «رسوم الرجوع»). An order cancelled before shipping costs nothing; a
  *    returned piece is sold again.
- *  − the fixed costs' share of one delivered order (econFixed_, from 1.104.0): costs.fixed_per_order, else worked out from
- *    be.roas (the whole store's break-even ROAS after the fixed costs, 5.5) so the store's break-even comes out be.roas
- *    exactly; empty both = before the fixed costs (the limits sheet's way).
+ *  − the fixed costs' share of one delivered order (econFixed_): costs.fixed_per_order only when typed; empty (as it is)
+ *    = before the fixed costs, the owner's way. be.roas never sets a row's break-even (1.104.0 did, 1.105.0 doesn't): it's
+ *    the whole store's, worked out from the store's last 3 months (econStoreQ_) or typed (be.roas_mode ثابت).
  *  تعادل CPP, the most one PLACED Shopify order may cost (the CPP column) = التعادل للمتسلّم × delivered ÷ placed.
  *  تعادل ROAS = the placed orders' average value ÷ تعادل CPP, never under be.min_roas.
  *
@@ -298,31 +298,30 @@ function econLeft_(x, ref) {
   return ref.rate * (m - ref.rd * x.lost);
 }
 
+/* The fixed costs' share of one delivered order (salaries, rent...): costs.fixed_per_order when typed, else 0 (the owner's way). */
+function econFixed_() { const v = cfgNum_('costs.fixed_per_order'); return v > 0 ? v : 0; }
+function econFixedSrc_() { return 'costs.fixed_per_order'; }
+
 /*
- * The fixed costs' share of one delivered order (salaries, rent...): costs.fixed_per_order when typed, else what makes the
- * whole store's break-even ROAS (its orders of the last closed month) come out be.roas: the store's التعادل للمتسلّم −
- * its placed AOV ÷ (be.roas × its delivery rate). 0 when neither is there (before the fixed costs, the limits sheet's way).
+ * The whole store's break-even from its orders of the last 3 closed months that are mature (Q: Sep 1 – Nov 28 on Dec 12),
+ * the same steps as a campaign's: be.roas when be.roas_mode is تلقائي. {target (econRefTarget_), roas (before any floor)}
+ * or null.
  */
-function econFixed_() {
-  if (ECON_.fix !== undefined) return ECON_.fix;
-  ECON_.fix = 0;
-  const typed = cfgNum_('costs.fixed_per_order');
-  if (typed !== null) return (ECON_.fix = Math.max(0, typed));
-  const T = cfgNum_('be.roas'), ref = T > 0 ? econRefOf_('', '', '') : null;
-  if (!ref) return 0;
-  const c = econCfg_(), g = ref.g, V = g.v / g.d, be = V - g.g / g.d - c.ship - c.other - c.pack - c.coll * V - ref.rd * c.lost;
-  const fix = be - (g.p / g.n) * (1 + taxRate_()) / (T * ref.rate);
-  return (ECON_.fix = fix > 0 ? Math.round(fix * 10) / 10 : 0);
-}
-/* Where the fixed costs' share comes from, for the notes. */
-function econFixedSrc_() {
-  return cfgNum_('costs.fixed_per_order') !== null ? 'costs.fixed_per_order' : 'عشان تعادل المتجر كله يبقى ' + cfgNum_('be.roas') + ' (be.roas)';
+function econStoreQ_() {
+  const R = econRef_(), g = R && R.q;
+  if (!g || g.n < ECON.REF_MIN || !(g.d > 0)) return null;
+  const span = econSpan_(R.Q.from, R.Q.to), t = econRefTarget_({ g: g, who: 'أوردرات المتجر كله', rate: g.d / g.n, rn: g.n, rdel: g.d, rspan: span,
+    rd: g.r / g.d, ps: g.d / (g.d + g.r), span: span });
+  return t.contrib > 0 ? { target: t, roas: t.aov * (1 + taxRate_()) / t.contrib } : null;
 }
 
 /* The windows of a day (today when none): M = the last closed month's mature days, W = the last 14 mature days. */
 function econWindows_(day) {
   const t = day || todayKey_(), end = shiftKey_(t, -1 - ECON.MATURE), first = t.slice(0, 8) + '01', mEnd = shiftKey_(first, -1), mFrom = mEnd.slice(0, 8) + '01';
-  return { M: { from: mFrom, to: end < mEnd ? end : mEnd }, W: { from: shiftKey_(end, -(ECON.RATE_DAYS - 1)), to: end } };
+  let q = mFrom;
+  for (let i = 1; i < 3; i++) q = shiftKey_(q, -1).slice(0, 8) + '01'; // the 1st of the month 2 before the last closed one
+  const mTo = end < mEnd ? end : mEnd;
+  return { M: { from: mFrom, to: mTo }, W: { from: shiftKey_(end, -(ECON.RATE_DAYS - 1)), to: end }, Q: { from: q, to: mTo } };
 }
 
 /*
@@ -342,8 +341,8 @@ function econRef_() {
   let saved = null;
   try { saved = JSON.parse(propGetBig_(ECON.BE_KEY) || 'null'); } catch (e) { saved = null; }
   if (saved && saved.day === day && saved.sig === sig && saved.M) return (ECON_.ref = saved);
-  const from = w.M.from < w.W.from ? w.M.from : w.W.from, to = w.M.to > w.W.to ? w.M.to : w.W.to, link = econLinks_(from);
-  const out = { day: day, sig: sig, M: w.M, W: w.W, all: null, camp: {}, acc: {}, alone: {} }, all = {};
+  const from = w.Q.from, to = w.M.to > w.W.to ? w.M.to : w.W.to, link = econLinks_(w.M.from < w.W.from ? w.M.from : w.W.from);
+  const out = { day: day, sig: sig, M: w.M, W: w.W, Q: w.Q, all: null, q: null, camp: {}, acc: {}, alone: {} }, all = {};
   const add = (map, key, x, inM, inW) => {
     const g = map[key] = map[key] || { n: 0, d: 0, r: 0, c: 0, v: 0, g: 0, k: 0, p: 0, nw: 0, dw: 0 };
     if (inM) {
@@ -357,7 +356,10 @@ function econRef_() {
     if (!d || d < from || d > to) return;
     const x = econOrder_(o);
     if (!x || !x.code) return; // no status: not in the rates
-    const inM = d >= w.M.from && d <= w.M.to, inW = d >= w.W.from && d <= w.W.to, k = econAloneKey_(o[6]), c = econCampOf_(o, link);
+    const inM = d >= w.M.from && d <= w.M.to, inW = d >= w.W.from && d <= w.W.to;
+    if (d <= w.Q.to) add(all, 'q', x, true, false); // the store's last 3 months (be.roas)
+    if (!inM && !inW) return;
+    const k = econAloneKey_(o[6]), c = econCampOf_(o, link);
     add(all, 'all', x, inM, inW);
     if (k) add(out.alone, k, x, inM, inW);
     if (c.camp) add(out.camp, c.plat + '|' + c.camp, x, inM, inW);
@@ -367,6 +369,7 @@ function econRef_() {
   const keep = map => Object.keys(map).forEach(k => { if (map[k].n < ECON.REF_MIN && map[k].nw < ECON.REF_MIN) delete map[k]; else r2(map[k]); });
   keep(out.camp); keep(out.acc); keep(out.alone);
   out.all = all.all ? r2(all.all) : null;
+  out.q = all.q ? r2(all.q) : null;
   try { propSetBig_(ECON.BE_KEY, JSON.stringify(out)); } catch (e) { console.error('BE_BASKET: ' + errText_(e)); }
   return (ECON_.ref = out);
 }
@@ -489,10 +492,3 @@ function econTarget_(contrib, aov, src) {
   return { v: v, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
 }
 
-/* The store's break-even ROAS for an order value (beRoas_'s fallback): its goods share, returns and rate, or null. */
-function econStoreRoas_(aov) {
-  const ref = econRefOf_('', '', ''), c = econCfg_();
-  if (!ref || !(aov > 0) || !(ref.g.v > 0)) return null;
-  const be = aov - aov * ref.g.g / ref.g.v - c.ship - c.other - c.pack - c.coll * aov - ref.rd * c.lost - econFixed_(), cpa = be * ref.rate;
-  return cpa > 0 ? aov * (1 + taxRate_()) / cpa : null;
-}

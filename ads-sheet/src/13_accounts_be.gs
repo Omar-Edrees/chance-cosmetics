@@ -1,19 +1,30 @@
 /* ---------- Tab: تعادل الحسابات ---------- */
+/* EXT.live: be.roas تلقائي = the store's break-even of its last 3 months, written in Settings when it changes. */
+function syncBeRoasCell_() {
+  if (beRoasFixed_()) return;
+  const q = econStoreQ_(), st = ss_().getSheetByName(APP.T.SETTINGS);
+  if (!q || !st) return;
+  const v = round2_(q.roas), keys = st.getRange(1, 1, st.getLastRow(), 2).getValues(), i = keys.findIndex(r => String(r[0]).trim() === 'be.roas');
+  if (i < 0 || Number(keys[i][1]) === v) return;
+  st.getRange(i + 1, 2).setValue(String(v));
+  CFG_ = null;
+}
 function beRoas_(aov) {
   const x = beRoasRaw_(aov), F = beFloor_();
   if (x.v && F > 0 && x.v < F) return { v: F, src: x.src + '، وأقل من ' + F + ' فبقت ' + F + ' (be.min_roas)', raw: x.v };
   return x;
 }
 /*
- * The store's break-even ROAS before the floor: from the cost tab and the store's orders of the last closed month (econRef_),
- * else the costs in Settings, and be.roas only when there are no costs at all (it's no fixed number: every row and product
- * has its own).
+ * The store's break-even ROAS before the floor (be.roas, for Actions, Analysis and this tab; never a campaign's):
+ * be.roas_mode ثابت = be.roas as typed; تلقائي = the store's orders of the last 3 closed months (econStoreQ_, the same steps
+ * as a campaign's), written into be.roas by syncBeRoasCell_. Without the cost tab: the costs in Settings, else be.roas.
  */
+function beRoasFixed_() { return /ثابت|fixed|manual/i.test(cfgStr_('be.roas_mode')); }
 function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
-  // The cost tab and the store's orders first (the goods, the returns, one packing per delivered order, the delivery rate).
-  const e = econStoreRoas_(aov);
-  if (e) { const w = econWindows_(); return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات المتجر ' + econSpan_(w.M.from, w.M.to) }; }
+  if (beRoasFixed_() && manual > 0) return { v: manual, src: 'ثابت: مكتوب في Settings (be.roas_mode)' };
+  const q = econStoreQ_();
+  if (q) { const w = econWindows_(); return { v: round2_(q.roas), src: 'تلقائي: من أوردرات المتجر ' + econSpan_(w.Q.from, w.Q.to) + ' وتاب ' + ECON.TAB }; }
   const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_(); // one packing per order
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {

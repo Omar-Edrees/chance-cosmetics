@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.104.0',
+  VERSION: '1.105.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -101,9 +101,10 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'تعادل ROAS للمتجر كله بعد المصاريف الثابتة (مثلًا 5.5). لو مكتوب: الشيت بيطلع منه نصيب الأوردر المتسلّم من المصاريف الثابتة ويطرحه في تعادل كل كامبين وأد سيت وإعلان ومنتج، فكل كامبين ليها تعادلها ROAS و CPP، والمتجر كله بيطلع الرقم ده بالظبط. فاضي = التعادل قبل المصاريف الثابتة (زي شيت الحدود). ولو مفيش تكاليف خالص بيبقى هو التعادل لكل الصفوف'],
-  ['costs.fixed_per_order', '', 'نصيب الأوردر المتسلّم من المصاريف الثابتة (مرتبات وإيجار وغيره) بالجنيه. فاضي = بيتحسب لوحده من be.roas'],
-  ['be.min_roas', '4', 'أقل رؤاس تعادل: أي تعادل محسوب أقل من كده بيبقى الرقم ده (4 = رؤاس 4، مش جنيه)'],
+  ['be.roas', '', 'تعادل ROAS للمتجر كله (قبل المصاريف الثابتة)، للمتجر بس: Actions و Analysis و تعادل الحسابات. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
+  ['be.roas_mode', 'تلقائي', 'be.roas: تلقائي = بيتحسب كل يوم من أوردرات المتجر في آخر 3 شهور (البضاعة والشحن والتغليف والمرتجع ونسبة التسليم) ويتكتب في be.roas لوحده. ثابت = الرقم اللي إنت كاتبه في be.roas'],
+  ['costs.fixed_per_order', '', 'اختياري: نصيب الأوردر المتسلّم من المصاريف الثابتة (مرتبات وإيجار) بالجنيه، يتطرح من تعادل كل كامبين ومنتج. فاضي = التعادل قبل المصاريف الثابتة زي شيت الحدود وتقرير الأونر'],
+  ['be.min_roas', '', 'اختياري: أقل رؤاس تعادل، أي تعادل محسوب أقل من كده بيبقى الرقم ده. فاضي = من غير حد أدنى، كل كامبين بتعادلها الحقيقي (زي الأونر)'],
   ['costs.cogs_pct', '', 'تكلفة البضاعة كنسبة من سعر البيع (0.35 = 35%)']
 ];
 
@@ -199,7 +200,7 @@ function breakEvenRaw_(p) {
     return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
   return null;
 }
-/* The lowest break-even ROAS there may be (be.min_roas, 4 at Chance); 0 = none. */
+/* The lowest break-even ROAS there may be (be.min_roas; empty from 1.105.0); 0 = none. */
 function beFloor_() { const v = cfgNum_('be.min_roas'); return v > 0 ? v : 0; }
 /* A product's break-even ROAS (on the spend without tax), never under be.min_roas, or null (no costs, or it loses with no ads). */
 function beRoasOf_(p) {

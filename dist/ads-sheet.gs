@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.104.0',
+  VERSION: '1.105.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -107,9 +107,10 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'تعادل ROAS للمتجر كله بعد المصاريف الثابتة (مثلًا 5.5). لو مكتوب: الشيت بيطلع منه نصيب الأوردر المتسلّم من المصاريف الثابتة ويطرحه في تعادل كل كامبين وأد سيت وإعلان ومنتج، فكل كامبين ليها تعادلها ROAS و CPP، والمتجر كله بيطلع الرقم ده بالظبط. فاضي = التعادل قبل المصاريف الثابتة (زي شيت الحدود). ولو مفيش تكاليف خالص بيبقى هو التعادل لكل الصفوف'],
-  ['costs.fixed_per_order', '', 'نصيب الأوردر المتسلّم من المصاريف الثابتة (مرتبات وإيجار وغيره) بالجنيه. فاضي = بيتحسب لوحده من be.roas'],
-  ['be.min_roas', '4', 'أقل رؤاس تعادل: أي تعادل محسوب أقل من كده بيبقى الرقم ده (4 = رؤاس 4، مش جنيه)'],
+  ['be.roas', '', 'تعادل ROAS للمتجر كله (قبل المصاريف الثابتة)، للمتجر بس: Actions و Analysis و تعادل الحسابات. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
+  ['be.roas_mode', 'تلقائي', 'be.roas: تلقائي = بيتحسب كل يوم من أوردرات المتجر في آخر 3 شهور (البضاعة والشحن والتغليف والمرتجع ونسبة التسليم) ويتكتب في be.roas لوحده. ثابت = الرقم اللي إنت كاتبه في be.roas'],
+  ['costs.fixed_per_order', '', 'اختياري: نصيب الأوردر المتسلّم من المصاريف الثابتة (مرتبات وإيجار) بالجنيه، يتطرح من تعادل كل كامبين ومنتج. فاضي = التعادل قبل المصاريف الثابتة زي شيت الحدود وتقرير الأونر'],
+  ['be.min_roas', '', 'اختياري: أقل رؤاس تعادل، أي تعادل محسوب أقل من كده بيبقى الرقم ده. فاضي = من غير حد أدنى، كل كامبين بتعادلها الحقيقي (زي الأونر)'],
   ['costs.cogs_pct', '', 'تكلفة البضاعة كنسبة من سعر البيع (0.35 = 35%)']
 ];
 
@@ -205,7 +206,7 @@ function breakEvenRaw_(p) {
     return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
   return null;
 }
-/* The lowest break-even ROAS there may be (be.min_roas, 4 at Chance); 0 = none. */
+/* The lowest break-even ROAS there may be (be.min_roas; empty from 1.105.0); 0 = none. */
 function beFloor_() { const v = cfgNum_('be.min_roas'); return v > 0 ? v : 0; }
 /* A product's break-even ROAS (on the spend without tax), never under be.min_roas, or null (no costs, or it loses with no ads). */
 function beRoasOf_(p) {
@@ -1811,6 +1812,7 @@ function onEdit(e) {
 function settingsAddMissing_() {
   const props = PropertiesService.getDocumentProperties(), st = ss_().getSheetByName(APP.T.SETTINGS);
   if (!st || props.getProperty('SETTINGS_V') === APP.VERSION) return;
+  settingsModeRow_(st);
   const have = new Set(readRows_(st, 1).map(r => String(r[0]).trim())), add = SETTINGS_SPEC.filter(s => !have.has(s[0])).map(s => [s[0], s[1], s[2]]);
   if (add.length) {
     st.getRange(st.getLastRow() + 1, 2, add.length, 1).setNumberFormat('@').setBackground('#fff2cc');
@@ -1826,8 +1828,23 @@ function settingsAddMissing_() {
 const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', '79', '76.4'], ['costs.ad_tax_pct', '0.14', '0'],
   // Same value, the new description (1.102.0: a returned order loses its return fee, no packing; packing on delivered only).
   ['costs.return_shipping', '53.7', '53.7'], ['costs.packaging_piece', '15.4', '15.4'],
-  // 1.104.0: be.roas = the store's break-even after the fixed costs, each row gets its own from it (the new description).
-  ['be.roas', '5.5', '5.5']];
+  // 1.105.0: be.roas is the store's only (each row has its own), worked out on its own (be.roas_mode); no be.min_roas floor.
+  ['be.roas', '5.5', '5.5'], ['be.min_roas', '4', '']];
+/* be.roas_mode right under be.roas (a sheet that had no such row gets it there), with its list: تلقائي / ثابت. */
+function settingsModeRow_(st) {
+  let v = st.getRange(1, 1, Math.max(st.getLastRow(), 1), 1).getValues().map(r => String(r[0]).trim());
+  if (v.indexOf('be.roas_mode') < 0) {
+    const at = v.indexOf('be.roas');
+    if (at < 0) return;
+    const spec = SETTINGS_SPEC.find(s => s[0] === 'be.roas_mode');
+    st.insertRowsAfter(at + 1, 1);
+    st.getRange(at + 2, 1, 1, 3).setValues([[spec[0], spec[1], spec[2]]]);
+    st.getRange(at + 2, 2).setNumberFormat('@').setBackground('#fff2cc');
+    v = st.getRange(1, 1, st.getLastRow(), 1).getValues().map(r => String(r[0]).trim());
+  }
+  st.getRange(v.indexOf('be.roas_mode') + 1, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(BE_MODES, true).setAllowInvalid(false).build());
+}
+const BE_MODES = ['تلقائي', 'ثابت'];
 function settingsMigrate_(st) {
   const last = st.getLastRow();
   if (last < 2) return;
@@ -1846,12 +1863,14 @@ function setupAll() {
   try {
     withLock_(() => {
       const st = ensureTab_(APP.T.SETTINGS, ['Key', 'Value', 'الوصف']);
+      settingsModeRow_(st);
       const have = new Set(readRows_(st, 1).map(r => String(r[0]).trim()));
       const seed = (typeof PROFILE !== 'undefined' && PROFILE.settings) || {};
       const add = SETTINGS_SPEC.filter(s => !have.has(s[0])).map(s => [s[0], seed[s[0]] !== undefined ? seed[s[0]] : s[1], s[2]]);
       if (add.length) st.getRange(st.getLastRow() + 1, 1, add.length, 3).setValues(add);
       st.getRange(2, 2, Math.max(st.getLastRow() - 1, 1), 1).setBackground('#fff2cc').setNumberFormat('@');
       st.setColumnWidth(1, 230); st.setColumnWidth(2, 320); st.setColumnWidth(3, 360);
+      settingsModeRow_(st); // its list (a new sheet: the row came with the others)
 
       const acc = ensureTab_(APP.T.ACCOUNTS, ['Platform', 'Account ID', 'Name', 'Purpose', 'Include', 'Brand / Page']);
       acc.getRange(2, 2, acc.getMaxRows() - 1, 1).setNumberFormat('@');
@@ -2411,21 +2430,32 @@ function writeProductsTab_() {
 
 /* ======== 13_accounts_be.gs ======== */
 /* ---------- Tab: تعادل الحسابات ---------- */
+/* EXT.live: be.roas تلقائي = the store's break-even of its last 3 months, written in Settings when it changes. */
+function syncBeRoasCell_() {
+  if (beRoasFixed_()) return;
+  const q = econStoreQ_(), st = ss_().getSheetByName(APP.T.SETTINGS);
+  if (!q || !st) return;
+  const v = round2_(q.roas), keys = st.getRange(1, 1, st.getLastRow(), 2).getValues(), i = keys.findIndex(r => String(r[0]).trim() === 'be.roas');
+  if (i < 0 || Number(keys[i][1]) === v) return;
+  st.getRange(i + 1, 2).setValue(String(v));
+  CFG_ = null;
+}
 function beRoas_(aov) {
   const x = beRoasRaw_(aov), F = beFloor_();
   if (x.v && F > 0 && x.v < F) return { v: F, src: x.src + '، وأقل من ' + F + ' فبقت ' + F + ' (be.min_roas)', raw: x.v };
   return x;
 }
 /*
- * The store's break-even ROAS before the floor: from the cost tab and the store's orders of the last closed month (econRef_),
- * else the costs in Settings, and be.roas only when there are no costs at all (it's no fixed number: every row and product
- * has its own).
+ * The store's break-even ROAS before the floor (be.roas, for Actions, Analysis and this tab; never a campaign's):
+ * be.roas_mode ثابت = be.roas as typed; تلقائي = the store's orders of the last 3 closed months (econStoreQ_, the same steps
+ * as a campaign's), written into be.roas by syncBeRoasCell_. Without the cost tab: the costs in Settings, else be.roas.
  */
+function beRoasFixed_() { return /ثابت|fixed|manual/i.test(cfgStr_('be.roas_mode')); }
 function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
-  // The cost tab and the store's orders first (the goods, the returns, one packing per delivered order, the delivery rate).
-  const e = econStoreRoas_(aov);
-  if (e) { const w = econWindows_(); return { v: round2_(e), src: 'محسوبة من تاب ' + ECON.TAB + ' وأوردرات المتجر ' + econSpan_(w.M.from, w.M.to) }; }
+  if (beRoasFixed_() && manual > 0) return { v: manual, src: 'ثابت: مكتوب في Settings (be.roas_mode)' };
+  const q = econStoreQ_();
+  if (q) { const w = econWindows_(); return { v: round2_(q.roas), src: 'تلقائي: من أوردرات المتجر ' + econSpan_(w.Q.from, w.Q.to) + ' وتاب ' + ECON.TAB }; }
   const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_(); // one packing per order
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {
@@ -11528,9 +11558,9 @@ function msgTopic_(camp, set, ad) {
  *    paid another way, not money lost) − its share of the returns: returned ÷ delivered × the return fee Bosta takes on a
  *    returned order (costs.return_shipping, the owner's «رسوم الرجوع»). An order cancelled before shipping costs nothing; a
  *    returned piece is sold again.
- *  − the fixed costs' share of one delivered order (econFixed_, from 1.104.0): costs.fixed_per_order, else worked out from
- *    be.roas (the whole store's break-even ROAS after the fixed costs, 5.5) so the store's break-even comes out be.roas
- *    exactly; empty both = before the fixed costs (the limits sheet's way).
+ *  − the fixed costs' share of one delivered order (econFixed_): costs.fixed_per_order only when typed; empty (as it is)
+ *    = before the fixed costs, the owner's way. be.roas never sets a row's break-even (1.104.0 did, 1.105.0 doesn't): it's
+ *    the whole store's, worked out from the store's last 3 months (econStoreQ_) or typed (be.roas_mode ثابت).
  *  تعادل CPP, the most one PLACED Shopify order may cost (the CPP column) = التعادل للمتسلّم × delivered ÷ placed.
  *  تعادل ROAS = the placed orders' average value ÷ تعادل CPP, never under be.min_roas.
  *
@@ -11816,31 +11846,30 @@ function econLeft_(x, ref) {
   return ref.rate * (m - ref.rd * x.lost);
 }
 
+/* The fixed costs' share of one delivered order (salaries, rent...): costs.fixed_per_order when typed, else 0 (the owner's way). */
+function econFixed_() { const v = cfgNum_('costs.fixed_per_order'); return v > 0 ? v : 0; }
+function econFixedSrc_() { return 'costs.fixed_per_order'; }
+
 /*
- * The fixed costs' share of one delivered order (salaries, rent...): costs.fixed_per_order when typed, else what makes the
- * whole store's break-even ROAS (its orders of the last closed month) come out be.roas: the store's التعادل للمتسلّم −
- * its placed AOV ÷ (be.roas × its delivery rate). 0 when neither is there (before the fixed costs, the limits sheet's way).
+ * The whole store's break-even from its orders of the last 3 closed months that are mature (Q: Sep 1 – Nov 28 on Dec 12),
+ * the same steps as a campaign's: be.roas when be.roas_mode is تلقائي. {target (econRefTarget_), roas (before any floor)}
+ * or null.
  */
-function econFixed_() {
-  if (ECON_.fix !== undefined) return ECON_.fix;
-  ECON_.fix = 0;
-  const typed = cfgNum_('costs.fixed_per_order');
-  if (typed !== null) return (ECON_.fix = Math.max(0, typed));
-  const T = cfgNum_('be.roas'), ref = T > 0 ? econRefOf_('', '', '') : null;
-  if (!ref) return 0;
-  const c = econCfg_(), g = ref.g, V = g.v / g.d, be = V - g.g / g.d - c.ship - c.other - c.pack - c.coll * V - ref.rd * c.lost;
-  const fix = be - (g.p / g.n) * (1 + taxRate_()) / (T * ref.rate);
-  return (ECON_.fix = fix > 0 ? Math.round(fix * 10) / 10 : 0);
-}
-/* Where the fixed costs' share comes from, for the notes. */
-function econFixedSrc_() {
-  return cfgNum_('costs.fixed_per_order') !== null ? 'costs.fixed_per_order' : 'عشان تعادل المتجر كله يبقى ' + cfgNum_('be.roas') + ' (be.roas)';
+function econStoreQ_() {
+  const R = econRef_(), g = R && R.q;
+  if (!g || g.n < ECON.REF_MIN || !(g.d > 0)) return null;
+  const span = econSpan_(R.Q.from, R.Q.to), t = econRefTarget_({ g: g, who: 'أوردرات المتجر كله', rate: g.d / g.n, rn: g.n, rdel: g.d, rspan: span,
+    rd: g.r / g.d, ps: g.d / (g.d + g.r), span: span });
+  return t.contrib > 0 ? { target: t, roas: t.aov * (1 + taxRate_()) / t.contrib } : null;
 }
 
 /* The windows of a day (today when none): M = the last closed month's mature days, W = the last 14 mature days. */
 function econWindows_(day) {
   const t = day || todayKey_(), end = shiftKey_(t, -1 - ECON.MATURE), first = t.slice(0, 8) + '01', mEnd = shiftKey_(first, -1), mFrom = mEnd.slice(0, 8) + '01';
-  return { M: { from: mFrom, to: end < mEnd ? end : mEnd }, W: { from: shiftKey_(end, -(ECON.RATE_DAYS - 1)), to: end } };
+  let q = mFrom;
+  for (let i = 1; i < 3; i++) q = shiftKey_(q, -1).slice(0, 8) + '01'; // the 1st of the month 2 before the last closed one
+  const mTo = end < mEnd ? end : mEnd;
+  return { M: { from: mFrom, to: mTo }, W: { from: shiftKey_(end, -(ECON.RATE_DAYS - 1)), to: end }, Q: { from: q, to: mTo } };
 }
 
 /*
@@ -11860,8 +11889,8 @@ function econRef_() {
   let saved = null;
   try { saved = JSON.parse(propGetBig_(ECON.BE_KEY) || 'null'); } catch (e) { saved = null; }
   if (saved && saved.day === day && saved.sig === sig && saved.M) return (ECON_.ref = saved);
-  const from = w.M.from < w.W.from ? w.M.from : w.W.from, to = w.M.to > w.W.to ? w.M.to : w.W.to, link = econLinks_(from);
-  const out = { day: day, sig: sig, M: w.M, W: w.W, all: null, camp: {}, acc: {}, alone: {} }, all = {};
+  const from = w.Q.from, to = w.M.to > w.W.to ? w.M.to : w.W.to, link = econLinks_(w.M.from < w.W.from ? w.M.from : w.W.from);
+  const out = { day: day, sig: sig, M: w.M, W: w.W, Q: w.Q, all: null, q: null, camp: {}, acc: {}, alone: {} }, all = {};
   const add = (map, key, x, inM, inW) => {
     const g = map[key] = map[key] || { n: 0, d: 0, r: 0, c: 0, v: 0, g: 0, k: 0, p: 0, nw: 0, dw: 0 };
     if (inM) {
@@ -11875,7 +11904,10 @@ function econRef_() {
     if (!d || d < from || d > to) return;
     const x = econOrder_(o);
     if (!x || !x.code) return; // no status: not in the rates
-    const inM = d >= w.M.from && d <= w.M.to, inW = d >= w.W.from && d <= w.W.to, k = econAloneKey_(o[6]), c = econCampOf_(o, link);
+    const inM = d >= w.M.from && d <= w.M.to, inW = d >= w.W.from && d <= w.W.to;
+    if (d <= w.Q.to) add(all, 'q', x, true, false); // the store's last 3 months (be.roas)
+    if (!inM && !inW) return;
+    const k = econAloneKey_(o[6]), c = econCampOf_(o, link);
     add(all, 'all', x, inM, inW);
     if (k) add(out.alone, k, x, inM, inW);
     if (c.camp) add(out.camp, c.plat + '|' + c.camp, x, inM, inW);
@@ -11885,6 +11917,7 @@ function econRef_() {
   const keep = map => Object.keys(map).forEach(k => { if (map[k].n < ECON.REF_MIN && map[k].nw < ECON.REF_MIN) delete map[k]; else r2(map[k]); });
   keep(out.camp); keep(out.acc); keep(out.alone);
   out.all = all.all ? r2(all.all) : null;
+  out.q = all.q ? r2(all.q) : null;
   try { propSetBig_(ECON.BE_KEY, JSON.stringify(out)); } catch (e) { console.error('BE_BASKET: ' + errText_(e)); }
   return (ECON_.ref = out);
 }
@@ -12005,14 +12038,6 @@ function econTarget_(contrib, aov, src) {
   const v = aov * tax / contrib;
   if (F > 0 && v < F) return { v: F, raw: v, aov: aov, cpa: aov / F, contrib: contrib, real: true, src: src, floor: true };
   return { v: v, aov: aov, cpa: contrib / tax, contrib: contrib, real: true, src: src };
-}
-
-/* The store's break-even ROAS for an order value (beRoas_'s fallback): its goods share, returns and rate, or null. */
-function econStoreRoas_(aov) {
-  const ref = econRefOf_('', '', ''), c = econCfg_();
-  if (!ref || !(aov > 0) || !(ref.g.v > 0)) return null;
-  const be = aov - aov * ref.g.g / ref.g.v - c.ship - c.other - c.pack - c.coll * aov - ref.rd * c.lost - econFixed_(), cpa = be * ref.rate;
-  return cpa > 0 ? aov * (1 + taxRate_()) / cpa : null;
 }
 
 /* ======== 44_checklist.gs ======== */
@@ -12337,7 +12362,7 @@ const EXT = {
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
   live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
-    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshChecklist_(false)],
+    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
   today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
   menu: [['📦 تحديث المنتجات والستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]

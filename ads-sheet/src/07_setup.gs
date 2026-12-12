@@ -4,6 +4,7 @@
 function settingsAddMissing_() {
   const props = PropertiesService.getDocumentProperties(), st = ss_().getSheetByName(APP.T.SETTINGS);
   if (!st || props.getProperty('SETTINGS_V') === APP.VERSION) return;
+  settingsModeRow_(st);
   const have = new Set(readRows_(st, 1).map(r => String(r[0]).trim())), add = SETTINGS_SPEC.filter(s => !have.has(s[0])).map(s => [s[0], s[1], s[2]]);
   if (add.length) {
     st.getRange(st.getLastRow() + 1, 2, add.length, 1).setNumberFormat('@').setBackground('#fff2cc');
@@ -19,8 +20,23 @@ function settingsAddMissing_() {
 const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', '79', '76.4'], ['costs.ad_tax_pct', '0.14', '0'],
   // Same value, the new description (1.102.0: a returned order loses its return fee, no packing; packing on delivered only).
   ['costs.return_shipping', '53.7', '53.7'], ['costs.packaging_piece', '15.4', '15.4'],
-  // 1.104.0: be.roas = the store's break-even after the fixed costs, each row gets its own from it (the new description).
-  ['be.roas', '5.5', '5.5']];
+  // 1.105.0: be.roas is the store's only (each row has its own), worked out on its own (be.roas_mode); no be.min_roas floor.
+  ['be.roas', '5.5', '5.5'], ['be.min_roas', '4', '']];
+/* be.roas_mode right under be.roas (a sheet that had no such row gets it there), with its list: تلقائي / ثابت. */
+function settingsModeRow_(st) {
+  let v = st.getRange(1, 1, Math.max(st.getLastRow(), 1), 1).getValues().map(r => String(r[0]).trim());
+  if (v.indexOf('be.roas_mode') < 0) {
+    const at = v.indexOf('be.roas');
+    if (at < 0) return;
+    const spec = SETTINGS_SPEC.find(s => s[0] === 'be.roas_mode');
+    st.insertRowsAfter(at + 1, 1);
+    st.getRange(at + 2, 1, 1, 3).setValues([[spec[0], spec[1], spec[2]]]);
+    st.getRange(at + 2, 2).setNumberFormat('@').setBackground('#fff2cc');
+    v = st.getRange(1, 1, st.getLastRow(), 1).getValues().map(r => String(r[0]).trim());
+  }
+  st.getRange(v.indexOf('be.roas_mode') + 1, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(BE_MODES, true).setAllowInvalid(false).build());
+}
+const BE_MODES = ['تلقائي', 'ثابت'];
 function settingsMigrate_(st) {
   const last = st.getLastRow();
   if (last < 2) return;
@@ -39,12 +55,14 @@ function setupAll() {
   try {
     withLock_(() => {
       const st = ensureTab_(APP.T.SETTINGS, ['Key', 'Value', 'الوصف']);
+      settingsModeRow_(st);
       const have = new Set(readRows_(st, 1).map(r => String(r[0]).trim()));
       const seed = (typeof PROFILE !== 'undefined' && PROFILE.settings) || {};
       const add = SETTINGS_SPEC.filter(s => !have.has(s[0])).map(s => [s[0], seed[s[0]] !== undefined ? seed[s[0]] : s[1], s[2]]);
       if (add.length) st.getRange(st.getLastRow() + 1, 1, add.length, 3).setValues(add);
       st.getRange(2, 2, Math.max(st.getLastRow() - 1, 1), 1).setBackground('#fff2cc').setNumberFormat('@');
       st.setColumnWidth(1, 230); st.setColumnWidth(2, 320); st.setColumnWidth(3, 360);
+      settingsModeRow_(st); // its list (a new sheet: the row came with the others)
 
       const acc = ensureTab_(APP.T.ACCOUNTS, ['Platform', 'Account ID', 'Name', 'Purpose', 'Include', 'Brand / Page']);
       acc.getRange(2, 2, acc.getMaxRows() - 1, 1).setNumberFormat('@');

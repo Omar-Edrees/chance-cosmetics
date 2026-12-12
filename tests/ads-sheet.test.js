@@ -565,8 +565,13 @@ test('نقطة التعادل للأوردر (COD)', () => {
   // التغليف 15.4 على الأوردر (costs.packaging_piece) مع التكاليف التانية
   assert.equal(Math.round(e.c.breakEven_(p) * 100) / 100, Math.round(0.8 * (0.75 * 200 - 50 - 10 - 15.4) * 100) / 100);
   assert.equal(e.c.breakEven_(Object.assign({}, p, { cost: null })), null);
-  // رؤاس التعادل ماينزلش عن 4 (be.min_roas): منتج بيسيب كتير، أقصى تكلفة للأوردر = السعر ÷ 4 (من غير ضريبة من 1.101.0)
+  // من 1.105.0 مفيش حد أدنى بالافتراضي: المنتج بتعادله هو (300 ÷ 290 = 1.03)
   const rich = Object.assign({}, p, { cost: 10, shipping: 0, other: 0, confirm: 1, delivery: 1 });
+  assert.equal(e.c.cfgStr_('be.min_roas'), '');
+  assert.equal(Math.round(e.c.beRoasOf_(rich) * 100) / 100, Math.round(300 / (290 - 15.4) * 100) / 100);
+  // لو be.min_roas مكتوب (4): أقصى تكلفة للأوردر = السعر ÷ 4 (من غير ضريبة من 1.101.0)
+  const S = e.ss.getSheetByName('Settings');
+  S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === 'be.min_roas') + 1, 2).setValue('4'); e.c.resetCaches_();
   assert.equal(Math.round(e.c.breakEven_(rich) * 100) / 100, Math.round(300 / 4 * 100) / 100);
   assert.equal(e.c.beRoasOf_(rich), 4);
   // ومنتج تعادله فوق 4 بيفضل برقمه هو: 300 ÷ 59.68
@@ -3762,15 +3767,26 @@ test('فرق التحصيل (costs.collection_pct): فاضي = 0 زي تقرير
     assert.match(x[3], /\n− فرق التحصيل 1\.7%: 6\.8\n/, val);
   });
 
-  // be.roas = تعادل المتجر كله بعد المصاريف الثابتة: نصيب الأوردر المتسلّم منها = 140 − 400 ÷ (5 × 80%) = 40، يتطرح من تعادل كل صف،
-  // فالمتجر بيطلع 5 بالظبط، والأوردر المتسلّم في كسبان / خسران بيسيب 150 − 40 = 110
+  // be.roas رقم المتجر بس، ومابيغيرش تعادل أي كامبين: 5 مكتوبة والكامبين لسه (140 × 80%) = 112 ورؤاس 400 ÷ 112
   setKey('costs.collection_pct', ''); setKey('be.roas', '5'); e.c.resetCaches_();
-  assert.equal(e.c.econFixed_(), 40);
+  assert.equal(e.c.econFixed_(), 0);
   let t = e.c.econCampTarget_('META', '', '');
-  assert.deepEqual([Math.round(t.parts.be * 100) / 100, Math.round(t.cpa * 100) / 100, Math.round(t.v * 100) / 100], [100, 80, 5]);
-  assert.match(e.c.econNote_(t.parts, t), /\n− نصيبه من المصاريف الثابتة: 40 \(عشان تعادل المتجر كله يبقى 5 \(be\.roas\)\)\n= التعادل للمتسلّم .*: 100\n/);
-  assert.equal(e.c.econLeft_({ code: 'D', m: 150, lost: 40 }, null), 110);
-  assert.equal(e.c.beRoas_(400).v, 5, 'تعادل المتجر في Actions و Analysis و تعادل الحسابات');
+  assert.deepEqual([Math.round(t.cpa * 100) / 100, Math.round(t.v * 100) / 100], [112, 3.57]);
+  assert.equal(e.c.econLeft_({ code: 'D', m: 150, lost: 40 }, null), 150);
+  // be.roas_mode تلقائي (الافتراضي، الخانة تحت be.roas وفيها ليستة): تعادل المتجر من أوردرات آخر 3 شهور، وبيتكتب في be.roas لوحده
+  const sv = () => S.getDataRange().getValues(), rowOf = k => sv().findIndex(r => r[0] === k);
+  assert.equal(rowOf('be.roas_mode'), rowOf('be.roas') + 1, 'جنب be.roas');
+  assert.equal(sv()[rowOf('be.roas_mode')][1], 'تلقائي');
+  assert.equal(JSON.stringify(S.attr(rowOf('be.roas_mode') + 1, 2).dv[0]), JSON.stringify(['requireValueInList', [['تلقائي', 'ثابت'], true]]));
+  assert.equal(e.c.beRoas_(400).v, 3.57);
+  assert.match(e.c.beRoas_(400).src, /^تلقائي: من أوردرات المتجر من 1 /);
+  e.c.syncBeRoasCell_();
+  assert.equal(String(sv()[rowOf('be.roas')][1]), '3.57');
+  // ثابت: الرقم المكتوب، ومابيتكتبش عليه
+  setKey('be.roas_mode', 'ثابت'); setKey('be.roas', '5'); e.c.resetCaches_();
+  assert.equal(e.c.beRoas_(400).v, 5);
+  e.c.syncBeRoasCell_();
+  assert.equal(String(sv()[rowOf('be.roas')][1]), '5');
   // costs.fixed_per_order مكتوب بإيد بيكسب: 30 → (140 − 30) × 80% = 88
   setKey('costs.fixed_per_order', '30'); e.c.resetCaches_();
   t = e.c.econCampTarget_('META', '', '');
