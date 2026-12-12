@@ -6,8 +6,8 @@
  *
  *  التعادل للمتسلّم, the most ads may cost for ONE delivered order = what the delivered order was paid (the customer's
  *    shipping fee in it) − its goods − Bosta's shipping (costs.shipping) − its packaging (costs.packaging_piece, one per
- *    delivered order) − the collection gap (costs.collection_pct of its value; empty = none: the owner found it's money
- *    paid another way, not money lost) − its share of the returns: returned ÷ delivered × the return fee Bosta takes on a
+ *    delivered order) − the collection gap (costs.collection_pct of its value; 1.7% by default like the owner's limits
+ *    sheet, 0 = none like the December report) − its share of the returns: returned ÷ delivered × the return fee Bosta takes on a
  *    returned order (costs.return_shipping, the owner's «رسوم الرجوع»). An order cancelled before shipping costs nothing; a
  *    returned piece is sold again.
  *  − the fixed costs' share of one delivered order (econFixed_): costs.fixed_per_order only when typed; empty (as it is)

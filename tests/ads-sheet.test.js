@@ -146,6 +146,8 @@ function env(options) {
   if (opt.snapshot !== true) { const snap = opt.snapshot || {}; c.stockSnapshot_ = () => Object.assign({}, snap); }
   // A1 is Chance 26, the messages account in Settings (accounts.messages_only); the tests use it as a normal account unless opt.msg.
   if (!opt.msg) c.msgAccounts_ = () => new Set();
+  // فرق التحصيل (costs.collection_pct) افتراضيه 1.7%؛ أرقام التيستات محسوبة بإيد من غيره، إلا لو opt.coll.
+  if (!opt.coll) { const cfg = c.econCfg_; c.econCfg_ = () => Object.assign(cfg(), { coll: 0 }); }
   return { c, ss: active, source, doc, user, alerts, requests, triggers };
 }
 
@@ -3736,16 +3738,16 @@ test('التعادل بطريقة شيت الحدود: من أوردرات ال�
   assert.equal(sh.attr(4, 14).note || '', '', 'العنوان من غير ملاحظة');
 });
 
-test('فرق التحصيل (costs.collection_pct): فاضي = 0 زي تقرير ديسمبر، و 1.7% زي شيت الحدود بيتطرح من قيمة الأوردر المتسلّم', () => {
+test('فرق التحصيل (costs.collection_pct): 1.7% افتراضي زي شيت الحدود، و 0 زي تقرير ديسمبر بيتطرح من قيمة الأوردر المتسلّم', () => {
   const probe = env(), M = probe.c.econWindows_(probe.c.todayKey_()).M.to, B = '(blank)';
   const flow = id => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, 400, ' ' + M + 'T10:00:00+03:00', B, B, B, B, B, 'facebook', 'x', '1200000000999', 'Facebook', 'Lip Oil x1', '4655075'];
   const orders = [], st = {};
   for (let i = 1; i <= 25; i++) { orders.push(flow(i)); st[i] = i <= 20 ? 'D' : 'R'; }
-  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), orders, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  const e = env({ coll: true, orderHead: FLOW_HEAD.slice(0, 17), orders, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
-  assert.ok(S.getDataRange().getValues().some(r => r[0] === 'costs.collection_pct' && r[1] === ''), 'الخانة موجودة في Settings وفاضية');
+  assert.ok(S.getDataRange().getValues().some(r => r[0] === 'costs.collection_pct' && r[1] === '1.7%'), 'الخانة موجودة في Settings وفيها 1.7% زي شيت الحدود');
   setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0');
   e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
@@ -3756,8 +3758,10 @@ test('فرق التحصيل (costs.collection_pct): فاضي = 0 زي تقرير
     const t = e.c.econCampTarget_('META', '', '');
     return [e.c.econCfg_().coll, Math.round(t.parts.be * 100) / 100, Math.round(t.cpa * 100) / 100, e.c.econNote_(t.parts, t)];
   };
-  // فاضي: (400 − 150 − 80 − 20 − 5 ÷ 20 × 40) × 80% = 112، ومفيش سطر فرق تحصيل في الملاحظة
-  const none = at('');
+  // فاضي = الافتراضي 1.7% زي شيت الحدود
+  assert.deepEqual(at('').slice(0, 3), [0.017, 133.2, 106.56]);
+  // 0: (400 − 150 − 80 − 20 − 5 ÷ 20 × 40) × 80% = 112، ومفيش سطر فرق تحصيل في الملاحظة (زي تقرير ديسمبر)
+  const none = at('0');
   assert.deepEqual(none.slice(0, 3), [0, 140, 112]);
   assert.doesNotMatch(none[3], /فرق التحصيل/);
   // 1.7% من 400 = 6.8 أقل للمتسلّم: 133.2 × 80% = 106.56، ومكتوبة 1.7% أو 0.017 أو 1.7 نفس الحاجة
@@ -3768,7 +3772,7 @@ test('فرق التحصيل (costs.collection_pct): فاضي = 0 زي تقرير
   });
 
   // be.roas رقم المتجر بس، ومابيغيرش تعادل أي كامبين: 5 مكتوبة والكامبين لسه (140 × 80%) = 112 ورؤاس 400 ÷ 112
-  setKey('costs.collection_pct', ''); setKey('be.roas', '5'); e.c.resetCaches_();
+  setKey('costs.collection_pct', '0'); setKey('be.roas', '5'); e.c.resetCaches_();
   assert.equal(e.c.econFixed_(), 0);
   let t = e.c.econCampTarget_('META', '', '');
   assert.deepEqual([Math.round(t.cpa * 100) / 100, Math.round(t.v * 100) / 100], [112, 3.57]);

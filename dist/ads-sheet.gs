@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.105.0',
+  VERSION: '1.105.1',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -86,7 +86,7 @@ const SETTINGS_SPEC = [
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة، بيتحسب على الأوردر اللي اتسلّم بس (زي شيت الحدود)'],
-  ['costs.collection_pct', '', 'فرق التحصيل كنسبة من قيمة الأوردر المتسلّم (0.017 أو 1.7%). شيت الحدود بيطرح 1.7%، وتقرير ديسمبر لقى إنها مش فلوس ضايعة فشالها. فاضي = 0 (زي التقرير)'],
+  ['costs.collection_pct', '1.7%', 'فرق التحصيل كنسبة من قيمة الأوردر المتسلّم (0.017 أو 1.7%). 1.7% زي شيت الحدود بتاع الأونر (فاضي = 1.7%). اكتب 0 لو عايزها من غيره زي تقرير ديسمبر'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -1829,7 +1829,9 @@ const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', 
   // Same value, the new description (1.102.0: a returned order loses its return fee, no packing; packing on delivered only).
   ['costs.return_shipping', '53.7', '53.7'], ['costs.packaging_piece', '15.4', '15.4'],
   // 1.105.0: be.roas is the store's only (each row has its own), worked out on its own (be.roas_mode); no be.min_roas floor.
-  ['be.roas', '5.5', '5.5'], ['be.min_roas', '4', '']];
+  ['be.roas', '5.5', '5.5'], ['be.min_roas', '4', ''],
+  // 1.105.1: the collection gap like the owner's limits sheet (a cell left empty = 1.7% anyway; written so it shows).
+  ['costs.collection_pct', '', '1.7%']];
 /* be.roas_mode right under be.roas (a sheet that had no such row gets it there), with its list: تلقائي / ثابت. */
 function settingsModeRow_(st) {
   let v = st.getRange(1, 1, Math.max(st.getLastRow(), 1), 1).getValues().map(r => String(r[0]).trim());
@@ -11554,8 +11556,8 @@ function msgTopic_(camp, set, ad) {
  *
  *  التعادل للمتسلّم, the most ads may cost for ONE delivered order = what the delivered order was paid (the customer's
  *    shipping fee in it) − its goods − Bosta's shipping (costs.shipping) − its packaging (costs.packaging_piece, one per
- *    delivered order) − the collection gap (costs.collection_pct of its value; empty = none: the owner found it's money
- *    paid another way, not money lost) − its share of the returns: returned ÷ delivered × the return fee Bosta takes on a
+ *    delivered order) − the collection gap (costs.collection_pct of its value; 1.7% by default like the owner's limits
+ *    sheet, 0 = none like the December report) − its share of the returns: returned ÷ delivered × the return fee Bosta takes on a
  *    returned order (costs.return_shipping, the owner's «رسوم الرجوع»). An order cancelled before shipping costs nothing; a
  *    returned piece is sold again.
  *  − the fixed costs' share of one delivered order (econFixed_): costs.fixed_per_order only when typed; empty (as it is)
