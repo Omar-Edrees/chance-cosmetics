@@ -15,7 +15,8 @@ function beRoas_(aov) {
   return x;
 }
 /*
- * The store's break-even ROAS before the floor (be.roas, for Actions, Analysis and this tab; never a campaign's):
+ * The store's break-even ROAS before the floor (be.roas, for Actions, Analysis and this tab; never a campaign's), after the
+ * fixed costs (econStoreQ_; pre = before them):
  * be.roas_mode ثابت = be.roas as typed; تلقائي = the store's orders of the last 3 closed months (econStoreQ_, the same steps
  * as a campaign's), written into be.roas by syncBeRoasCell_. Without the cost tab: the costs in Settings, else be.roas.
  */
@@ -24,7 +25,11 @@ function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
   if (beRoasFixed_() && manual > 0) return { v: manual, src: 'ثابت: مكتوب في Settings (be.roas_mode)' };
   const q = econStoreQ_();
-  if (q) { const w = econWindows_(); return { v: round2_(q.roas), src: 'تلقائي: من أوردرات المتجر ' + econSpan_(w.Q.from, w.Q.to) + ' وتاب ' + ECON.TAB }; }
+  if (q) {
+    const w = econWindows_(), pct = econFixPct_();
+    return { v: round2_(q.roas), pre: q.pre ? round2_(q.pre) : null, src: 'تلقائي: من أوردرات المتجر ' + econSpan_(w.Q.from, w.Q.to) + ' وتاب ' + ECON.TAB +
+      (pct > 0 ? '، بعد المصاريف الثابتة (' + econPct_(pct) + ' من قيمة الأوردر المتسلّم' + (q.pre ? '، وقبلها ' + round2_(q.pre) : '') + ')' : '') };
+  }
   const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_(); // one packing per order
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {

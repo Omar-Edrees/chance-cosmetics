@@ -11,7 +11,17 @@ function settingsAddMissing_() {
     st.getRange(st.getLastRow() + 1, 1, add.length, 3).setValues(add);
   }
   settingsMigrate_(st);
+  settingsDropGone_(st);
   props.setProperty('SETTINGS_V', APP.VERSION);
+}
+/* Keys no version reads any more: their row goes, only while it's empty (a value typed there stays, for whoever wrote it). */
+const SETTINGS_GONE = ['costs.fixed_per_order']; // 1.106.0: costs.fixed_month (a share of each delivered order's value)
+function settingsDropGone_(st) {
+  const v = st.getRange(1, 1, Math.max(st.getLastRow(), 1), 2).getValues();
+  for (let i = v.length - 1; i >= 1; i--) {
+    if (SETTINGS_GONE.indexOf(String(v[i][0]).trim()) >= 0 && String(v[i][1]).trim() === '') st.deleteRows(i + 1, 1);
+  }
+  CFG_ = null;
 }
 /*
  * Values an older version wrote that the owner changed since: [key, old value, new value]. Only a cell that still has the
@@ -22,8 +32,8 @@ const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', 
   ['costs.return_shipping', '53.7', '53.7'], ['costs.packaging_piece', '15.4', '15.4'],
   // 1.105.0: be.roas is the store's only (each row has its own), worked out on its own (be.roas_mode); no be.min_roas floor.
   ['be.roas', '5.5', '5.5'], ['be.min_roas', '4', ''],
-  // 1.105.1: the collection gap like the owner's limits sheet (a cell left empty = 1.7% anyway; written so it shows).
-  ['costs.collection_pct', '', '1.7%']];
+  // 1.106.0: no collection gap again (the owner's profit reports have none; 1.105.1 wrote 1.7%), the fixed costs instead.
+  ['costs.collection_pct', '1.7%', ''], ['costs.collection_pct', '', ''], ['checklist.loss_limit', '2000', '2000']];
 /* be.roas_mode right under be.roas (a sheet that had no such row gets it there), with its list: تلقائي / ثابت. */
 function settingsModeRow_(st) {
   let v = st.getRange(1, 1, Math.max(st.getLastRow(), 1), 1).getValues().map(r => String(r[0]).trim());

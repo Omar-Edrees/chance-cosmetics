@@ -25,10 +25,11 @@ function dupRate_(pixel, shop) { return pixel > 0 ? (pixel - shop) / pixel : nul
 /* rev: the UTM orders' sales (Today's offers table, ROAS in Meta Campaigns); imp and clicks for CPM / CTR / conversion. */
 /* econN / econC: how many UTM orders have their economics (43_unit_econ.gs) and what they leave before the ads, each by where */
 /* it stands now (econLeft_), for Meta Campaigns' كسبان / خسران; stD / stR / stC / stO: of them delivered, returned, cancelled, */
-/* still open. dirN / dirC: the same for the estimate (DIRECT, each order's share). */
+/* still open. dirN / dirC: the same for the estimate (DIRECT, each order's share). econF / dirF: their share of the fixed */
+/* costs the same way (econFixLeft_), for كسبان / خسران after them. */
 function dupZero_() {
   return { spend: 0, pixel: 0, utm: 0, direct: 0, rev: 0, imp: 0, clicks: 0,
-    econN: 0, econC: 0, stD: 0, stR: 0, stC: 0, stO: 0, dirN: 0, dirC: 0 };
+    econN: 0, econC: 0, econF: 0, stD: 0, stR: 0, stC: 0, stO: 0, dirN: 0, dirC: 0, dirF: 0 };
 }
 
 /*
@@ -98,7 +99,7 @@ function dupData_(from, to) {
       if (x) {
         // What it leaves by where it stands now; an open one at its campaign's rates (the row's break-even).
         const t = n.t, cn = P[p].camps.get(n.camp), ref = econRefOf_(p, n.camp, cn ? cn.acc : '');
-        t.econN++; t.econC += econLeft_(x, ref);
+        t.econN++; t.econC += econLeft_(x, ref); t.econF += econFixLeft_(x, ref);
         if (x.code === 'D') t.stD++; else if (x.code === 'R') t.stR++; else if (x.code === 'C') t.stC++; else t.stO++;
       }
     });
@@ -109,11 +110,11 @@ function dupData_(from, to) {
     const list = dayAds[x.d] || [], same = list.filter(y => y.product && y.product === x.product), use = same.length ? same : list;
     const tot = use.reduce((s, y) => s + y.spend, 0);
     if (!(tot > 0)) { P.META.directLost++; return; }
-    const left = x.x ? econLeft_(x.x, storeRef) : 0; // an open one at the store's rates: it has no campaign of its own
+    const left = x.x ? econLeft_(x.x, storeRef) : 0, fix = x.x ? econFixLeft_(x.x, storeRef) : 0; // an open one at the store's rates: it has no campaign of its own
     use.forEach(y => {
       const f = y.spend / tot, t = y.n.t;
       t.direct += f;
-      if (x.x) { t.dirN += f; t.dirC += f * left; }
+      if (x.x) { t.dirN += f; t.dirC += f * left; t.dirF += f * fix; }
     });
   });
 

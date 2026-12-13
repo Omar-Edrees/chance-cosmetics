@@ -14,7 +14,7 @@
  *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs; No Engaged View without the messages
  *    campaigns (they have no attribution window to set), Exclude Refused with them.
  *  - Losing > 2000 (checklist.loss_limit): every campaign running now (Meta and TikTok, not messages) that lost more than
- *    that this month (its 1st up to now): كسبان / خسران of Meta Campaigns' «الشهر ده» (checkLosing_), checked live each
+ *    that this month (its 1st up to now) after the fixed costs: «بعد المصاريف الثابتة» of Meta Campaigns' «الشهر ده» (checkLosing_), checked live each
  *    time Today or Analysis is drawn (CHECK_ITEMS' 4th = live).
  *  - Open Tasks: the tasks of the Actions tab that aren't done yet (checkTasks_), read live each time Today is drawn.
  */
@@ -142,26 +142,29 @@ function checkAttribution_() {
 
 /*
  * Losing: every campaign running now (an ACTIVE ad on Meta, delivering on TikTok; not a messages one) that lost more than
- * checklist.loss_limit this month: what its Shopify orders of the month leave by where each stands now (UTM and its share
- * of the DIRECT estimate, like كسبان / خسران in Meta Campaigns) − its spend. The most lost first.
+ * checklist.loss_limit this month after the fixed costs: what its Shopify orders of the month leave by where each stands now
+ * (UTM and its share of the DIRECT estimate), − their share of the fixed costs, − its spend (econProfit_, like «بعد المصاريف
+ * الثابتة» in Meta Campaigns). The why says the same before the fixed costs too: one in profit there covers its ads, it
+ * only doesn't carry its share of the fixed costs. The most lost first.
  */
 function checkLosing_() {
   const lim = checkLossLimit_(), today = todayKey_(), from = today.slice(0, 8) + '01';
   if (!econStore_().ok) return { bad: [], rows: [], total: 0, unit: 'كامبين', off: 'مفيش تكاليف (تاب ' + ECON.TAB + ')' };
-  const D = dupData_(from, today), accs = accounts_('META').concat(accounts_('TIKTOK')), out = [], tax = 1 + taxRate_();
+  const D = dupData_(from, today), accs = accounts_('META').concat(accounts_('TIKTOK')), out = [];
   const accName = id => { const a = accs.find(x => String(x.id) === String(id)); return a ? a.name || a.id : String(id || ''); };
+  const money = v => Math.round(Math.abs(v)).toLocaleString('en-US'), fixed = econFixPct_() > 0;
   let total = 0;
   ['META', 'TIKTOK'].forEach(p => D[p].camps.forEach(n => {
     if (!n.on || checkIsMsg_(n.acc, { name: n.name })) return;
     total++;
-    const s = n.sum, tg = econCampTarget_(p, n.id, n.acc), unit = tg && typeof tg.contrib === 'number' && isFinite(tg.contrib) ? tg.contrib : 0;
-    const dirAll = p === 'META' ? s.direct || 0 : 0, dirN = p === 'META' ? Math.min(s.dirN || 0, dirAll) : 0;
-    const left = s.econC + Math.max(s.utm - s.econN, 0) * unit + (dirN > 0 ? s.dirC || 0 : 0) + Math.max(dirAll - dirN, 0) * unit;
-    const profit = left - s.spend * tax;
-    if (!(profit < -lim)) return;
-    out.push({ camp: n.name + (p === 'TIKTOK' ? ' (TikTok)' : ''), acc: accName(n.acc), lost: -profit,
-      why: 'خسرانة ' + Math.round(-profit).toLocaleString('en-US') + ' جنيه من أول الشهر' +
-        '\nصرف ' + Math.round(s.spend).toLocaleString('en-US') + ' و ' + s.utm + ' أوردر UTM' + '\nلسه شغالة: وقّفها أو غيّر فيها' });
+    // No break-even to go by (the store has too few orders with a status): an order without its economics leaves 0.
+    const s = n.sum, pf = econProfit_(s, p, econCampTarget_(p, n.id, n.acc) || { contrib: 0, loss: true }, s.econN || 0);
+    if (!pf || !(pf.post < -lim)) return;
+    out.push({ camp: n.name + (p === 'TIKTOK' ? ' (TikTok)' : ''), acc: accName(n.acc), lost: -pf.post,
+      why: 'خسرانة ' + money(pf.post) + ' جنيه ' + (fixed ? 'بعد المصاريف الثابتة ' : '') + 'من أول الشهر' +
+        (fixed ? '\nقبل المصاريف الثابتة: ' + (pf.pre >= 0 ? 'كسبانة ' : 'خسرانة ') + money(pf.pre) : '') +
+        '\nصرف ' + money(s.spend) + ' و ' + s.utm + ' أوردر UTM' +
+        (fixed && pf.pre >= 0 ? '\nمغطية إعلانها بس: حسّن الرؤاس أو قلل صرفها' : '\nلسه شغالة: وقّفها أو غيّر فيها') });
   }));
   out.sort((a, b) => b.lost - a.lost);
   return { bad: out.map(x => x.camp), rows: out, total: total, unit: 'كامبين' };

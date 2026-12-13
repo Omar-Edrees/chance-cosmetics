@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.105.1',
+  VERSION: '1.106.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -61,7 +61,7 @@ const SETTINGS_SPEC = [
   ['accounts.messages_only', '1354948596094660', 'حسابات Meta اللي شغالة على كامبينات مسجات بس (Chance 26)، مفصولة بفاصلة، و - = مفيش: مفيش عنها أي مشكلة ولا أكشن (فانل ولا رؤاس ولا بنشمارك)، ومكانها 💬، ومفيش أوردرات مانيول ولا DIRECT عليها لحد ما أوردرات المسجات تتتبع. باقي الأرقام زي ما هي'],
   ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS & NEW TESTING في Today: اختيار الكامبينات بقى بإيدك من الليستة الصفرا تحت كل جزء. الكلمات دي اتاخدت مرة واحدة بس أول مرة، عشان الجدول مايبدأش فاضي'],
   ['checklist.utm', 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}', 'التشيك ليست في Today: الـ UTMs اللي لازم تبقى في كل إعلان شغال في Meta (المسجات كمان)، كل اسم بقيمته وبأي ترتيب'],
-  ['checklist.loss_limit', '2000', 'التشيك ليست في Today (بند Losing): أي كامبين شغالة دلوقتي وخسرانة أكتر من كده (جنيه) من أول الشهر بتطلع بالأحمر'],
+  ['checklist.loss_limit', '2000', 'التشيك ليست في Today (بند Losing): أي كامبين شغالة دلوقتي وخسرانة أكتر من كده (جنيه) من أول الشهر بعد المصاريف الثابتة بتطلع بالأحمر'],
   ['checklist.exclude_audience', 'refused', 'التشيك ليست في Today: الأوديانس اللي لازم تبقى Exclude في كل أد سيت شغالة في Meta (جزء من اسمها، كبير أو صغير، أو الـ ID بتاعها)'],
   ['meta.api_version', 'v26.0', 'نسخة Graph API'],
   ['meta.purchase_actions', 'offsite_conversion.fb_pixel_purchase,purchase,omni_purchase', 'أول نوع موجود بس بيتحسب'],
@@ -80,7 +80,7 @@ const SETTINGS_SPEC = [
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة، بيتحسب على الأوردر اللي اتسلّم بس (زي شيت الحدود)'],
-  ['costs.collection_pct', '1.7%', 'فرق التحصيل كنسبة من قيمة الأوردر المتسلّم (0.017 أو 1.7%). 1.7% زي شيت الحدود بتاع الأونر (فاضي = 1.7%). اكتب 0 لو عايزها من غيره زي تقرير ديسمبر'],
+  ['costs.collection_pct', '', 'فرق التحصيل كنسبة من قيمة الأوردر المتسلّم (0.017 أو 1.7%). فاضي = 0 زي حساب الأونر للمكسب والخسارة (تقرير نوفمبر وديسمبر). شيت الحدود بيطرح 1.7%'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -101,9 +101,9 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'تعادل ROAS للمتجر كله (قبل المصاريف الثابتة)، للمتجر بس: Actions و Analysis و تعادل الحسابات. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
-  ['be.roas_mode', 'تلقائي', 'be.roas: تلقائي = بيتحسب كل يوم من أوردرات المتجر في آخر 3 شهور (البضاعة والشحن والتغليف والمرتجع ونسبة التسليم) ويتكتب في be.roas لوحده. ثابت = الرقم اللي إنت كاتبه في be.roas'],
-  ['costs.fixed_per_order', '', 'اختياري: نصيب الأوردر المتسلّم من المصاريف الثابتة (مرتبات وإيجار) بالجنيه، يتطرح من تعادل كل كامبين ومنتج. فاضي = التعادل قبل المصاريف الثابتة زي شيت الحدود وتقرير الأونر'],
+  ['be.roas', '', 'تعادل ROAS للمتجر كله (بعد المصاريف الثابتة)، للمتجر بس: Actions و Analysis و تعادل الحسابات. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
+  ['be.roas_mode', 'تلقائي', 'be.roas: تلقائي = بيتحسب كل يوم من أوردرات المتجر في آخر 3 شهور (البضاعة والشحن والتغليف والمرتجع ونسبة التسليم والمصاريف الثابتة) ويتكتب في be.roas لوحده. ثابت = الرقم اللي إنت كاتبه في be.roas'],
+  ['costs.fixed_month', '350039', 'المصاريف الثابتة في الشهر بالجنيه (مرتبات وإيجار واشتراكات، من غير التغليف لأنه محسوب على كل أوردر). الشيت بيقسمها على مبيعات المتسلّم في الشهر اللي فات، فتبقى نسبة من قيمة كل أوردر بيتسلّم (نوفمبر: حوالي 13%)، وتعادل ROAS و تعادل CPP وعمود «بعد الثابتة» في Meta Campaigns محسوبين بعدها. 0 = من غير مصاريف ثابتة'],
   ['be.min_roas', '', 'اختياري: أقل رؤاس تعادل، أي تعادل محسوب أقل من كده بيبقى الرقم ده. فاضي = من غير حد أدنى، كل كامبين بتعادلها الحقيقي (زي الأونر)'],
   ['costs.cogs_pct', '', 'تكلفة البضاعة كنسبة من سعر البيع (0.35 = 35%)']
 ];
@@ -186,7 +186,10 @@ function breakEven_(p) {
   const F = beFloor_();
   return F > 0 ? Math.min(x.contrib, x.value * (1 + taxRate_()) / F) : x.contrib;
 }
-/* What one order of the product leaves before ads and its value: {contrib, value, econ (from تكلفة المنتجات), est}, or null. */
+/*
+ * What one order of the product leaves before ads, after its share of the fixed costs, and its value: {contrib, pre (the
+ * same before the fixed costs), value, econ (from تكلفة المنتجات), est}, or null.
+ */
 function breakEvenRaw_(p) {
   if (!p) return null;
   const pick = (v, k) => (v !== null && v !== undefined ? v : cfgNum_(k));
@@ -195,7 +198,7 @@ function breakEvenRaw_(p) {
   // The cost tab's way first (the customer's shipping fee, the returns, one packing per order); the Products tab's old
   // numbers only when the store's economics aren't there.
   const x = econProduct_(p);
-  if (x) return { contrib: x.contrib, value: x.value, econ: true, est: x.est, parts: x.parts };
+  if (x) return { contrib: x.contrib, pre: x.pre, value: x.value, econ: true, est: x.est, parts: x.parts };
   if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
     return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
   return null;

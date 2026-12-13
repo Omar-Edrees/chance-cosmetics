@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.105.1',
+  VERSION: '1.106.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -67,7 +67,7 @@ const SETTINGS_SPEC = [
   ['accounts.messages_only', '1354948596094660', 'حسابات Meta اللي شغالة على كامبينات مسجات بس (Chance 26)، مفصولة بفاصلة، و - = مفيش: مفيش عنها أي مشكلة ولا أكشن (فانل ولا رؤاس ولا بنشمارك)، ومكانها 💬، ومفيش أوردرات مانيول ولا DIRECT عليها لحد ما أوردرات المسجات تتتبع. باقي الأرقام زي ما هي'],
   ['offers.keywords', 'flash sale, bundle, offer', 'جدول OFFERS & NEW TESTING في Today: اختيار الكامبينات بقى بإيدك من الليستة الصفرا تحت كل جزء. الكلمات دي اتاخدت مرة واحدة بس أول مرة، عشان الجدول مايبدأش فاضي'],
   ['checklist.utm', 'utm_source=facebook&utm_medium=paid_social&utm_campaign={{campaign.id}}&utm_content={{ad.id}}&utm_term={{adset.id}}', 'التشيك ليست في Today: الـ UTMs اللي لازم تبقى في كل إعلان شغال في Meta (المسجات كمان)، كل اسم بقيمته وبأي ترتيب'],
-  ['checklist.loss_limit', '2000', 'التشيك ليست في Today (بند Losing): أي كامبين شغالة دلوقتي وخسرانة أكتر من كده (جنيه) من أول الشهر بتطلع بالأحمر'],
+  ['checklist.loss_limit', '2000', 'التشيك ليست في Today (بند Losing): أي كامبين شغالة دلوقتي وخسرانة أكتر من كده (جنيه) من أول الشهر بعد المصاريف الثابتة بتطلع بالأحمر'],
   ['checklist.exclude_audience', 'refused', 'التشيك ليست في Today: الأوديانس اللي لازم تبقى Exclude في كل أد سيت شغالة في Meta (جزء من اسمها، كبير أو صغير، أو الـ ID بتاعها)'],
   ['meta.api_version', 'v26.0', 'نسخة Graph API'],
   ['meta.purchase_actions', 'offsite_conversion.fb_pixel_purchase,purchase,omni_purchase', 'أول نوع موجود بس بيتحسب'],
@@ -86,7 +86,7 @@ const SETTINGS_SPEC = [
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة، بيتحسب على الأوردر اللي اتسلّم بس (زي شيت الحدود)'],
-  ['costs.collection_pct', '1.7%', 'فرق التحصيل كنسبة من قيمة الأوردر المتسلّم (0.017 أو 1.7%). 1.7% زي شيت الحدود بتاع الأونر (فاضي = 1.7%). اكتب 0 لو عايزها من غيره زي تقرير ديسمبر'],
+  ['costs.collection_pct', '', 'فرق التحصيل كنسبة من قيمة الأوردر المتسلّم (0.017 أو 1.7%). فاضي = 0 زي حساب الأونر للمكسب والخسارة (تقرير نوفمبر وديسمبر). شيت الحدود بيطرح 1.7%'],
   ['rates.confirm', '', 'نسبة التأكيد الافتراضية (0.7 = 70%)'],
   ['rates.delivery', '', 'نسبة التسليم الافتراضية'],
   ['sync.refresh_days', '3', 'المزامنة اليومية بتعيد سحب آخر كام يوم'],
@@ -107,9 +107,9 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'تعادل ROAS للمتجر كله (قبل المصاريف الثابتة)، للمتجر بس: Actions و Analysis و تعادل الحسابات. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
-  ['be.roas_mode', 'تلقائي', 'be.roas: تلقائي = بيتحسب كل يوم من أوردرات المتجر في آخر 3 شهور (البضاعة والشحن والتغليف والمرتجع ونسبة التسليم) ويتكتب في be.roas لوحده. ثابت = الرقم اللي إنت كاتبه في be.roas'],
-  ['costs.fixed_per_order', '', 'اختياري: نصيب الأوردر المتسلّم من المصاريف الثابتة (مرتبات وإيجار) بالجنيه، يتطرح من تعادل كل كامبين ومنتج. فاضي = التعادل قبل المصاريف الثابتة زي شيت الحدود وتقرير الأونر'],
+  ['be.roas', '', 'تعادل ROAS للمتجر كله (بعد المصاريف الثابتة)، للمتجر بس: Actions و Analysis و تعادل الحسابات. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
+  ['be.roas_mode', 'تلقائي', 'be.roas: تلقائي = بيتحسب كل يوم من أوردرات المتجر في آخر 3 شهور (البضاعة والشحن والتغليف والمرتجع ونسبة التسليم والمصاريف الثابتة) ويتكتب في be.roas لوحده. ثابت = الرقم اللي إنت كاتبه في be.roas'],
+  ['costs.fixed_month', '350039', 'المصاريف الثابتة في الشهر بالجنيه (مرتبات وإيجار واشتراكات، من غير التغليف لأنه محسوب على كل أوردر). الشيت بيقسمها على مبيعات المتسلّم في الشهر اللي فات، فتبقى نسبة من قيمة كل أوردر بيتسلّم (نوفمبر: حوالي 13%)، وتعادل ROAS و تعادل CPP وعمود «بعد الثابتة» في Meta Campaigns محسوبين بعدها. 0 = من غير مصاريف ثابتة'],
   ['be.min_roas', '', 'اختياري: أقل رؤاس تعادل، أي تعادل محسوب أقل من كده بيبقى الرقم ده. فاضي = من غير حد أدنى، كل كامبين بتعادلها الحقيقي (زي الأونر)'],
   ['costs.cogs_pct', '', 'تكلفة البضاعة كنسبة من سعر البيع (0.35 = 35%)']
 ];
@@ -192,7 +192,10 @@ function breakEven_(p) {
   const F = beFloor_();
   return F > 0 ? Math.min(x.contrib, x.value * (1 + taxRate_()) / F) : x.contrib;
 }
-/* What one order of the product leaves before ads and its value: {contrib, value, econ (from تكلفة المنتجات), est}, or null. */
+/*
+ * What one order of the product leaves before ads, after its share of the fixed costs, and its value: {contrib, pre (the
+ * same before the fixed costs), value, econ (from تكلفة المنتجات), est}, or null.
+ */
 function breakEvenRaw_(p) {
   if (!p) return null;
   const pick = (v, k) => (v !== null && v !== undefined ? v : cfgNum_(k));
@@ -201,7 +204,7 @@ function breakEvenRaw_(p) {
   // The cost tab's way first (the customer's shipping fee, the returns, one packing per order); the Products tab's old
   // numbers only when the store's economics aren't there.
   const x = econProduct_(p);
-  if (x) return { contrib: x.contrib, value: x.value, econ: true, est: x.est, parts: x.parts };
+  if (x) return { contrib: x.contrib, pre: x.pre, value: x.value, econ: true, est: x.est, parts: x.parts };
   if (p.price !== null && p.cost !== null && ship !== null && confirm !== null && delivery !== null)
     return { contrib: confirm * (delivery * (p.price - p.cost) - ship - other), value: p.price, econ: false, est: false };
   return null;
@@ -1819,7 +1822,17 @@ function settingsAddMissing_() {
     st.getRange(st.getLastRow() + 1, 1, add.length, 3).setValues(add);
   }
   settingsMigrate_(st);
+  settingsDropGone_(st);
   props.setProperty('SETTINGS_V', APP.VERSION);
+}
+/* Keys no version reads any more: their row goes, only while it's empty (a value typed there stays, for whoever wrote it). */
+const SETTINGS_GONE = ['costs.fixed_per_order']; // 1.106.0: costs.fixed_month (a share of each delivered order's value)
+function settingsDropGone_(st) {
+  const v = st.getRange(1, 1, Math.max(st.getLastRow(), 1), 2).getValues();
+  for (let i = v.length - 1; i >= 1; i--) {
+    if (SETTINGS_GONE.indexOf(String(v[i][0]).trim()) >= 0 && String(v[i][1]).trim() === '') st.deleteRows(i + 1, 1);
+  }
+  CFG_ = null;
 }
 /*
  * Values an older version wrote that the owner changed since: [key, old value, new value]. Only a cell that still has the
@@ -1830,8 +1843,8 @@ const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', 
   ['costs.return_shipping', '53.7', '53.7'], ['costs.packaging_piece', '15.4', '15.4'],
   // 1.105.0: be.roas is the store's only (each row has its own), worked out on its own (be.roas_mode); no be.min_roas floor.
   ['be.roas', '5.5', '5.5'], ['be.min_roas', '4', ''],
-  // 1.105.1: the collection gap like the owner's limits sheet (a cell left empty = 1.7% anyway; written so it shows).
-  ['costs.collection_pct', '', '1.7%']];
+  // 1.106.0: no collection gap again (the owner's profit reports have none; 1.105.1 wrote 1.7%), the fixed costs instead.
+  ['costs.collection_pct', '1.7%', ''], ['costs.collection_pct', '', ''], ['checklist.loss_limit', '2000', '2000']];
 /* be.roas_mode right under be.roas (a sheet that had no such row gets it there), with its list: تلقائي / ثابت. */
 function settingsModeRow_(st) {
   let v = st.getRange(1, 1, Math.max(st.getLastRow(), 1), 1).getValues().map(r => String(r[0]).trim());
@@ -2448,7 +2461,8 @@ function beRoas_(aov) {
   return x;
 }
 /*
- * The store's break-even ROAS before the floor (be.roas, for Actions, Analysis and this tab; never a campaign's):
+ * The store's break-even ROAS before the floor (be.roas, for Actions, Analysis and this tab; never a campaign's), after the
+ * fixed costs (econStoreQ_; pre = before them):
  * be.roas_mode ثابت = be.roas as typed; تلقائي = the store's orders of the last 3 closed months (econStoreQ_, the same steps
  * as a campaign's), written into be.roas by syncBeRoasCell_. Without the cost tab: the costs in Settings, else be.roas.
  */
@@ -2457,7 +2471,11 @@ function beRoasRaw_(aov) {
   const manual = cfgNum_('be.roas');
   if (beRoasFixed_() && manual > 0) return { v: manual, src: 'ثابت: مكتوب في Settings (be.roas_mode)' };
   const q = econStoreQ_();
-  if (q) { const w = econWindows_(); return { v: round2_(q.roas), src: 'تلقائي: من أوردرات المتجر ' + econSpan_(w.Q.from, w.Q.to) + ' وتاب ' + ECON.TAB }; }
+  if (q) {
+    const w = econWindows_(), pct = econFixPct_();
+    return { v: round2_(q.roas), pre: q.pre ? round2_(q.pre) : null, src: 'تلقائي: من أوردرات المتجر ' + econSpan_(w.Q.from, w.Q.to) + ' وتاب ' + ECON.TAB +
+      (pct > 0 ? '، بعد المصاريف الثابتة (' + econPct_(pct) + ' من قيمة الأوردر المتسلّم' + (q.pre ? '، وقبلها ' + round2_(q.pre) : '') + ')' : '') };
+  }
   const cogs = cfgNum_('costs.cogs_pct'), ship = cfgNum_('costs.shipping'), other = (cfgNum_('costs.other') || 0) + packPiece_(); // one packing per order
   const c = cfgNum_('rates.confirm'), d = cfgNum_('rates.delivery');
   if (cogs === null || ship === null || c === null || d === null || !aov) {
@@ -7092,8 +7110,9 @@ function todayCampaignWarning_(g, r) {
  * Each row: a decision (🔴 stop, 🟠 dropped, 🔁 bring it back, 🟢 scale, 🟡 keep, ⏳ too early, ⏸ off), the metric that
  * dropped (the one of CPM, CTR, conversion (orders ÷ link clicks) and order value that moved ROAS down the most:
  * ROAS = 1000 ÷ CPM × CTR × conversion × order value), and what to do about it.
- * Break-even ROAS: fixed per product (mcTarget_): its store orders of the last 90 days (once a day), else the product alone, else the store's 90 days;
- * never under be.min_roas (4). Else the account's 14-day ROAS.
+ * Break-even ROAS: fixed per campaign (mcTarget_): its orders of the last closed month (once a day), else its account's, else
+ * the store's, else its product alone; after the fixed costs (shown), and before them (in the note, and what says stop: 🔴
+ * under it, 🟡 between the two, 🟢 20% above the one after them). Else the account's 14-day ROAS.
  * On top, one line per ad account (and all of them), Meta then TikTok: the period's duplication (the platform's orders
  * against Shopify's), then ROAS of the decision's days against the 7 and the 14, the campaigns that pulled
  * it down (each campaign's share of the change: its spend × (its ROAS − the account's ROAS of the 7 days) ÷ the account's
@@ -7682,8 +7701,9 @@ function fetchMcCatalogKinds_(campIds) {
 
 /*
  * Break-even of a campaign (its ad sets and ads show the same): {v: ROAS, aov, cpa (the most a Shopify order may cost on the
- * ad spend), contrib (the same before be.min_roas), real, loss, src, parts}. ref = the account's 14-day stats (the last
- * fallback). FIXED: worked out once a day (econRef_), never from the period in B2. The owner's way (43_unit_econ.gs, his tab
+ * ad spend), contrib (the same before be.min_roas), real, loss, src, parts, pre}, after the fixed costs (its delivered
+ * orders' share of them, econFixPct_); pre = the same before them (what stops a row: under it, it doesn't cover its own ads).
+ * ref = the account's 14-day stats (the last fallback). FIXED: worked out once a day (econRef_), never from the period in B2. The owner's way (43_unit_econ.gs, his tab
  * «تجربة» in the limits sheet): from the last closed month's mature orders,
  *  1) the campaign's own when ECON.REF_MIN or more (the delivery rate from its last 14 mature days when 20 or more there),
  *  2) else its ad account's, 3) else the whole store's;
@@ -7697,7 +7717,7 @@ function mcTarget_(n, prods, ref) {
   if (t) return t;
   const all = mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14]), p = prods.find(x => x.name === n.product), tax = 1 + taxRate_(), F = beFloor_();
   const e = breakEvenRaw_(p);
-  if (e && e.econ) return Object.assign(econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : '') + ' (القطعة لوحدها)'), { parts: e.parts });
+  if (e && e.econ) return Object.assign(econTarget_(e.contrib, e.value, 'تعادل ' + n.product + (e.est ? ' (تكلفته تقدير)' : '') + ' (القطعة لوحدها)', e.pre), { parts: e.parts });
   const aov = p && p.price ? p.price : all.orders > 0 ? all.revenue / all.orders : ref.aov;
   if (e && e.contrib > 0 && aov) return econTarget_(e.contrib, aov, 'تعادل ' + n.product);
   const b = beRoasRaw_(aov || 0);
@@ -7735,58 +7755,75 @@ function mcWhy_(cur, base) {
   return { key: k, label: 'متوسط الأوردر ↓' + down + '%', text: 'متوسط الأوردر نزل ' + down + '% ← بص على العرض أو البندل' };
 }
 
-/* The decision of one row: {code, word, metric, reason}. */
+/*
+ * The break-even before the fixed costs (mcTarget_'s pre): what says stop or bring back (under it a row doesn't cover its own
+ * ads); and how the reasons name it ("التعادل قبل المصاريف الثابتة 4.2" when the fixed costs make the two differ).
+ */
+function mcPre_(t) { return t && t.pre ? t.pre : t || {}; }
+function mcPreText_(t) {
+  const p = mcPre_(t);
+  return 'التعادل ' + (t && t.pre && t.pre.v !== t.v ? 'قبل المصاريف الثابتة ' : '') + (typeof p.v === 'number' ? round2_(p.v) : '∞');
+}
+
+/*
+ * The decision of one row: {code, word, metric, reason}. Two break-evens: before the fixed costs (Tp: under it 🔴 / 🟠, and
+ * what "was good" means for 🔁) and after them (T, the one the row shows: 🟢 only 20% above it). Between them 🟡: the row
+ * covers its ads and not its share of the fixed costs.
+ */
 function mcJudge_(n, tgt, accBase, stock) {
-  const tax = 1 + taxRate_(), s3 = mcStats_(n.w[3]), s7 = mcStats_(n.w[7]), s14 = mcStats_(n.w[14]), T = tgt.v;
+  const tax = 1 + taxRate_(), s3 = mcStats_(n.w[3]), s7 = mcStats_(n.w[7]), s14 = mcStats_(n.w[14]), T = tgt.v, P = mcPre_(tgt), Tp = P.v;
+  const G = T || Infinity, two = !!(tgt.pre && tgt.pre.v !== T), be = mcPreText_(tgt);
   const out = (code, metric, reason) => ({ code: code, word: MC.WORDS[n.level][code], metric: metric || '', reason: reason || '' });
   const fx = v => (typeof v === 'number' ? round2_(v) : '—');
   const stop = MC.WORDS[n.level]['🔴'], back = MC.WORDS[n.level]['🔁'];
   const real = n.product && [APP.CATALOG, APP.MULTI, APP.UNMAPPED, APP.UNKNOWN_PRODUCT].indexOf(n.product) < 0;
   const empty = real && stock && n.product in stock && stock[n.product] <= 0;
-  if (!T && tgt.loss) return out(n.active ? '🔴' : '⏸', 'خسران من غير إعلان', 'الأوردر بيخسر حتى من غير إعلانات (بعد البضاعة والشحن والمرتجع)' +
+  if (!Tp && (P.loss || tgt.loss)) return out(n.active ? '🔴' : '⏸', 'خسران من غير إعلان', 'الأوردر بيخسر حتى من غير إعلانات (بعد البضاعة والشحن والمرتجع)' +
     (n.active ? ' ← ' + stop + ' أو ارفع السعر أو اعمل باندل' : ''));
-  if (!T) return out(n.active ? '⏳' : '⏸', '', 'مفيش رؤاس تعادل: الصق تاب ' + ECON.TAB + ' أو اكتب be.roas في Settings');
-  const cpa = (tgt.aov || 0) * tax / T, killX = cfgNum_('rules.kill_spend_x_be') || 2;
+  if (!Tp) return out(n.active ? '⏳' : '⏸', '', 'مفيش رؤاس تعادل: الصق تاب ' + ECON.TAB + ' أو اكتب be.roas في Settings');
+  const cpa = (tgt.aov || 0) * tax / Tp, killX = cfgNum_('rules.kill_spend_x_be') || 2;
   const enough = s => s.orders >= MC.MIN_ORDERS || (cpa > 0 && s.spend * tax >= killX * cpa);
-  const good = s => enough(s) && s.roas >= T;
+  const good = s => enough(s) && s.roas >= Tp;
   if (!n.active) {
     if (empty) return out('⏸', 'الستوك 0', 'المنتج خلصان من الستوك');
     // Was it really good? The whole 21 days together (not its best window): enough orders (rules.winner_min_orders) and
     // above break-even, and the last days it spent weren't under break-even (stopped because it dropped = not a mistake).
     const all = mcStats_(mcAdd_(mcAdd_(mcZero_(), n.w[3]), n.w[14])), minO = mcGoodMin_();
-    const last = s3.spend > 0 ? s3 : s7.spend > 0 ? s7 : s14, lastBad = last.spend > 0 && last.roas < T && (enough(last) || (cpa > 0 && last.spend * tax >= cpa));
-    const nums = 'آخر ' + dayWord_(mcSpan_()) + ': صرف ' + Math.round(all.spend) + ' و ' + all.orders + ' أوردر ورؤاس ' + fx(all.roas) + '، والتعادل ' + fx(T);
-    if (all.orders >= minO && all.roas >= T && !lastBad) {
+    const last = s3.spend > 0 ? s3 : s7.spend > 0 ? s7 : s14, lastBad = last.spend > 0 && last.roas < Tp && (enough(last) || (cpa > 0 && last.spend * tax >= cpa));
+    const nums = 'آخر ' + dayWord_(mcSpan_()) + ': صرف ' + Math.round(all.spend) + ' و ' + all.orders + ' أوردر ورؤاس ' + fx(all.roas) + '، و' + be;
+    if (all.orders >= minO && all.roas >= Tp && !lastBad) {
       const cur = s3.spend > 0 ? s3 : s7, why = mcWhy_(cur, cur === s7 ? s14 : good(s7) ? s7 : s14);
       return out('🔁', why ? why.label : '', 'كانت كويسة (' + nums + ')' +
         (why && why.key === 'ctr' ? (n.level === 'ad' ? ' ← اعمل كرياتيف شبهه بهوك جديد، هو نفسه كان تعب' : ' ← ' + back + ' بكرياتيف جديد، الكرياتيف القديم كان تعب')
           : ' ← ' + back + (n.level === 'ad' ? '' : ' بميزانية صغيرة') + ' وراقب يومين'));
     }
     if (all.spend <= 0) return out('⏸', '', '');
-    if (all.roas >= T && lastBad) return out('⏸', '', 'كانت كويسة وبعدين وقعت تحت التعادل قبل ما تقف (آخر أيام صرفتها: رؤاس ' + fx(last.roas) + ' والتعادل ' + fx(T) + ')');
-    if (all.roas >= T) return out('⏸', '', 'رؤاسها فوق التعادل بس أوردراتها قليلة يتحكم عليها (' + nums + '، ومحتاج ' + minO + ' أوردرات)');
+    if (all.roas >= Tp && lastBad) return out('⏸', '', 'كانت كويسة وبعدين وقعت تحت التعادل قبل ما تقف (آخر أيام صرفتها: رؤاس ' + fx(last.roas) + ' و' + be + ')');
+    if (all.roas >= Tp) return out('⏸', '', 'رؤاسها فوق التعادل بس أوردراتها قليلة يتحكم عليها (' + nums + '، ومحتاج ' + minO + ' أوردرات)');
     return out('⏸', '', 'كانت تحت التعادل (' + nums + ')');
   }
   if (empty) return out('🔴', 'الستوك 0', 'المنتج خلصان من الستوك ← ' + stop + ' أو حوّل الصرف لمنتج تاني');
   // Was good and is under break-even now: said early (after one break-even cost), it's a warning, not a stop.
-  const dropped = s3.roas < T && (good(s7) || good(s14)) && (enough(s3) || (cpa > 0 && s3.spend * tax >= cpa));
+  const dropped = s3.roas < Tp && (good(s7) || good(s14)) && (enough(s3) || (cpa > 0 && s3.spend * tax >= cpa));
   if (!enough(s3) && !dropped) return out('⏳', '', 'لسه صرفها قليل (' + Math.round(s3.spend) + ' جنيه و ' + s3.orders + ' أوردر في ' + dayWord_(mcDays_()) + ') ← استنى');
-  if (s3.roas >= T * MC.SCALE && !(enough(s7) && s3.roas < s7.roas * (1 - MC.DROP)))
-    return out('🟢', '', 'رؤاس ' + fx(s3.roas) + ' فوق التعادل ' + fx(T) + ' بـ ' + Math.round((s3.roas / T - 1) * 100) + '%' +
+  if (s3.roas >= G * MC.SCALE && !(enough(s7) && s3.roas < s7.roas * (1 - MC.DROP)))
+    return out('🟢', '', 'رؤاس ' + fx(s3.roas) + ' فوق التعادل ' + (two ? 'بعد المصاريف الثابتة ' : '') + fx(T) + ' بـ ' + Math.round((s3.roas / T - 1) * 100) + '%' +
       (n.level === 'ad' ? ' ← اعمل كرياتيفات شبهه' : n.level === 'campaign' || n.budget ? ' ← زوّد 20% وراقب يومين' : ''));
-  if (s3.roas < T) {
+  if (s3.roas < Tp) {
     if (dropped) {
       const base = good(s7) ? s7 : s14, why = mcWhy_(s3, base);
-      return out('🟠', why ? why.label : '', 'كانت ' + fx(base.roas) + ' ونزلت ' + fx(s3.roas) + ' (التعادل ' + fx(T) + '). ' +
+      return out('🟠', why ? why.label : '', 'كانت ' + fx(base.roas) + ' ونزلت ' + fx(s3.roas) + ' (' + be + '). ' +
         (why ? why.text : 'مفيش مترك واحد نزل لوحده، نزول خفيف في كذا حاجة'));
     }
     const why = mcWhy_(s3, accBase);
     return out('🔴', !why ? '' : /[↑↓]/.test(why.label) ? why.label.replace(/[↑↓]/, m => (m === '↑' ? 'أعلى ' : 'أقل ')) + ' من الحساب' : why.label,
-      'تحت التعادل في الـ ' + dayWord_(mcDays_()) + ' وقبلها (رؤاس ' + fx(s3.roas) + ' والتعادل ' + fx(T) + ')' +
+      'تحت التعادل في الـ ' + dayWord_(mcDays_()) + ' وقبلها (رؤاس ' + fx(s3.roas) + ' و' + be + ')' +
       (why ? '. أكتر حاجة مقارنة بالحساب: ' + why.text.split(' ←')[0] : '') + ' ← ' + stop);
   }
   const why = mcWhy_(s3, enough(s7) ? s7 : s14);
-  return out('🟡', why ? why.label : '', 'حوالين التعادل (رؤاس ' + fx(s3.roas) + ' والتعادل ' + fx(T) + ')' + (why ? '. ' + why.text : ''));
+  if (s3.roas < G) return out('🟡', why ? why.label : '', 'مغطية إعلانها ومش مغطية نصيبها من المصاريف الثابتة (رؤاس ' + fx(s3.roas) + '، والتعادل قبل الثابتة ' +
+    fx(Tp) + ' وبعدها ' + (T ? fx(T) : '∞') + ')' + (why ? '. ' + why.text : ''));
+  return out('🟡', why ? why.label : '', 'حوالين التعادل (رؤاس ' + fx(s3.roas) + ' والتعادل ' + (two ? 'بعد المصاريف الثابتة ' : '') + fx(T) + ')' + (why ? '. ' + why.text : ''));
 }
 
 /* The fewest Shopify orders for a stopped campaign to count as "was good" (rules.winner_min_orders, 5). */
@@ -7814,13 +7851,13 @@ function mcRecheckGood_(list, plat, look) {
     if (c.active || !c.verdict || c.verdict.code !== '🔁') return;
     const s = look.get(plat + '|campaign|' + c.id);
     if (!s || !(s.spend > 0)) return;
-    const tg = mcShownTarget_(c, s).tg, T = tg.v || (tg.loss ? Infinity : null), tax = 1 + taxRate_();
+    const tg = mcShownTarget_(c, s).tg, P = mcPre_(tg), T = P.v || (P.loss ? Infinity : null), tax = 1 + taxRate_();
     const cpa = T && isFinite(T) ? (tg.aov || 0) * tax / T : 0;
     if (!T || s.rev / s.spend >= T) return;
     if (s.utm < MC.MIN_ORDERS && !(cpa > 0 && s.spend * tax >= cpa)) return; // too little spent there to say (one break-even order's cost)
     c.verdict = { code: '⏸', word: MC.WORDS.campaign['⏸'], metric: '',
-      reason: MCP.GOOD_PERIOD + ' تحت التعادل (صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend) + '، والتعادل ' +
-        (isFinite(T) ? round2_(T) : '∞: أوردراتها بتخسر حتى من غير إعلان') + ')' };
+      reason: MCP.GOOD_PERIOD + ' تحت التعادل (صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend) + '، و' +
+        (isFinite(T) ? mcPreText_(tg) : 'التعادل ∞: أوردراتها بتخسر حتى من غير إعلان') + ')' };
   });
   return list.filter(c => c.active || c.verdict.code === '🔁');
 }
@@ -7842,13 +7879,15 @@ const MCP = {
   GOOD_PERIOD: 'آخر 14 يوم', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000,
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
-    '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
+    '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
   BE_BG: '#ea9999', // تعادل ROAS و تعادل CPP: أحمر في كل صفوف الجدول
-  TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, METRIC_COL: 25, TASK_COL: 28, ID_COL: 29,
-  WIDTHS: [120, 30, 60, 60, 300, 140, 85, 80, 70, 80, 80, 85, 75, 70, 70, 70, 95, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
+  TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, METRIC_COL: 26, TASK_COL: 29, ID_COL: 30,
+  // The notes of a row: تعادل ROAS (14) to بعد المصاريف الثابتة (18), one range.
+  NOTE_FROM: 14, NOTE_TO: 18,
+  WIDTHS: [120, 30, 60, 60, 300, 140, 85, 80, 70, 80, 80, 85, 75, 70, 70, 70, 95, 95, 70, 65, 80, 65, 60, 65, 65, 110, 320, 260, 60],
   STATUS: 'MCAMP_STATUS', TOGGLES: 'MCAMP_TOGGLES', TT_STATE: 'MCAMP_TT_STATE',
-  LEGEND: '🔴 وقّفها (تحت التعادل)  🟠 وقعت (كانت كويسة ونزلت)  🟡 سيبها (حوالين التعادل)  🟢 زوّد (فوق التعادل بـ 20%)  🔵 رجّعها (واقفة وكانت كويسة)  ⚪ لسه بدري / واقفة / مسجات',
+  LEGEND: '🔴 وقّفها (تحت التعادل قبل المصاريف الثابتة)  🟠 وقعت (كانت كويسة ونزلت)  🟡 سيبها (حوالين التعادل، أو مغطية إعلانها بس)  🟢 زوّد (فوق التعادل بعد الثابتة بـ 20%)  🔵 رجّعها (واقفة وكانت كويسة)  ⚪ لسه بدري / واقفة / مسجات',
   /* المؤشر: a small circle of the decision's color, nothing else in the cell. */
   DOT: { '🔴': '🔴', '🟠': '🟠', '🔁': '🔵', '🟢': '🟢', '🟡': '🟡', '⏳': '⚪', '💬': '⚪', '⏸': '⚪' },
   PRI: { '🔴': 1, '🟠': 2, '🔁': 4, '🟢': 4, '🟡': 3 }
@@ -8130,19 +8169,20 @@ function mcLifeGood_(camps, prods) {
     const have = seen.get(String(id));
     if (have && (have.active || have.verdict.code === '🔁')) return;
     const n = have || { id: id, level: 'campaign', name: L.name, acc: L.acc, active: false, kids: [], product: '', w: { 3: mcZero_(), 7: mcZero_(), 14: mcZero_() } };
-    const roas = S.revenue / L.spend, tgt = n.target && n.target.v ? n.target : mcTarget_(Object.assign({}, n, { w: { 3: { spend: 0, orders: S.orders, revenue: S.revenue },
+    const roas = S.revenue / L.spend, tgt = n.target && mcPre_(n.target).v ? n.target : mcTarget_(Object.assign({}, n, { w: { 3: { spend: 0, orders: S.orders, revenue: S.revenue },
       7: mcZero_(), 14: mcZero_() } }), prods, { roas: null, aov: S.revenue / S.orders });
-    if (!tgt.v || roas < tgt.v) return;
+    const Tp = mcPre_(tgt).v; // stopped by mistake = it covered its own ads (before the fixed costs), like 🔁 of the 21 days
+    if (!Tp || roas < Tp) return;
     // Good its whole life but its last 21 days under break-even (enough spend to say so): it was stopped for a reason.
     let recent = '';
     if (have) {
-      const all = mcStats_(mcAdd_(mcAdd_(mcZero_(), have.w[3]), have.w[14])), cpa = (tgt.aov || 0) * tax / tgt.v;
-      if (all.spend > 0 && all.roas < tgt.v && (all.orders >= MC.MIN_ORDERS || (cpa > 0 && all.spend * tax >= cpa))) return;
+      const all = mcStats_(mcAdd_(mcAdd_(mcZero_(), have.w[3]), have.w[14])), cpa = (tgt.aov || 0) * tax / Tp;
+      if (all.spend > 0 && all.roas < Tp && (all.orders >= MC.MIN_ORDERS || (cpa > 0 && all.spend * tax >= cpa))) return;
       if (all.spend > 0) recent = '، وآخر ' + dayWord_(mcSpan_()) + ' صرفت ' + Math.round(all.spend) + (all.orders ? ' وجابت ' + all.orders + ' أوردر' : ' من غير أوردرات (لسه قليل يتحكم عليه)');
     }
     n.target = tgt;
     n.verdict = { code: '🔁', word: MC.WORDS.campaign['🔁'], metric: '', life: true,
-      reason: 'كانت كويسة على طول عمرها (رؤاس ' + round2_(roas) + ' والتعادل ' + round2_(tgt.v) + '، صرف ' + Math.round(L.spend) + ' و ' + S.orders + ' أوردر' + recent + ') ← رجّعها بميزانية صغيرة وراقب يومين' };
+      reason: 'كانت كويسة على طول عمرها (رؤاس ' + round2_(roas) + ' و' + mcPreText_(tgt) + '، صرف ' + Math.round(L.spend) + ' و ' + S.orders + ' أوردر' + recent + ') ← رجّعها بميزانية صغيرة وراقب يومين' };
     if (!have) out.push(n); // one of the 21 days' campaigns is in the table already: its verdict changed in place
   });
   return out.sort((a, b) => (life[b.id] ? life[b.id].spend : 0) - (life[a.id] ? life[a.id].spend : 0));
@@ -8296,7 +8336,7 @@ function writeMetaCamps_() {
     g.set(r, MCP.BUDGET_COL, bud ? Math.round(Math.abs(bud)) : '', Object.assign({}, st, { al: 'center', nf: bud < 0 ? '#,##0" lifetime"' : '#,##0' },
       n.budgetSum ? { fc: '#6b7280' } : {}, toggles[r].own ? { bg: '#fffbe6' } : {}));
     toggles[r].shown = bud ? Math.round(Math.abs(bud)) : '';
-    prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (8 to 24): paint
+    prows.push({ r: r, n: n, plat: plat, st: st, fixed: fixed }); // the period's numbers (8 to 25): paint
     g.set(r, MCP.METRIC_COL, v.metric, Object.assign({}, st, { al: 'center', wr: true }, v.metric ? { bg: '#f4cccc', b: 'bold' } : {}));
     g.set(r, MCP.METRIC_COL + 1, why, Object.assign({}, st, { wr: true }));
     g.set(r, MCP.METRIC_COL + 2, todo, Object.assign({}, st, { wr: true, b: 'bold' }));
@@ -8352,63 +8392,80 @@ function writeMetaCamps_() {
     num(11, plat === 'META' ? fx(s.direct, 1) : '', '0.0');
     if (dupR !== null) num(12, fx(dupR, 3), '+0%;-0%;0%', { b: 'bold', bg: dupBg(dupR) });
     else num(12, '', '@');
-    // The break-even and what the period left after the ads, before the fixed costs (mcShownTarget_): كسبان = what the
-    // period's orders leave − the spend (with the tax, if any): the UTM ones and the estimate (DIRECT, its share), each order
-    // by where it stands now (econLeft_: delivered, returned, cancelled, open at the row's rates), its own value and goods
-    // (an order without them: the row's break-even, unit). A break-even with no order value to go by (be.roas typed by
-    // hand, no orders) has no تعادل CPP and no كسبان: blank, not 0. ROAS and CPP stay on the UTM orders.
-    const t17 = n.target || {}, shown = mcShownTarget_(n, s), tg = shown.tg, be = shown.be, N = shown.N;
-    const roas = ratio(s.rev, s.spend), T = tg.v, cpp = ratio(s.spend, s.utm), cpa = tg.cpa > 0 ? tg.cpa : null;
-    x.note = tg.real ? econNote_(tg.parts, tg) : '';
-    num(13, fx(roas, 2), '0.00', typeof roas === 'number' && T ? { bg: roas >= T ? '#d9ead3' : '#f4cccc' } : {});
-    const green = { bg: '#d9ead3' }, red = { bg: '#f4cccc' };
+    // The break-even (mcShownTarget_), after the fixed costs (13 to 16; the notes on 14 and 16: the same before them and
+    // how, short), and what the period left after the ads: كسبان / خسران before the fixed costs (17), after them (18).
+    // كسبان = what the period's orders leave − the spend (with the tax, if any): the UTM ones and the estimate (DIRECT, its
+    // share), each order by where it stands now (econLeft_: delivered, returned, cancelled, open at the row's rates), its own
+    // value and goods (an order without them: the row's break-even); after the fixed costs, − their share of them
+    // (econFixLeft_). A break-even with no order value to go by (be.roas typed by hand, no orders) has no تعادل CPP and no
+    // كسبان: blank, not 0. ROAS and CPP stay on the UTM orders. Green = above the break-even after the fixed costs, yellow =
+    // above it before them only (covers its ads, not its share of the fixed costs), red = under both.
+    const shown = mcShownTarget_(n, s), tg = shown.tg, be = shown.be, N = shown.N, P = mcPre_(tg);
+    const roas = ratio(s.rev, s.spend), T = tg.v, cpp = ratio(s.spend, s.utm), own = be ? econOwnCpa_(tg, s) : null;
+    const cpa = own ? own.cpa || null : tg.cpa > 0 ? tg.cpa : null, cpaPre = own ? own.pre : P.cpa > 0 ? P.cpa : null;
+    const green = { bg: '#d9ead3' }, amber = { bg: '#fff2cc' }, red = { bg: '#f4cccc' }, tone = (ok, okPre) => (ok ? green : okPre ? amber : red);
+    if (tg.real) x.notes[14] = econNoteRoas_(tg);
+    if (be) x.notes[16] = econNoteCpp_(tg, own);
+    num(13, fx(roas, 2), '0.00', typeof roas === 'number' && (T || P.v) ? tone(T && roas >= T, P.v && roas >= P.v) : {});
     // تعادل ROAS و تعادل CPP: عمودين أحمر على طول في كل صفوف الجدول (مش العناوين)، عشان يتشافوا من أول نظرة جنب الأرقام.
     num(14, be && T ? fx(T, 2) : be && tg.loss ? '∞' : '', '0.00', { bg: MCP.BE_BG });
-    num(15, fx(cpp, 0), '#,##0', be && typeof cpp === 'number' && (cpa || tg.loss) ? (cpa && cpp <= cpa ? green : red) : {});
+    num(15, fx(cpp, 0), '#,##0', be && typeof cpp === 'number' && (cpa || cpaPre || tg.loss) ? tone(cpa && cpp <= cpa, cpaPre && cpp <= cpaPre) : {});
     num(16, be && (cpa || tg.loss) ? fx(cpa || 0, 0) : '', '#,##0', { bg: MCP.BE_BG });
-    const unit = typeof t17.contrib === 'number' && isFinite(t17.contrib) && (t17.contrib || t17.loss) ? t17.contrib : null;
-    const dirAll = plat === 'META' ? s.direct || 0 : 0, dirEcon = plat === 'META' ? Math.min(s.dirN || 0, dirAll) : 0, adTax = s.spend * (1 + taxRate_());
-    const left = (all, withEcon, sum) => (withEcon > 0 ? sum : 0) + Math.max(all - withEcon, 0) * (unit || 0); // what such orders leave before the ads
-    const known = unit !== null || (s.utm <= N && dirAll - dirEcon < 0.001);
-    const utmLeft = left(s.utm, N, s.econC), dirLeft = left(dirAll, dirEcon, s.dirC || 0);
-    const profit = be && (s.spend > 0 || s.utm > 0 || dirAll > 0) && known ? utmLeft + dirLeft - adTax : null;
-    // What the estimate brought, in the note: the profit with it and without it.
-    if (typeof profit === 'number' && N > 0) x.note += (x.note ? '\n\n' : '') + 'كسبان / خسران = كل أوردر بحالته دلوقتي − الصرف: ' + N + ' أوردر UTM (' + s.stD + ' اتسلّم، ' +
-      s.stR + ' رجع، ' + s.stC + ' اتلغى، ' + s.stO + ' لسه مفتوح)';
-    if (typeof profit === 'number' && dirAll >= 0.05) x.note += (x.note ? '\n' : '') + 'كسبان / خسران فيه التقديري: ' + Math.round(dirAll * 10) / 10 +
-      ' أوردر من غير مصدر بيسيبوا ' + Math.round(dirLeft) + ' (بنصيب الصف منهم). من غير التقديري: ' + Math.round(profit - dirLeft);
-    // On the be.min_roas floor the row can leave money and still be under the ROAS you want; or it's in profit only thanks to the
-    // estimate (its UTM orders alone lose): orange, and the note says so.
-    const short = typeof profit === 'number' && profit >= 0 && tg.floor && typeof roas === 'number' && roas < T;
-    const byEst = typeof profit === 'number' && profit >= 0 && dirLeft > 0 && profit - dirLeft < 0;
-    if (short) x.note += '\nكسبان ' + Math.round(profit) + (econFixed_() ? ' بعد المصاريف الثابتة' : ' قبل المصاريف الثابتة') + '، بس الرؤاس ' + round2_(roas) + ' تحت الحد الأدنى ' + T + ' (be.min_roas في Settings)';
-    else if (byEst) x.note += '\nكسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة ' + Math.round(dirLeft - profit);
-    num(17, fx(profit, 0), '#,##0;-#,##0', typeof profit === 'number' ? Object.assign({ b: 'bold' }, short || byEst ? { fc: '#b45f06' } : profit >= 0 ? { fc: '#38761d' } : { fc: '#cc0000' }) : {});
-    num(18, fx(ratio(s.rev, s.utm), 0), '#,##0');
-    num(19, fx(ratio(s.utm, s.clicks), 4), '0.00%');
-    num(20, m ? fx(ratio(s.spend, m.cv), 2) : '', '#,##0.00');
-    num(21, fx(ratio(s.spend, s.imp, 1000), 1), '#,##0.0');
-    num(22, fx(ratio(s.clicks, s.imp), 4), '0.00%');
-    num(23, m && m.v3 > 0 ? fx(ratio(m.v3, m.imp), 4) : '', '0.0%'); // no video plays = a photo / carousel: no Hook rate, not 0%
-    num(24, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
+    const pf = be ? econProfit_(s, plat, tg, N) : null, profit = pf ? pf.pre : null, after = pf ? pf.post : null;
+    const lines = [];
+    if (pf && N > 0) lines.push('كسبان / خسران = كل أوردر بحالته دلوقتي − الصرف' + (econFixPct_() > 0 ? '، قبل المصاريف الثابتة' : ''), N + ' أوردر UTM: ' + s.stD + ' اتسلّم، ' + s.stR + ' رجع، ' +
+      s.stC + ' اتلغى، ' + s.stO + ' لسه مفتوح');
+    if (pf && pf.dirAll >= 0.05) lines.push('فيه التقديري: ' + Math.round(pf.dirAll * 10) / 10 + ' أوردر من غير مصدر بيسيبوا ' + econF_(pf.dirPre) + ' (بنصيب الصف منهم)',
+      'من غير التقديري: ' + econF_(profit - pf.dirPre));
+    // In profit only thanks to the estimate (its UTM orders alone lose): orange, and the note says so. On the be.min_roas
+    // floor the row can leave money and still be under the ROAS you want: orange too.
+    const byEst = pf && profit >= 0 && pf.dirPre > 0 && profit - pf.dirPre < 0, byEstF = pf && after >= 0 && pf.dirPost > 0 && after - pf.dirPost < 0;
+    const short = pf && profit >= 0 && tg.floor && typeof roas === 'number' && roas < T, shortLine = 'كسبان، بس الرؤاس ' + round2_(roas) + ' تحت الحد الأدنى ' + T + ' (be.min_roas في Settings)';
+    if (byEst) lines.push('كسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة ' + econF_(pf.dirPre - profit));
+    if (short) lines.push(shortLine);
+    x.notes[17] = econRtl_(lines);
+    if (pf) {
+      const pct = econFixPct_(), fl = [pct > 0 ? 'بعد المصاريف الثابتة = كسبان / خسران ' + econF_(profit) + ' − نصيب الأوردرات منها ' + econF_(profit - after)
+        : 'من غير مصاريف ثابتة (costs.fixed_month في Settings فاضي)'];
+      if (pct > 0) fl.push('كل أوردر بيتسلّم بيشيل ' + econPct_(pct) + ' من قيمته، واللي لسه مفتوح بنسبة تسليم الصف');
+      if (byEstF) fl.push('كسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة ' + econF_(pf.dirPost - after));
+      if (short && after >= 0) fl.push(shortLine);
+      x.notes[18] = econRtl_(fl);
+    }
+    const sign = (v, warn) => (typeof v === 'number' ? Object.assign({ b: 'bold' }, warn ? { fc: '#b45f06' } : v >= 0 ? { fc: '#38761d' } : { fc: '#cc0000' }) : {});
+    num(17, fx(profit, 0), '#,##0;-#,##0', sign(profit, byEst || short));
+    num(18, fx(after, 0), '#,##0;-#,##0', sign(after, byEstF || (short && after >= 0)));
+    num(19, fx(ratio(s.rev, s.utm), 0), '#,##0');
+    num(20, fx(ratio(s.utm, s.clicks), 4), '0.00%');
+    num(21, m ? fx(ratio(s.spend, m.cv), 2) : '', '#,##0.00');
+    num(22, fx(ratio(s.spend, s.imp, 1000), 1), '#,##0.0');
+    num(23, fx(ratio(s.clicks, s.imp), 4), '0.00%');
+    num(24, m && m.v3 > 0 ? fx(ratio(m.v3, m.imp), 4) : '', '0.0%'); // no video plays = a photo / carousel: no Hook rate, not 0%
+    num(25, m ? fx(ratio(m.imp, m.reach), 2) : '', '0.00');
   };
-  const warn = econWarn_();
+  const warn = econWarn_(), noteCols = [];
+  for (let c = MCP.NOTE_FROM; c <= MCP.NOTE_TO; c++) noteCols.push(c);
   const paint = (pi, put, note) => {
-    const per = pers[pi], pd = pdataOf(pi), ew = econWindows_();
+    const per = pers[pi], pd = pdataOf(pi), ew = econWindows_(), fixPct = econFixPct_();
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
     put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
       'تعادل ROAS و تعادل CPP ثابتين: مابيتغيروش مع الفترة اللي في B2، بيتحسبوا مرة في اليوم بطريقة شيت الحدود من أوردرات الشهر اللي فات اللي حالتها بانت (' + econSpan_(ew.M.from, ew.M.to) + '): أوردرات الكامبين نفسها لو ' + ECON.REF_MIN + ' أو أكتر، وإلا أوردرات حساب الإعلان، وإلا المتجر كله، والأد سيتس والإعلانات زي الكامبين بتاعتهم. ' +
-      'التعادل للمتسلّم = متوسط الأوردر المتسلّم − البضاعة − شحن بوسطة − التغليف (' + packPiece_() + ' للأوردر المتسلّم) − نصيبه من المرتجع (اللي رجع ÷ اللي اتسلّم × رسوم الرجوع)' + (econFixed_() ? ' − نصيبه من المصاريف الثابتة (' + econFixed_() + ' جنيه، ' + econFixedSrc_() + ')' : '') + '، × نسبة التسليم = تعادل CPP (أقصى تكلفة للأوردر المسجّل في شوبيفاي)، وتعادل ROAS = متوسط الأوردر المسجّل ÷ تعادل CPP' + (taxRate_() ? ' بالضريبة' : '') + (beFloor_() ? '، وماينزلش عن ' + beFloor_() + ' (be.min_roas)' : '') + '. الحساب بالأرقام في نوت خانة تعادل ROAS. ' +
-      'CPP = الصرف' + (taxRate_() ? ' (من غير الضريبة)' : '') + ' ÷ أوردرات شوبيفاي (UTM)، أخضر لو تحت التعادل. كسبان / خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، كل أوردر بحالته دلوقتي (اتسلّم: اللي سابه فعلًا، رجع: − رسوم الرجوع، اتلغى: 0، لسه مفتوح: بنسب الصف)، الـ UTM والتقديري (بنصيب الصف منه) − الصرف' + (taxRate_() ? ' بالضريبة' : '') + (econFixed_() ? '، بعد نصيب الأوردرات المتسلّمة من المصاريف الثابتة' : '، قبل المصاريف الثابتة') + '، وبرتقاني لو كسبان بالتقديري بس. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
+      'التعادل للمتسلّم = متوسط الأوردر المتسلّم − البضاعة − شحن بوسطة − التغليف (' + packPiece_() + ' للأوردر المتسلّم) − نصيبه من المرتجع (اللي رجع ÷ اللي اتسلّم × رسوم الرجوع)' +
+      (fixPct ? ' − نصيبه من المصاريف الثابتة (' + econPct_(fixPct) + ' من قيمته: costs.fixed_month ÷ مبيعات المتسلّم في ' + (ECON_.fixInfo ? ECON_.fixInfo.month : 'الشهر اللي فات') + ')' : '') +
+      '، × نسبة التسليم = تعادل CPP (أقصى تكلفة للأوردر المسجّل في شوبيفاي)، وتعادل ROAS = متوسط الأوردر المسجّل ÷ تعادل CPP' + (taxRate_() ? ' بالضريبة' : '') + (beFloor_() ? '، وماينزلش عن ' + beFloor_() + ' (be.min_roas)' : '') +
+      '. الكامبين اللي بتاخد تعادل الحساب أو المتجر: تعادل CPP بتاعها = متوسط أوردراتها في الفترة ÷ تعادل ROAS. ' + (fixPct ? 'العمودين بعد المصاريف الثابتة، واللي قبلها وحسبته في نوت كل خانة. ' : 'الحسبة في نوت كل خانة. ') +
+      'CPP = الصرف' + (taxRate_() ? ' (من غير الضريبة)' : '') + ' ÷ أوردرات شوبيفاي (UTM). Shopify ROAS و CPP: أخضر لو أحسن من التعادل' + (fixPct ? '، أصفر لو مغطي الإعلان بس (أحسن من التعادل قبل المصاريف الثابتة)' : '') + '، أحمر لو أوحش. ' +
+      'كسبان / خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، كل أوردر بحالته دلوقتي (اتسلّم: اللي سابه فعلًا، رجع: − رسوم الرجوع، اتلغى: 0، لسه مفتوح: بنسب الصف)، الـ UTM والتقديري (بنصيب الصف منه) − الصرف' + (taxRate_() ? ' بالضريبة' : '') +
+      '، قبل المصاريف الثابتة، و«بعد المصاريف الثابتة» = نفسه − نصيب الأوردرات منها (المتسلّم بنسبته من قيمته، واللي لسه مفتوح بنسبة تسليم الصف)، وبرتقاني لو كسبان بالتقديري بس. Hook rate والفريكونسي و Cost / content view من Meta للفترة دي' +
       (pd ? ' (آخر قراية ' + pd.at + ')' : ' (لسه ماتقروش للفترة دي: في التحديث الجاي أو 📊 تحديث Meta Campaigns من المنيو)') + '. ' +
       'اضغط + جنب الكامبين تشوف الأد سيتس، و + جنب الأد سيت تشوف الإعلانات. علّم ➕ جنب أي صف يبقى تاسك في تاب Actions.', warn ? { fc: '#991b1b', bg: '#fde2e2', b: 'bold' } : { fc: '#374151' });
     pcards.forEach(c => cardCells(c, dups[pi], put));
     prows.forEach(x => {
       const k = typeof x.fixed === 'number' && x.fixed >= 0 ? x.fixed : pi;
-      x.note = '';
+      x.notes = {};
       rowCells(x, looks[k], k === pi ? pd : pdataOf(k), put);
-      if (note) note(x.r, x.note || '');
+      if (note) note(x.r, noteCols.map(c => x.notes[c] || ''));
     });
   };
   const drawNotes = new Map();
@@ -8421,7 +8478,7 @@ function writeMetaCamps_() {
       const s = Object.assign({ bg: null, fc: '#000000', b: 'normal', nf: 'General' }, style || {});
       if (!byRow.has(row)) byRow.set(row, []);
       byRow.get(row).push([col, v === null || v === undefined ? '' : v, s.nf, s.bg, s.fc, s.b]);
-    }, (row, text) => cache.push([pi, row, 'note', text]));
+    }, (row, texts) => cache.push([pi, row, 'note', JSON.stringify(texts)]));
     byRow.forEach((cells, row) => { cells.sort((a, b) => a[0] - b[0]); cache.push([pi, row, cells[0][0], JSON.stringify(cells.map(x => x.slice(1)))]); });
   });
 
@@ -8454,14 +8511,14 @@ function writeMetaCamps_() {
   propSetBig_(MCP.LINKS, JSON.stringify({ gid: sh.getSheetId(), rows: campRows }));
   try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
   const drew = writeGrid_(sh, g);
-  // The break-even's calculation, step by step, as a note on each row's تعادل ROAS cell (of the period shown; the other
-  // periods' notes are in the cache, for B2).
+  // The notes of each row (of the period shown; the other periods' notes are in the cache, for B2): تعادل ROAS and تعادل
+  // CPP before the fixed costs and how, short; كسبان / خسران and بعد المصاريف الثابتة: what's in them.
   try {
     const last = prows.reduce((m, x) => Math.max(m, x.r), 0);
     if (last >= first) {
-      const notes = Array.from({ length: last - first + 1 }, () => ['']);
-      drawNotes.forEach((text, row) => { if (row >= first && row <= last) notes[row - first][0] = text; });
-      sh.getRange(first, 14, notes.length, 1).setNotes(notes);
+      const notes = Array.from({ length: last - first + 1 }, () => noteCols.map(() => ''));
+      drawNotes.forEach((texts, row) => { if (row >= first && row <= last) notes[row - first] = texts; });
+      sh.getRange(first, MCP.NOTE_FROM, notes.length, noteCols.length).setNotes(notes);
     }
   } catch (e) { console.error('be notes: ' + errText_(e)); }
   sh.getRange('B2').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MCP.PERIODS, true).setAllowInvalid(false).build());
@@ -8525,13 +8582,18 @@ function mcApplyPeriod_() {
       .setBackgrounds(pick(2)).setFontColors(pick(3)).setFontWeights(pick(4));
     i = k;
   }
-  // The break-even's note of this period, on each row's تعادل ROAS cell.
+  // The notes of this period, on each row's تعادل ROAS to بعد المصاريف الثابتة (a cache of 1.105 and before: تعادل ROAS only).
   if (notes.length) {
     try {
-      const rs = notes.map(x => Number(x[1])), lo = Math.min.apply(null, rs), hi = Math.max.apply(null, rs);
-      const col = Array.from({ length: hi - lo + 1 }, () => ['']);
-      notes.forEach(x => { col[Number(x[1]) - lo][0] = String(x[3] || ''); });
-      sh.getRange(lo, 14, col.length, 1).setNotes(col);
+      const w = MCP.NOTE_TO - MCP.NOTE_FROM + 1, rs = notes.map(x => Number(x[1])), lo = Math.min.apply(null, rs), hi = Math.max.apply(null, rs);
+      const col = Array.from({ length: hi - lo + 1 }, () => new Array(w).fill(''));
+      notes.forEach(x => {
+        let a = null;
+        try { a = JSON.parse(String(x[3] || '')); } catch (e) { a = null; }
+        if (!Array.isArray(a)) a = [String(x[3] || '')];
+        col[Number(x[1]) - lo] = Array.from({ length: w }, (_, i) => String(a[i] || ''));
+      });
+      sh.getRange(lo, MCP.NOTE_FROM, col.length, w).setNotes(col);
     } catch (e) { console.error('be notes: ' + errText_(e)); }
   }
   props.deleteProperty('GH_' + MC.TAB); // the next draw writes the whole page again
@@ -8857,10 +8919,11 @@ function dupRate_(pixel, shop) { return pixel > 0 ? (pixel - shop) / pixel : nul
 /* rev: the UTM orders' sales (Today's offers table, ROAS in Meta Campaigns); imp and clicks for CPM / CTR / conversion. */
 /* econN / econC: how many UTM orders have their economics (43_unit_econ.gs) and what they leave before the ads, each by where */
 /* it stands now (econLeft_), for Meta Campaigns' كسبان / خسران; stD / stR / stC / stO: of them delivered, returned, cancelled, */
-/* still open. dirN / dirC: the same for the estimate (DIRECT, each order's share). */
+/* still open. dirN / dirC: the same for the estimate (DIRECT, each order's share). econF / dirF: their share of the fixed */
+/* costs the same way (econFixLeft_), for كسبان / خسران after them. */
 function dupZero_() {
   return { spend: 0, pixel: 0, utm: 0, direct: 0, rev: 0, imp: 0, clicks: 0,
-    econN: 0, econC: 0, stD: 0, stR: 0, stC: 0, stO: 0, dirN: 0, dirC: 0 };
+    econN: 0, econC: 0, econF: 0, stD: 0, stR: 0, stC: 0, stO: 0, dirN: 0, dirC: 0, dirF: 0 };
 }
 
 /*
@@ -8930,7 +8993,7 @@ function dupData_(from, to) {
       if (x) {
         // What it leaves by where it stands now; an open one at its campaign's rates (the row's break-even).
         const t = n.t, cn = P[p].camps.get(n.camp), ref = econRefOf_(p, n.camp, cn ? cn.acc : '');
-        t.econN++; t.econC += econLeft_(x, ref);
+        t.econN++; t.econC += econLeft_(x, ref); t.econF += econFixLeft_(x, ref);
         if (x.code === 'D') t.stD++; else if (x.code === 'R') t.stR++; else if (x.code === 'C') t.stC++; else t.stO++;
       }
     });
@@ -8941,11 +9004,11 @@ function dupData_(from, to) {
     const list = dayAds[x.d] || [], same = list.filter(y => y.product && y.product === x.product), use = same.length ? same : list;
     const tot = use.reduce((s, y) => s + y.spend, 0);
     if (!(tot > 0)) { P.META.directLost++; return; }
-    const left = x.x ? econLeft_(x.x, storeRef) : 0; // an open one at the store's rates: it has no campaign of its own
+    const left = x.x ? econLeft_(x.x, storeRef) : 0, fix = x.x ? econFixLeft_(x.x, storeRef) : 0; // an open one at the store's rates: it has no campaign of its own
     use.forEach(y => {
       const f = y.spend / tot, t = y.n.t;
       t.direct += f;
-      if (x.x) { t.dirN += f; t.dirC += f * left; }
+      if (x.x) { t.dirN += f; t.dirC += f * left; t.dirF += f * fix; }
     });
   });
 
@@ -11552,19 +11615,22 @@ function msgTopic_(camp, set, ad) {
  * What one order really leaves before ads, for the break-even of every campaign, ad set and ad (Meta Campaigns), of every
  * product (Products, المنتجات, Product Performance) and of the store (Actions, Analysis, تعادل الحسابات): the owner's way,
  * the same as his limits sheet (شيت حدود الإعلانات, tab «تجربة») and his report «ديسمبر لحد 8: كسبنا كام وخسرنا فين».
- * Before ads and before the fixed costs (salaries, rent):
+ * Before ads, and then after the fixed costs (salaries, rent):
  *
  *  التعادل للمتسلّم, the most ads may cost for ONE delivered order = what the delivered order was paid (the customer's
  *    shipping fee in it) − its goods − Bosta's shipping (costs.shipping) − its packaging (costs.packaging_piece, one per
- *    delivered order) − the collection gap (costs.collection_pct of its value; 1.7% by default like the owner's limits
- *    sheet, 0 = none like the December report) − its share of the returns: returned ÷ delivered × the return fee Bosta takes on a
- *    returned order (costs.return_shipping, the owner's «رسوم الرجوع»). An order cancelled before shipping costs nothing; a
- *    returned piece is sold again.
- *  − the fixed costs' share of one delivered order (econFixed_): costs.fixed_per_order only when typed; empty (as it is)
- *    = before the fixed costs, the owner's way. be.roas never sets a row's break-even (1.104.0 did, 1.105.0 doesn't): it's
- *    the whole store's, worked out from the store's last 3 months (econStoreQ_) or typed (be.roas_mode ثابت).
+ *    delivered order) − the collection gap (costs.collection_pct of its value; empty = none, like the owner's reports) −
+ *    its share of the returns: returned ÷ delivered × the return fee Bosta takes on a returned order
+ *    (costs.return_shipping, the owner's «رسوم الرجوع»). An order cancelled before shipping costs nothing; a returned
+ *    piece is sold again. That's the break-even BEFORE the fixed costs (.pre of every target).
+ *  − its share of the fixed costs (1.106.0, econFixPct_): costs.fixed_month (the month's fixed costs, packaging out of
+ *    them) ÷ the last closed month's delivered sales = a share of every delivered order's value (13.2% for November), so
+ *    a big order carries more than a small one. What every row shows (تعادل ROAS, تعادل CPP) is AFTER it: a row in
+ *    profit there covers its ads and its share of the fixed costs; the note says the number before them.
  *  تعادل CPP, the most one PLACED Shopify order may cost (the CPP column) = التعادل للمتسلّم × delivered ÷ placed.
  *  تعادل ROAS = the placed orders' average value ÷ تعادل CPP, never under be.min_roas.
+ *  be.roas never sets a row's break-even: it's the whole store's (after the fixed costs), worked out from the store's last
+ *  3 months (econStoreQ_) or typed (be.roas_mode ثابت).
  *
  * From which orders (econRef_, once a day, kept in BE_BASKET): the last closed month's that are mature (placed 13 days or
  * more before the last full day: Nov 1–26 on Dec 10), the delivery rate from the last 14 mature days (Nov 13–26) when 20
@@ -11574,7 +11640,8 @@ function msgTopic_(camp, set, ad) {
  *
  * كسبان / خسران of a period (econLeft_): each order by where it stands now: delivered = what it left, returned = − its
  * return fee, cancelled = 0, shipped and still open = the row's delivered ÷ shipped, not shipped yet = the row's delivery
- * rate (like its break-even); − the spend.
+ * rate (like its break-even); − the spend. After the fixed costs (econFixLeft_): each order's share of them the same way
+ * (a delivered one its share of its value, an open one as likely as it is to be delivered).
  *
  * Goods: each piece's cost from the hidden tab "تكلفة المنتجات" (the tab of the same name in the limits sheet, pasted as it
  * is, read by its headers), with the pieces the order has NOW and what it's worth now: an order the call center added to
@@ -11659,8 +11726,10 @@ function costTabHealth_() {
   const w = econWarn_(), sync = getStatus_('COST_TAB');
   if (w) return w;
   const R = econRef_();
+  const pct = econFixPct_(), fi = ECON_.fixInfo;
   return '✓ التعادل بيتحسب لكل كامبين من أوردراتها ' + econSpan_(R.M.from, R.M.to) + ' (' + econCosts_().count + ' منتج ليهم تكلفة، والتغليف ' + packPiece_() +
-    ' للأوردر المتسلّم)' + (/✓/.test(sync) ? ' — ' + sync.replace(/^.*?✓ /, '') : '');
+    ' للأوردر المتسلّم)' + (pct > 0 && fi ? '، بعد المصاريف الثابتة: ' + econF_(fi.fixed) + ' في الشهر (costs.fixed_month) = ' + econPct_(pct) +
+    ' من مبيعات المتسلّم في ' + fi.month + ' (' + econF_(fi.sales) + ')' : '، قبل المصاريف الثابتة (costs.fixed_month فاضي)') + (/✓/.test(sync) ? ' — ' + sync.replace(/^.*?✓ /, '') : '');
 }
 
 /* "من 1 لـ 26 نوفمبر", "من 23 نوفمبر لـ 6 ديسمبر": the days of a window, for the notes. */
@@ -11669,32 +11738,54 @@ function econSpan_(from, to) {
   return 'من ' + d(from) + (m(from) === m(to) ? '' : ' ' + m(from)) + ' لـ ' + d(to) + ' ' + m(to);
 }
 
+/* Lines of a note in Arabic, right to left even where the sheet shows the note left to right (CLAUDE.md's marks). */
+function econRtl_(lines) { return lines.filter(Boolean).map(l => '\u200F\u202B' + l + '\u202C').join('\n'); }
+function econF_(v) { return (Math.round(v)).toLocaleString('en-US'); }
+
 /*
- * The calculation of a break-even, step by step, for the note on Meta Campaigns' تعادل ROAS cell: x = tg.parts
- * (econRefTarget_ / econProduct_), tg = the row's target.
+ * The note on Meta Campaigns' تعادل ROAS cell (the column shows it after the fixed costs): the ROAS before them and how,
+ * short. tg = the row's target, pre = tg.pre. Without fixed costs (costs.fixed_month 0) the one number and how.
  */
-function econNote_(x, tg) {
-  if (!x || !tg || !(x.value > 0)) return tg && tg.src ? 'التعادل: ' + tg.src : '';
-  const c = econCfg_(), F = beFloor_(), f = v => (Math.round(v * 10) / 10).toLocaleString('en-US'), pct = v => Math.round(v * 1000) / 10 + '%';
-  const lines = ['التعادل: ' + tg.src,
-    x.est ? 'سعر القطعة ' + f(x.price) + ' + شحن العميل ' + f(x.fee) + ' = ' + f(x.value) + ' (أقل من ' + ECON.REF_MIN + ' أوردر فيها المنتج لوحده ' + x.span + ')'
-      : 'متوسط الأوردر المتسلّم: ' + f(x.value) + ' (فيه شحن العميل)، ' + x.d + ' اتسلّم من ' + x.n + ' أوردر ' + x.span,
-    '− البضاعة: ' + f(x.goods) + ' (' + f(x.pieces) + ' قطعة في المتوسط)',
-    '− شحن بوسطة: ' + f(c.ship) + (c.other ? '\n− تكاليف تانية: ' + f(c.other) : ''),
-    '− التغليف: ' + f(c.pack) + ' (للأوردر المتسلّم)'];
-  if (c.coll) lines.push('− فرق التحصيل ' + pct(c.coll) + ': ' + f(x.coll));
-  lines.push('− نصيبه من المرتجع' + (x.est ? ' (المتجر)' : '') + ': ' + x.r + ' رجع ÷ ' + x.d + ' اتسلّم × رسوم الرجوع ' + f(c.ret) +
-    (c.other ? ' + ' + f(c.other) : '') + ' = ' + f(x.share));
-  if (x.fix) lines.push('− نصيبه من المصاريف الثابتة: ' + f(x.fix) + ' (' + econFixedSrc_() + ')');
-  lines.push('= التعادل للمتسلّم (أقصى إعلان للأوردر اللي بيتسلّم): ' + f(x.be));
-  if (!(x.be > 0)) { lines.push('الأوردر بيخسر حتى من غير إعلان'); return lines.join('\n'); }
-  lines.push('× نسبة التسليم ' + pct(x.rate) + ' (' + x.rfrom + ')');
-  const cpp = tg.contrib / (1 + c.tax);
-  lines.push('= أقصى تكلفة للأوردر المسجّل في شوبيفاي: ' + f(tg.contrib) + (c.tax ? ' ÷ ' + round2_(1 + c.tax) + ' (ضريبة الإعلان) = ' + f(cpp) : ''));
-  lines.push(tg.floor ? 'تعادل ROAS = متوسط الأوردر المسجّل ' + f(x.aov) + ' ÷ ' + f(cpp) + ' = ' + round2_(tg.raw) + '، أقل من ' + F + ' (be.min_roas) فبقى ' + F +
-    '\nتعادل CPP = ' + f(x.aov) + ' ÷ ' + F + ' = ' + f(tg.cpa)
-    : 'تعادل CPP = ' + f(tg.cpa) + '\nتعادل ROAS = متوسط الأوردر المسجّل ' + f(x.aov) + ' ÷ ' + f(tg.cpa) + ' = ' + round2_(tg.v));
-  return lines.join('\n');
+function econNoteRoas_(tg) {
+  if (!tg || !tg.real) return tg && tg.src ? econRtl_(['التعادل: ' + tg.src]) : '';
+  const pre = tg.pre || tg, x = tg.parts || {}, fixed = x.fixPct > 0, bf = fixed ? ' قبل المصاريف الثابتة' : '';
+  const lines = [pre.v ? 'تعادل ROAS' + bf + ': ' + round2_(pre.v) : 'الأوردر بيخسر حتى من غير إعلان' + (fixed ? ' ومن غير المصاريف الثابتة' : '')];
+  if (pre.v && pre.cpa > 0) lines.push('الحسبة: متوسط الأوردر ' + econF_(pre.aov) + ' ÷ تعادل CPP' + (fixed ? ' قبل الثابتة ' : ' ') + econF_(pre.cpa));
+  if (fixed) lines.push('بعد الثابتة ' + (tg.v ? round2_(tg.v) : '∞') + ': كل أوردر بيتسلّم بيشيل ' + econPct_(x.fixPct) + ' من قيمته للمصاريف الثابتة');
+  else if (x.value > 0) lines.push('من غير مصاريف ثابتة (costs.fixed_month في Settings فاضي)');
+  if (pre.floor) lines.push('الحد الأدنى ' + beFloor_() + ' (be.min_roas)، والمحسوب ' + round2_(pre.raw));
+  return econRtl_(lines);
+}
+function econPct_(v) { return Math.round(v * 1000) / 10 + '%'; }
+
+/*
+ * The note on Meta Campaigns' تعادل CPP cell (the column shows it after the fixed costs): the CPP before them and how,
+ * short. own = {aov, pre, cpa} when the row borrowed its account's or the store's break-even and its CPP follows its own
+ * orders' average (econOwnCpa_).
+ */
+function econNoteCpp_(tg, own) {
+  if (!tg || !tg.real) return '';
+  const pre = tg.pre || tg, x = tg.parts || {}, c = econCfg_(), fixed = x.fixPct > 0, bf = fixed ? ' قبل المصاريف الثابتة' : '', bt = fixed ? ' قبل الثابتة' : '';
+  if (own) {
+    const lines = ['تعادل CPP' + bf + ': ' + econF_(own.pre), 'الحسبة: متوسط أوردر الصف في الفترة ' + econF_(own.aov) + ' ÷ تعادل ROAS' + bt + ' ' + round2_(pre.v)];
+    if (fixed) lines.push('بعد الثابتة ' + econF_(own.cpa) + ': ' + econF_(own.aov) + ' ÷ ' + (tg.v ? round2_(tg.v) : '∞'));
+    lines.push('تعادل ROAS من ' + (tg.ref ? tg.ref.who + ' ' + tg.ref.span : tg.src) + '، عشان الكامبين ملهاش ' + ECON.REF_MIN + ' أوردر فيه');
+    return econRtl_(lines);
+  }
+  if (!(x.value > 0)) return pre.cpa > 0 ? econRtl_(['تعادل CPP' + bf + ': ' + econF_(pre.cpa), 'التعادل: ' + tg.src]) : '';
+  if (!(x.pre > 0)) return econRtl_(['الأوردر بيخسر حتى من غير إعلان', 'اللي بيفضل من الأوردر المتسلّم ' + econF_(x.pre) + ' من غير إعلان']);
+  const costs = ['متوسط المتسلّم ' + econF_(x.value), 'بضاعة ' + econF_(x.goods), 'شحن ' + econF_(c.ship)];
+  if (c.other) costs.push('تكاليف تانية ' + econF_(c.other));
+  costs.push('تغليف ' + econF_(c.pack));
+  if (c.coll) costs.push('فرق التحصيل ' + econF_(x.coll));
+  costs.push('مرتجع ' + econF_(x.share));
+  const lines = ['تعادل CPP' + bf + ': ' + econF_(pre.cpa),
+    'الحسبة: اللي بيفضل من الأوردر المتسلّم ' + econF_(x.pre) + ' × نسبة التسليم ' + econPct_(x.rate),
+    'اللي بيفضل = ' + costs.join(' − ')];
+  if (fixed) lines.push('بعد الثابتة ' + econF_(tg.cpa) + ': يتشال ' + econF_(x.fix) + ' من الأوردر المتسلّم (' + econPct_(x.fixPct) + ' من ' + econF_(x.value) + ')');
+  if (c.tax) lines.push('الضريبة: ÷ ' + round2_(1 + c.tax));
+  lines.push('من ' + (x.est ? 'سعر المنتج وتكلفته' : tg.ref ? tg.ref.who + ' ' + tg.ref.span + ' (' + x.n + ' أوردر)' : tg.src));
+  return econRtl_(lines);
 }
 
 /* A number of the pasted tab: 0.72, "72%" or 72 (a rate over 1 is a percent). '' / text → null. */
@@ -11839,7 +11930,7 @@ function econOrderOf_(o, st) {
  * yet (or no status yet) = the row's delivery rate, like its break-even. ref = econRefOf_.
  */
 function econLeft_(x, ref) {
-  const m = x.m - econFixed_(); // after its share of the fixed costs, like the break-even
+  const m = x.m;
   if (x.code === 'D') return m;
   if (x.code === 'R') return -x.lost;
   if (x.code === 'C') return 0;
@@ -11847,10 +11938,73 @@ function econLeft_(x, ref) {
   if (x.code === 'S') return ref.ps * m - (1 - ref.ps) * x.lost;
   return ref.rate * (m - ref.rd * x.lost);
 }
+/*
+ * An order's share of the fixed costs, by where it stands now, like econLeft_: delivered = its share of its value
+ * (econFixPct_), returned or cancelled = 0 (it was never sold), shipped = ref.ps of it, not shipped yet = the row's rate.
+ * What كسبان / خسران after the fixed costs takes off.
+ */
+function econFixLeft_(x, ref) {
+  const f = econFixPct_() * x.value;
+  if (!(f > 0) || x.code === 'R' || x.code === 'C') return 0;
+  if (x.code === 'D') return f;
+  if (!ref) return 0;
+  return (x.code === 'S' ? ref.ps : ref.rate) * f;
+}
 
-/* The fixed costs' share of one delivered order (salaries, rent...): costs.fixed_per_order when typed, else 0 (the owner's way). */
-function econFixed_() { const v = cfgNum_('costs.fixed_per_order'); return v > 0 ? v : 0; }
-function econFixedSrc_() { return 'costs.fixed_per_order'; }
+/* The month's fixed costs (costs.fixed_month: salaries, rent, subscriptions; packaging out of them), 0 when empty. */
+function econFixMonth_() {
+  const n = Number(String(cfgStr_('costs.fixed_month') || '').replace(/[,٬\s]/g, ''));
+  return isFinite(n) && n > 0 ? n : 0;
+}
+/*
+ * The fixed costs as a share of a delivered order's value: costs.fixed_month ÷ the last closed month's delivered sales,
+ * from the sheet's orders (econRef_: the month's mature days, scaled to the whole month: Nov 1–29 × 30 ÷ 29). 0 without
+ * fixed costs or orders. {pct, month, sales} in ECON_.fixInfo for the notes and Health.
+ */
+function econFixPct_() {
+  if (ECON_.fixPct !== undefined) return ECON_.fixPct;
+  ECON_.fixPct = 0;
+  const F = econFixMonth_();
+  if (!F) return 0;
+  const R = econRef_(), g = R && R.all;
+  if (!g || !(g.v > 0)) return 0;
+  const days = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5) + 1;
+  const next = shiftKey_(R.M.from, 32).slice(0, 8) + '01', mEnd = shiftKey_(next, -1);
+  const sales = g.v * days(R.M.from, mEnd) / days(R.M.from, R.M.to);
+  ECON_.fixInfo = { pct: F / sales, fixed: F, sales: sales, month: ECON.MONTHS[Number(R.M.from.slice(5, 7)) - 1] || '' };
+  return (ECON_.fixPct = F / sales);
+}
+
+/*
+ * كسبان / خسران of a row's period (s = its sums, dupData_; N = its UTM orders with their economics), before and after the
+ * fixed costs: what its orders leave (econC − econF, the estimate's share dirC − dirF) − the spend with the tax. An order
+ * without its economics leaves the row's break-even (t.contrib after, t.pre.contrib before). null where that can't be said.
+ * {pre, post, dirPre, dirPost, dirAll}
+ */
+function econProfit_(s, plat, t, N) {
+  const P = t && t.pre ? t.pre : t || {};
+  const unit = x => (typeof x.contrib === 'number' && isFinite(x.contrib) && (x.contrib || x.loss) ? x.contrib : null);
+  const uPost = unit(t || {}), uPre = unit(P), meta = plat === 'META';
+  const dirAll = meta ? s.direct || 0 : 0, dirN = meta ? Math.min(s.dirN || 0, dirAll) : 0, ad = s.spend * (1 + taxRate_());
+  if (uPost === null && !(s.utm <= N && dirAll - dirN < 0.001)) return null;
+  if (!(s.spend > 0 || s.utm > 0 || dirAll > 0)) return null;
+  const left = (all, withEcon, sum, u) => (withEcon > 0 ? sum : 0) + Math.max(all - withEcon, 0) * (u || 0);
+  const dirPre = left(dirAll, dirN, s.dirC || 0, uPre), dirPost = left(dirAll, dirN, (s.dirC || 0) - (s.dirF || 0), uPost);
+  return { pre: left(s.utm, N, s.econC || 0, uPre) + dirPre - ad, post: left(s.utm, N, (s.econC || 0) - (s.econF || 0), uPost) + dirPost - ad,
+    dirPre: dirPre, dirPost: dirPost, dirAll: dirAll };
+}
+
+/*
+ * A row that borrowed its account's or the store's break-even (fewer than ECON.REF_MIN orders of its own last month): its
+ * تعادل CPP follows its own orders' average of the period (s.rev ÷ s.utm) ÷ that ROAS, after and before the fixed costs, as
+ * a row with dearer orders may pay more for one. {aov, cpa, pre} or null (its own break-even, or no orders in the period).
+ */
+function econOwnCpa_(tg, s) {
+  if (!tg || !tg.ref || tg.ref.who === 'أوردرات الكامبين نفسها' || !(s && s.utm > 0 && s.rev > 0)) return null;
+  const P = tg.pre || tg, aov = s.rev / s.utm;
+  if (!(P.v > 0)) return null;
+  return { aov: aov, cpa: tg.v > 0 ? aov / tg.v : 0, pre: aov / P.v };
+}
 
 /*
  * The whole store's break-even from its orders of the last 3 closed months that are mature (Q: Sep 1 – Nov 28 on Dec 12),
@@ -11862,7 +12016,7 @@ function econStoreQ_() {
   if (!g || g.n < ECON.REF_MIN || !(g.d > 0)) return null;
   const span = econSpan_(R.Q.from, R.Q.to), t = econRefTarget_({ g: g, who: 'أوردرات المتجر كله', rate: g.d / g.n, rn: g.n, rdel: g.d, rspan: span,
     rd: g.r / g.d, ps: g.d / (g.d + g.r), span: span });
-  return t.contrib > 0 ? { target: t, roas: t.aov * (1 + taxRate_()) / t.contrib } : null;
+  return t.contrib > 0 ? { target: t, roas: t.aov * (1 + taxRate_()) / t.contrib, pre: t.pre && t.pre.contrib > 0 ? t.pre.aov * (1 + taxRate_()) / t.pre.contrib : null } : null;
 }
 
 /* The windows of a day (today when none): M = the last closed month's mature days, W = the last 14 mature days. */
@@ -11986,12 +12140,12 @@ function econPick_(R, g, win, who) {
 }
 /* A break-even from a reference (econRefOf_): econTarget_ (what a placed order may cost, its value) with the steps for the note. */
 function econRefTarget_(ref) {
-  const c = econCfg_(), g = ref.g, V = g.v / g.d, G = g.g / g.d, share = ref.rd * c.lost, coll = c.coll * V, fix = econFixed_();
-  const be = V - G - c.ship - c.other - c.pack - coll - share - fix, aov = g.p / g.n;
+  const c = econCfg_(), g = ref.g, V = g.v / g.d, G = g.g / g.d, share = ref.rd * c.lost, coll = c.coll * V, pct = econFixPct_(), fix = pct * V;
+  const pre = V - G - c.ship - c.other - c.pack - coll - share, be = pre - fix, aov = g.p / g.n;
   const src = ref.who + ' ' + ref.span + ' (' + g.n + ' أوردر، ' + g.d + ' اتسلّم)';
-  return Object.assign(econTarget_(be * ref.rate, aov, src), { ref: ref,
-    parts: { n: g.n, d: g.d, r: g.r, span: ref.span, value: V, goods: G, pieces: g.k / g.d, coll: coll, share: share, fix: fix, be: be, rate: ref.rate,
-      rfrom: ref.rdel + ' اتسلّم من ' + ref.rn + ' أوردر ' + ref.rspan, aov: aov } });
+  return Object.assign(econTarget_(be * ref.rate, aov, src, pre * ref.rate), { ref: ref,
+    parts: { n: g.n, d: g.d, r: g.r, span: ref.span, value: V, goods: G, pieces: g.k / g.d, coll: coll, share: share, fix: fix, fixPct: pct, pre: pre, be: be,
+      rate: ref.rate, rfrom: ref.rdel + ' اتسلّم من ' + ref.rn + ' أوردر ' + ref.rspan, aov: aov } });
 }
 /* A campaign's break-even (Meta Campaigns; its ad sets and ads show the same), or null without orders to go by. */
 function econCampTarget_(plat, camp, acc) {
@@ -12013,7 +12167,7 @@ function econProduct_(p) {
   const g = R ? R.alone[norm_(it ? it.name : name)] : null;
   if (g && g.n >= ECON.REF_MIN && g.d > 0) {
     const t = econRefTarget_(econPick_(R, g, g.nw >= ECON.REF_MIN, 'أوردرات ' + (it ? it.name : name) + ' لوحده'));
-    return { value: t.aov, contrib: t.contrib, econ: true, est: false, parts: t.parts, src: t.src };
+    return { value: t.aov, contrib: t.contrib, pre: t.pre ? t.pre.contrib : t.contrib, econ: true, est: false, parts: t.parts, src: t.src };
   }
   const cost = typeof p === 'object' && p.cost !== null && p.cost !== undefined ? p.cost : it ? it.cost : null;
   const price = it ? it.price : typeof p === 'object' ? p.price : null;
@@ -12021,20 +12175,26 @@ function econProduct_(p) {
   const store = econRefOf_('', '', ''), own = it && it.delivery !== null && it.orders >= ECON.MIN_PRODUCT_ORDERS;
   const rate = own ? it.delivery : store ? store.rate : cfgNum_('rates.delivery');
   if (!(rate > 0)) return null;
-  const value = price + st.fee, rd = store ? store.rd : 0, share = rd * c.lost, coll = c.coll * value, fix = econFixed_();
-  const be = value - cost - c.ship - c.other - c.pack - coll - share - fix, span = R ? econSpan_(R.M.from, R.M.to) : '';
-  return { value: value, contrib: be * rate, econ: true, est: !it || it.est, src: name + ' من سعره وتكلفته',
+  const value = price + st.fee, rd = store ? store.rd : 0, share = rd * c.lost, coll = c.coll * value, pct = econFixPct_(), fix = pct * value;
+  const pre = value - cost - c.ship - c.other - c.pack - coll - share, be = pre - fix, span = R ? econSpan_(R.M.from, R.M.to) : '';
+  return { value: value, contrib: be * rate, pre: pre * rate, econ: true, est: !it || it.est, src: name + ' من سعره وتكلفته',
     parts: { est: true, price: price, fee: st.fee, n: store ? store.g.n : 0, d: store ? store.g.d : 0, r: store ? store.g.r : 0, span: span, value: value,
-      goods: cost, pieces: 1, coll: coll, share: share, fix: fix, be: be, rate: rate, aov: value,
+      goods: cost, pieces: 1, coll: coll, share: share, fix: fix, fixPct: pct, pre: pre, be: be, rate: rate, aov: value,
       rfrom: own ? 'من تاب ' + ECON.TAB + ': ' + it.orders + ' أوردر' : store ? 'المتجر: ' + store.rdel + ' اتسلّم من ' + store.rn + ' أوردر ' + store.rspan : 'rates.delivery' } };
 }
 
 /*
  * A break-even from what a placed order may cost before ads (contrib, with tax) and its value: {v: ROAS, aov, cpa (on spend
- * without tax), contrib, real: true, src, floor}. contrib ≤ 0 → v null and loss: the orders lose even with no ads. Never a
- * ROAS under be.min_roas: under it, v = that and cpa = aov ÷ that (floor: true, raw = the computed one).
+ * without tax), contrib, real: true, src, floor, pre}. contrib ≤ 0 → v null and loss: the orders lose even with no ads.
+ * Never a ROAS under be.min_roas: under it, v = that and cpa = aov ÷ that (floor: true, raw = the computed one). pre: the
+ * same before the fixed costs (precontrib; the same as it when not given or no fixed costs).
  */
-function econTarget_(contrib, aov, src) {
+function econTarget_(contrib, aov, src, precontrib) {
+  const out = econTargetOf_(contrib, aov, src);
+  out.pre = precontrib === undefined || precontrib === contrib ? econTargetOf_(contrib, aov, src) : econTargetOf_(precontrib, aov, src);
+  return out;
+}
+function econTargetOf_(contrib, aov, src) {
   const tax = 1 + taxRate_(), F = beFloor_();
   if (!(contrib > 0)) return { v: null, aov: aov, cpa: 0, contrib: contrib, real: true, loss: true, src: src };
   const v = aov * tax / contrib;
@@ -12059,7 +12219,7 @@ function econTarget_(contrib, aov, src) {
  *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs; No Engaged View without the messages
  *    campaigns (they have no attribution window to set), Exclude Refused with them.
  *  - Losing > 2000 (checklist.loss_limit): every campaign running now (Meta and TikTok, not messages) that lost more than
- *    that this month (its 1st up to now): كسبان / خسران of Meta Campaigns' «الشهر ده» (checkLosing_), checked live each
+ *    that this month (its 1st up to now) after the fixed costs: «بعد المصاريف الثابتة» of Meta Campaigns' «الشهر ده» (checkLosing_), checked live each
  *    time Today or Analysis is drawn (CHECK_ITEMS' 4th = live).
  *  - Open Tasks: the tasks of the Actions tab that aren't done yet (checkTasks_), read live each time Today is drawn.
  */
@@ -12187,26 +12347,29 @@ function checkAttribution_() {
 
 /*
  * Losing: every campaign running now (an ACTIVE ad on Meta, delivering on TikTok; not a messages one) that lost more than
- * checklist.loss_limit this month: what its Shopify orders of the month leave by where each stands now (UTM and its share
- * of the DIRECT estimate, like كسبان / خسران in Meta Campaigns) − its spend. The most lost first.
+ * checklist.loss_limit this month after the fixed costs: what its Shopify orders of the month leave by where each stands now
+ * (UTM and its share of the DIRECT estimate), − their share of the fixed costs, − its spend (econProfit_, like «بعد المصاريف
+ * الثابتة» in Meta Campaigns). The why says the same before the fixed costs too: one in profit there covers its ads, it
+ * only doesn't carry its share of the fixed costs. The most lost first.
  */
 function checkLosing_() {
   const lim = checkLossLimit_(), today = todayKey_(), from = today.slice(0, 8) + '01';
   if (!econStore_().ok) return { bad: [], rows: [], total: 0, unit: 'كامبين', off: 'مفيش تكاليف (تاب ' + ECON.TAB + ')' };
-  const D = dupData_(from, today), accs = accounts_('META').concat(accounts_('TIKTOK')), out = [], tax = 1 + taxRate_();
+  const D = dupData_(from, today), accs = accounts_('META').concat(accounts_('TIKTOK')), out = [];
   const accName = id => { const a = accs.find(x => String(x.id) === String(id)); return a ? a.name || a.id : String(id || ''); };
+  const money = v => Math.round(Math.abs(v)).toLocaleString('en-US'), fixed = econFixPct_() > 0;
   let total = 0;
   ['META', 'TIKTOK'].forEach(p => D[p].camps.forEach(n => {
     if (!n.on || checkIsMsg_(n.acc, { name: n.name })) return;
     total++;
-    const s = n.sum, tg = econCampTarget_(p, n.id, n.acc), unit = tg && typeof tg.contrib === 'number' && isFinite(tg.contrib) ? tg.contrib : 0;
-    const dirAll = p === 'META' ? s.direct || 0 : 0, dirN = p === 'META' ? Math.min(s.dirN || 0, dirAll) : 0;
-    const left = s.econC + Math.max(s.utm - s.econN, 0) * unit + (dirN > 0 ? s.dirC || 0 : 0) + Math.max(dirAll - dirN, 0) * unit;
-    const profit = left - s.spend * tax;
-    if (!(profit < -lim)) return;
-    out.push({ camp: n.name + (p === 'TIKTOK' ? ' (TikTok)' : ''), acc: accName(n.acc), lost: -profit,
-      why: 'خسرانة ' + Math.round(-profit).toLocaleString('en-US') + ' جنيه من أول الشهر' +
-        '\nصرف ' + Math.round(s.spend).toLocaleString('en-US') + ' و ' + s.utm + ' أوردر UTM' + '\nلسه شغالة: وقّفها أو غيّر فيها' });
+    // No break-even to go by (the store has too few orders with a status): an order without its economics leaves 0.
+    const s = n.sum, pf = econProfit_(s, p, econCampTarget_(p, n.id, n.acc) || { contrib: 0, loss: true }, s.econN || 0);
+    if (!pf || !(pf.post < -lim)) return;
+    out.push({ camp: n.name + (p === 'TIKTOK' ? ' (TikTok)' : ''), acc: accName(n.acc), lost: -pf.post,
+      why: 'خسرانة ' + money(pf.post) + ' جنيه ' + (fixed ? 'بعد المصاريف الثابتة ' : '') + 'من أول الشهر' +
+        (fixed ? '\nقبل المصاريف الثابتة: ' + (pf.pre >= 0 ? 'كسبانة ' : 'خسرانة ') + money(pf.pre) : '') +
+        '\nصرف ' + money(s.spend) + ' و ' + s.utm + ' أوردر UTM' +
+        (fixed && pf.pre >= 0 ? '\nمغطية إعلانها بس: حسّن الرؤاس أو قلل صرفها' : '\nلسه شغالة: وقّفها أو غيّر فيها') });
   }));
   out.sort((a, b) => b.lost - a.lost);
   return { bad: out.map(x => x.camp), rows: out, total: total, unit: 'كامبين' };
