@@ -14,7 +14,7 @@
  *    Both from one read of the ad sets (checkSets_), counted by campaign like the UTMs; No Engaged View without the messages
  *    campaigns (they have no attribution window to set), Exclude Refused with them.
  *  - Losing > 2000 (checklist.loss_limit): every campaign running now (Meta and TikTok, not messages) that lost more than
- *    that this month (its 1st up to now) after the fixed costs: «بعد المصاريف الثابتة» of Meta Campaigns' «الشهر ده» (checkLosing_), checked live each
+ *    that this month (its 1st up to now) before the fixed costs: كسبان / خسران of Meta Campaigns' «الشهر ده» (checkLosing_), checked live each
  *    time Today or Analysis is drawn (CHECK_ITEMS' 4th = live).
  *  - Open Tasks: the tasks of the Actions tab that aren't done yet (checkTasks_), read live each time Today is drawn.
  */
@@ -142,10 +142,10 @@ function checkAttribution_() {
 
 /*
  * Losing: every campaign running now (an ACTIVE ad on Meta, delivering on TikTok; not a messages one) that lost more than
- * checklist.loss_limit this month after the fixed costs: what its Shopify orders of the month leave by where each stands now
- * (UTM and its share of the DIRECT estimate), − their share of the fixed costs, − its spend (econProfit_, like «بعد المصاريف
- * الثابتة» in Meta Campaigns). The why says the same before the fixed costs too: one in profit there covers its ads, it
- * only doesn't carry its share of the fixed costs. The most lost first.
+ * checklist.loss_limit this month BEFORE the fixed costs (1.106.1): what its Shopify orders of the month leave by where each
+ * stands now (UTM and its share of the DIRECT estimate) − its spend (econProfit_'s pre, كسبان / خسران of Meta Campaigns'
+ * «الشهر ده»). A new test only has to bring back what it spends, not its share of the fixed costs; whether the running
+ * campaigns carry those is in Meta Campaigns («بعد المصاريف الثابتة», 🟡). The most lost first.
  */
 function checkLosing_() {
   const lim = checkLossLimit_(), today = todayKey_(), from = today.slice(0, 8) + '01';
@@ -159,12 +159,10 @@ function checkLosing_() {
     total++;
     // No break-even to go by (the store has too few orders with a status): an order without its economics leaves 0.
     const s = n.sum, pf = econProfit_(s, p, econCampTarget_(p, n.id, n.acc) || { contrib: 0, loss: true }, s.econN || 0);
-    if (!pf || !(pf.post < -lim)) return;
-    out.push({ camp: n.name + (p === 'TIKTOK' ? ' (TikTok)' : ''), acc: accName(n.acc), lost: -pf.post,
-      why: 'خسرانة ' + money(pf.post) + ' جنيه ' + (fixed ? 'بعد المصاريف الثابتة ' : '') + 'من أول الشهر' +
-        (fixed ? '\nقبل المصاريف الثابتة: ' + (pf.pre >= 0 ? 'كسبانة ' : 'خسرانة ') + money(pf.pre) : '') +
-        '\nصرف ' + money(s.spend) + ' و ' + s.utm + ' أوردر UTM' +
-        (fixed && pf.pre >= 0 ? '\nمغطية إعلانها بس: حسّن الرؤاس أو قلل صرفها' : '\nلسه شغالة: وقّفها أو غيّر فيها') });
+    if (!pf || !(pf.pre < -lim)) return;
+    out.push({ camp: n.name + (p === 'TIKTOK' ? ' (TikTok)' : ''), acc: accName(n.acc), lost: -pf.pre,
+      why: 'خسرانة ' + money(pf.pre) + ' جنيه من أول الشهر' + (fixed ? ' قبل المصاريف الثابتة' : '') +
+        '\nصرف ' + money(s.spend) + ' و ' + s.utm + ' أوردر UTM' + '\nلسه شغالة: وقّفها أو غيّر فيها' });
   }));
   out.sort((a, b) => b.lost - a.lost);
   return { bad: out.map(x => x.camp), rows: out, total: total, unit: 'كامبين' };

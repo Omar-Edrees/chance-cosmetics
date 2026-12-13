@@ -3891,7 +3891,7 @@ test('تعادل ROAS و تعادل CPP ثابتين: نفس الرقم مهما
   assert.match(sh.attr(r2 + 1, 17).note, /كسبان، بس الرؤاس 4\.67 تحت الحد الأدنى 5 \(be\.min_roas في Settings\)\u202C$/);
 });
 
-test('بعد المصاريف الثابتة في Meta Campaigns: تعادل ROAS و CPP بعدها (وقبلها في النوت)، عمود «بعد المصاريف الثابتة»، الأصفر لو مغطية إعلانها بس، و Losing بعدها', () => {
+test('بعد المصاريف الثابتة في Meta Campaigns: تعادل ROAS و CPP بعدها (وقبلها في النوت)، عمود «بعد المصاريف الثابتة»، الأصفر لو مغطية إعلانها بس، و Losing قبلها', () => {
   const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)', W = probe.c.econWindows_(today), M = W.M.to;
   const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
     adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
@@ -3900,10 +3900,14 @@ test('بعد المصاريف الثابتة في Meta Campaigns: تعادل ROA
   const rows = [], orders = [], st = {};
   let oid = 1;
   // K5: كل يوم صرف 100 وأوردر بـ 400 لسه من غير حالة. الشهر اللي فات: 25 أوردر بـ 400، 20 اتسلّموا و 5 رجعوا
-  for (let n = 1; n <= 17; n++) { rows.push(ad(n, 'K5', '1200000000511', 100)); orders.push(flow(oid++, d(n), '1200000000511')); }
+  // K7 (تيست جديد على نفس الحساب): كل يوم صرف 300 وأوردر بـ 400، وتعادلها من أوردرات الحساب
+  for (let n = 1; n <= 17; n++) {
+    rows.push(ad(n, 'K5', '1200000000511', 100), ad(n, 'K7', '1200000000711', 300));
+    orders.push(flow(oid++, d(n), '1200000000511'), flow(oid++, d(n), '1200000000711'));
+  }
   for (let i = 0; i < 25; i++) { const id = oid++; orders.push(flow(id, M, '1200000000511')); st[id] = i < 20 ? 'D' : 'R'; }
   const e = env({ fixed: true, orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
-    activeAds: { [A1]: ['1200000000511'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+    activeAds: { [A1]: ['1200000000511', '1200000000711'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
@@ -3947,14 +3951,15 @@ test('بعد المصاريف الثابتة في Meta Campaigns: تعادل ROA
   assert.deepEqual(sh.getDataRange().getValues()[r - 1].slice(12, 18), [4, 12.5, 100, 32, 72, -408]);
   assert.match(sh.attr(r, 14).note, /^\u200F\u202Bتعادل ROAS قبل المصاريف الثابتة: 3\.57/);
   assert.match(sh.attr(r, 18).note, /^\u200F\u202Bبعد المصاريف الثابتة = كسبان \/ خسران 72 − نصيب الأوردرات منها 480\u202C/);
-  // Losing بعد الثابتة: كل يوم من أول الشهر 12 قبل و −68 بعد
+  // Losing قبل الثابتة: K5 جايبة فلوس إعلانها (12 في اليوم قبل الثابتة) فمش فيه، حتى لو خسرانة بعدها (−68 في اليوم).
+  // K7 خسرانة قبل الثابتة: 112 − 300 = −188 في اليوم من أول الشهر
   const from = today.slice(0, 8) + '01', n = Array.from({ length: 17 }, (_, i) => d(i + 1)).filter(k => k >= from).length;
   setKey('checklist.loss_limit', '1'); e.c.resetCaches_();
   const lost = e.c.checkLosing_();
   if (n > 0) {
-    assert.equal(lost.rows.length, 1);
-    assert.equal(lost.rows[0].why, 'خسرانة ' + (68 * n).toLocaleString('en-US') + ' جنيه بعد المصاريف الثابتة من أول الشهر\nقبل المصاريف الثابتة: كسبانة ' + (12 * n).toLocaleString('en-US') +
-      '\nصرف ' + (100 * n).toLocaleString('en-US') + ' و ' + n + ' أوردر UTM\nمغطية إعلانها بس: حسّن الرؤاس أو قلل صرفها');
+    assert.equal(JSON.stringify(lost.rows.map(x => x.camp)), JSON.stringify(['Lip Oil | K7']));
+    assert.equal(lost.rows[0].why, 'خسرانة ' + (188 * n).toLocaleString('en-US') + ' جنيه من أول الشهر قبل المصاريف الثابتة\nصرف ' +
+      (300 * n).toLocaleString('en-US') + ' و ' + n + ' أوردر UTM\nلسه شغالة: وقّفها أو غيّر فيها');
   }
 });
 

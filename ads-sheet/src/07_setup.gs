@@ -33,7 +33,9 @@ const SETTINGS_MIGRATE = [['costs.return_less', '10', '20'], ['costs.shipping', 
   // 1.105.0: be.roas is the store's only (each row has its own), worked out on its own (be.roas_mode); no be.min_roas floor.
   ['be.roas', '5.5', '5.5'], ['be.min_roas', '4', ''],
   // 1.106.0: no collection gap again (the owner's profit reports have none; 1.105.1 wrote 1.7%), the fixed costs instead.
-  ['costs.collection_pct', '1.7%', ''], ['costs.collection_pct', '', ''], ['checklist.loss_limit', '2000', '2000']];
+  ['costs.collection_pct', '1.7%', ''], ['costs.collection_pct', '', ''],
+  // 1.106.1: Losing before the fixed costs again (the description says so).
+  ['checklist.loss_limit', '2000', '2000']];
 /* be.roas_mode right under be.roas (a sheet that had no such row gets it there), with its list: تلقائي / ثابت. */
 function settingsModeRow_(st) {
   let v = st.getRange(1, 1, Math.max(st.getLastRow(), 1), 1).getValues().map(r => String(r[0]).trim());
