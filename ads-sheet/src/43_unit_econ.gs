@@ -1,6 +1,6 @@
 /*
  * What one order really leaves before ads, for the break-even of every campaign, ad set and ad (Meta Campaigns), of every
- * product (Products, المنتجات, Product Performance) and of the store (Actions, Analysis, تعادل الحسابات): the owner's way,
+ * product (Products, Top 100) and of the store (Actions, Analysis): the owner's way,
  * the same as his limits sheet (شيت حدود الإعلانات, tab «تجربة») and his report «ديسمبر لحد 8: كسبنا كام وخسرنا فين».
  * Before ads, and then after the fixed costs (salaries, rent):
  *
@@ -541,7 +541,7 @@ function econCampTarget_(plat, camp, acc) {
 }
 
 /*
- * A product's break-even (Products, المنتجات, Product Performance, and a row without orders to go by): {value (a placed
+ * A product's break-even (Products, and a row without orders to go by): {value (a placed
  * order's), contrib (the most it may cost, before be.min_roas), est (its cost is a guess), parts}, or null. The orders of it
  * alone in the last closed month (ECON.REF_MIN or more: the owner's main number), else its price + the customer's shipping
  * fee and its cost, with the delivery rate of the cost tab (ECON.MIN_PRODUCT_ORDERS orders or more there) or the store's,

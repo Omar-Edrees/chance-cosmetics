@@ -3,8 +3,6 @@
  *  - Stock: live from the Shopify app (31_shopify_stock.gs), else the Shopify Flow stock tab, else the one-time snapshot.
  *  - Orders: from the Shopify app (32_shopify_orders.gs, called by syncOrders_), the Flow sheet only until the app's first read ends.
  *  - Products tab auto-filled from the Flow stock sheet (title + handle + price) only while the app has no stock.
- *  - "المنتجات": products from best seller to least, live stock, running ✅, key numbers.
- *  - "تعادل الحسابات": each ad account day by day vs break-even, to see where the month drops.
  *  - "توب 100": best sellers, highest ROAS, most stock, selling without ads and dead stock (22_top.gs).
  *  - "المحافظات": orders, cancellation, delivery and return by governorate (25_governorates.gs).
  *  - Today: what's left in each Meta ad account, read every 15 minutes (26_balances.gs).
@@ -12,13 +10,15 @@
  *  - "Meta Campaigns": every campaign → its ad sets → its ads, judged on Shopify ROAS (34_meta_camps.gs).
  *  - Running ✅ = the product has at least one ACTIVE Meta ad now (or TikTok spend today/yesterday).
  * Read-only on Meta and Shopify.
+ * Since 1.108.0 the tabs nothing read aren't drawn any more: "المنتجات", "تعادل الحسابات" (and in the engine Product
+ * Performance, Tests, Benchmarks); "TikTok Data" only while TikTok isn't connected by its API and reads a tab.
  */
 
 function chanceSetup_() {
-  ensureTab_(X.PRODUCTS); ensureCostTab_(); ensureTab_(X.ACC_BE); ensureTab_(X.CATALOG); ensureTab_(X.FUNNEL); ensureTab_(X.ACTUAL); ensureTab_(X.TOP); ensureTab_(X.GOV);
+  ensureCostTab_(); ensureTab_(X.CATALOG); ensureTab_(X.FUNNEL); ensureTab_(X.ACTUAL); ensureTab_(X.TOP); ensureTab_(X.GOV);
   const tk = ['date', 'account_id', 'campaign', 'adgroup', 'ad_id', 'ad', 'spend', 'impressions', 'clicks', 'purchases', 'landing']
     .map(k => cfgStr_('tiktok.col.' + k)).filter(Boolean);
-  ensureTab_(cfgStr_('tiktok.tab') || 'TikTok Data', tk);
+  if (!tiktokToken_() && /^(connector_tab|csv_tab)$/.test(cfgStr_('tiktok.method'))) ensureTab_(cfgStr_('tiktok.tab') || 'TikTok Data', tk);
 }
 function chanceLive_() {
   STOCK_ = null;
@@ -37,15 +37,13 @@ function chanceViews_(slow) {
   writeCatalogTab_(); writeGovTab_(); writeCampaignMap_();
   if (!slow) return;
   const bad = [];
-  [[X.PRODUCTS, () => writeProductsTab_()], [X.ACC_BE, () => writeAccountsBE_()], [X.TOP, () => writeTopTab_()]].forEach(x => {
+  [[X.TOP, () => writeTopTab_()]].forEach(x => {
     try { x[1](); } catch (e) { bad.push(x[0] + ': ' + errText_(e)); console.error(x[0] + ': ' + errText_(e)); }
   });
-  setStatus_('DAILY_TABS', bad.length ? '✗ ' + bad.join(' — ') : '✓ اتبنوا على الفترة اللي في B4 والستوك: ' + stockByName_().status);
+  setStatus_('DAILY_TABS', bad.length ? '✗ ' + bad.join(' — ') : '✓ اتبنى على الفترة اللي في B4 والستوك: ' + stockByName_().status);
 }
 function chanceEdit_(name, a1) {
   const sh = () => ss_().getSheetByName(name);
-  if (name === X.PRODUCTS && periodEdit_(sh(), a1)) writeProductsTab_();
-  if (name === X.ACC_BE && a1 === 'B2') writeAccountsBE_();
   if (name === X.TOP && periodEdit_(sh(), a1)) writeTopTab_();
   if (name === X.GOV && periodEdit_(sh(), a1)) writeGovTab_();
 }
@@ -53,8 +51,8 @@ function refreshProductsNow() {
   try {
     resetCaches_(); syncShopifyStock_(true); syncCostTab_(true); chanceLive_();
     withLock_(() => { rebuildViews_({ full: true, slow: true }); });
-    alert_('اتحدثت المنتجات والستوك ✅\nالستوك: ' + stockByName_().status + '\nالإعلانات الشغالة: ' + getStatus_('ACTIVE'));
-    ss_().setActiveSheet(tab_(X.PRODUCTS));
+    alert_('اتحدث الستوك وتوب 100 ✅\nالستوك: ' + stockByName_().status + '\nالإعلانات الشغالة: ' + getStatus_('ACTIVE'));
+    ss_().setActiveSheet(tab_(X.TOP));
   } catch (e) { alert_('التحديث ماكملش:\n' + errText_(e)); }
 }
 
@@ -69,6 +67,6 @@ const EXT = {
   live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
     () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
   today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
-  menu: [['📦 تحديث المنتجات والستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
+  menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]
 };

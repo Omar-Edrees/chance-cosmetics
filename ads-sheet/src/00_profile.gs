@@ -1,8 +1,8 @@
 /* Chance Cosmetics profile (preliminary). */
 /*
- * Seeds empty tabs once at setup. After that the Settings / Accounts / Products / Benchmarks tabs
+ * Seeds empty tabs once at setup. After that the Settings / Accounts / Products tabs
  * are the source of truth. Never put tokens here.
- * OPEN (to fill later): store domain, account purposes, costs, confirm/delivery rates, benchmarks.
+ * OPEN (to fill later): store domain, account purposes, costs, confirm/delivery rates.
  */
 const PROFILE = {
   settings: {
@@ -35,6 +35,5 @@ const PROFILE = {
     ['TIKTOK', '7433928103325794321', 'TikTok', '', true, '']
   ],
   // Products are added automatically from the stock sheet (Shopify title + handle + price).
-  products: [],
-  benchmarks: []
+  products: []
 };

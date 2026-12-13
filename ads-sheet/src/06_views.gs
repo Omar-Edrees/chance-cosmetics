@@ -5,9 +5,6 @@
  */
 const DAILY_HEADERS = ['Date', 'Platform', 'Product', 'Spend', 'Spend not exact', 'Impressions', 'Link clicks',
   'Pixel purchases', 'Orders', 'Cancelled', 'Revenue'];
-const BENCH_HEADERS = ['Metric', 'Platform', 'Low (weak)', 'Typical', 'Good (strong)', 'Better', 'Source', 'Source date', 'Confidence', 'Note'];
-const TESTS_HEADERS = ['Test ID', 'Product', 'Angle', 'Hook', 'Format', 'Creator', 'Landing page', 'Budget', 'Structure',
-  'Kill rule', 'Scale rule', 'Status', 'Spend', 'Pixel purchases', 'Orders', 'CPA', 'Signal', 'Notes'];
 const INTRA_HEADERS = ['Date', 'Slot', 'Platform', 'Spend', 'Orders', 'CPP', 'Revenue'];
 
 /* The tax on the ad spend (costs.ad_tax_pct): 0 since 1.101.0, so every number is on the spend as Ads Manager shows it. */
@@ -100,67 +97,10 @@ function summarize_(rows, from, to) {
   });
   return out;
 }
-function aov_(t) { return t.orders > 0 ? round2_(t.revenue / t.orders) : ''; }
-function roas_(t) { return t.spend > 0 ? round2_(t.revenue / t.spend) : ''; }
 function cpp_(t) { return t.orders > 0 ? round2_(t.spend * (1 + taxRate_()) / t.orders) : ''; }
 
-function signal_(be, t) {
-  if (be === null) return 'ناقص';
-  if (be <= 0) return 'خسران حتى من غير إعلانات';
-  const spendTax = t.spend * (1 + taxRate_());
-  if (t.orders === 0) return spendTax >= (cfgNum_('rules.kill_spend_x_be') || 2) * be ? 'Kill?' : (t.spend > 0 ? 'Wait' : '');
-  const cpa = spendTax / t.orders;
-  if (cpa <= be) return t.orders >= (cfgNum_('rules.winner_min_orders') || 5) ? 'Winner' : 'OK';
-  return cpa > be * (cfgNum_('rules.over_x_be') || 1.2) ? 'Over' : 'Watch';
-}
-
-/* Product rows for a period: real products first (by spend), then MULTI, unmapped, unknown product. */
-function productTable_(sum) {
-  const special = [APP.MULTI, APP.UNMAPPED, APP.UNKNOWN_PRODUCT], prods = products_();
-  const names = Object.keys(sum.byProduct).filter(n => special.indexOf(n) < 0)
-    .sort((a, b) => sum.byProduct[b].spend - sum.byProduct[a].spend);
-  prods.forEach(p => { if (names.indexOf(p.name) < 0 && sum.byProduct[p.name]) names.push(p.name); });
-  const rows = names.map(n => {
-    const t = sum.byProduct[n], p = prods.find(x => x.name === n), be = breakEven_(p), miss = missingFor_(p);
-    return [n, round2_(t.spend), round2_(t.notExact), t.orders, t.cancelled, cpp_(t), be === null ? '' : round2_(be),
-      signal_(be, t), miss.length ? 'ناقص: ' + miss.join('، ') : ''];
-  });
-  special.forEach(n => {
-    const t = sum.byProduct[n];
-    if (t && (t.spend > 0 || t.orders > 0)) rows.push([n, round2_(t.spend), round2_(t.notExact), t.orders, t.cancelled, '', '', '', '']);
-  });
-  return rows;
-}
-const PRODUCT_TABLE_HEADERS = ['المنتج', 'الصرف', 'منه مش متأكد', 'الأوردرات', 'ملغي', 'تكلفة الأوردر (CPP)',
-  'نقطة التعادل', 'الإشارة', 'ملاحظة'];
-
 /*
- * Writes blocks [{title, headers, rows}] starting at row `start`, in place (never cleared first, so the tab never
- * shows empty), then clears what's left below. Nothing is written when the blocks are the same as last time.
- */
-function writeBlocks_(sh, start, blocks, width) {
-  const vals = [], bg = [], fw = [], fc = [], heads = [];
-  const pad = x => { const a = x.slice(0, width); while (a.length < width) a.push(''); return a; };
-  const line = (v, b, w, c) => { vals.push(pad(v)); bg.push(new Array(width).fill(b)); fw.push(new Array(width).fill(w)); fc.push(new Array(width).fill(c)); };
-  blocks.forEach(b => {
-    line([b.title], '#1f2937', 'bold', '#ffffff');
-    if (b.headers) { heads.push(vals.length); line(b.headers, '#fff200', 'bold', '#000000'); }
-    b.rows.forEach(r => line(r, null, 'normal', '#000000'));
-    line([], null, 'normal', '#000000');
-  });
-  const end = start + vals.length, last = sh.getLastRow(), props = PropertiesService.getDocumentProperties();
-  const key = 'BH_' + sh.getName() + '|' + start, hash = sha_(width + '|' + JSON.stringify(vals));
-  if (props.getProperty(key) === hash && last < end && vals.length && String(sh.getRange(start, 1).getValue()) === String(vals[0][0])) return end;
-  if (end > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), end - sh.getMaxRows());
-  if (vals.length) sh.getRange(start, 1, vals.length, width).setValues(vals).setBackgrounds(bg).setFontWeights(fw).setFontColors(fc);
-  heads.forEach(h => sh.getRange(start + h, 1, 1, width).setWrap(true));
-  if (last >= end) sh.getRange(end, 1, last - end + 1, Math.max(width, sh.getLastColumn())).clearContent().setBackground(null).setFontWeight('normal').setFontColor('#000000');
-  props.setProperty(key, hash);
-  return end;
-}
-
-/*
- * Like writeBlocks_, but side by side from column A, one empty column between blocks, each as wide as its headers.
+ * Blocks side by side from column A, one empty column between blocks, each as wide as its headers.
  * The title is merged over its block. Returns the first column of each block, the width, and the row after the tallest.
  */
 function writeSideBlocks_(sh, start, blocks) {
@@ -195,24 +135,6 @@ function writeSideBlocks_(sh, start, blocks) {
   sh.setRowHeight(start, 44); // a merged title doesn't grow its row by itself: room for 2 lines
   props.setProperty(key, hash);
   return out;
-}
-
-function checksRows_(from, to) {
-  const acc = ss_().getSheetByName(APP.T.ACC_RAW), ads = rawRows_(APP.T.ADS, ADS_HEADERS.length);
-  const adSum = {}, accSum = {};
-  ads.forEach(a => { const d = asKey_(a[0]); if (d >= from && d <= to) adSum[a[1]] = (adSum[a[1]] || 0) + num_(a[10]); });
-  if (acc) rawRows_(APP.T.ACC_RAW, ACC_HEADERS.length).forEach(a => { const d = asKey_(a[0]); if (d >= from && d <= to) accSum[a[1]] = (accSum[a[1]] || 0) + num_(a[4]); });
-  const rows = Object.keys(Object.assign({}, adSum, accSum)).map(p => {
-    const diff = round2_((accSum[p] || 0) - (adSum[p] || 0));
-    return [p + ': صرف الإعلانات / صرف الحساب', round2_(adSum[p] || 0), round2_(accSum[p] || 0),
-      Math.abs(diff) <= 1 ? '✅ مطابق' : '⚠️ فرق ' + diff + ' (ميتا ممكن تتأخر دقايق بين المستويين)'];
-  });
-  const sum = summarize_(dailyRows_(), from, to), cov = sum.total.spend ? (sum.total.spend - sum.total.notExact) / sum.total.spend : 1;
-  rows.unshift(['الصرف المربوط بدليل أكيد', round2_(sum.total.spend - sum.total.notExact), round2_(sum.total.spend),
-    cov >= 0.999 ? '✅ ١٠٠٪' : (cov >= 0.9 ? '⚠️ ' : '❌ ') + Math.round(cov * 1000) / 10 + '% — راجع تاب ' + APP.T.ADMAP]);
-  const slugs = PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS');
-  if (slugs) rows.push(['صفحات منتجات مش متسجلة في تاب Products', slugs, '', '❌ سجّلها عشان صرفها يتربط']);
-  return rows;
 }
 
 /*
@@ -255,19 +177,6 @@ function periodEdit_(sh, a1) {
   if (a1 === 'B2' || a1 === 'B3') { sh.getRange(PERIOD.CELL).setValue(PERIOD.FIXED); return true; }
   return a1 === PERIOD.CELL;
 }
-function writePerf_() {
-  const sh = ensureTab_(APP.T.PERF);
-  sh.getRange('A1:A3').setValues([['أداء المنتجات — اختار الفترة'], ['من'], ['إلى']]);
-  sh.getRange('B2:B3').setNumberFormat('@').setBackground('#fff2cc');
-  const p = periodFromCells_(sh), rows = dailyRows_(), sum = summarize_(rows, p.from, p.to);
-  const byPlat = Object.keys(sum.byPlatform).sort().map(k => { const t = sum.byPlatform[k]; return [k, round2_(t.spend), t.orders, cpp_(t), t.pixel]; });
-  writeBlocks_(sh, 5, [
-    { title: 'المنتجات من ' + p.from + ' لـ ' + p.to, headers: PRODUCT_TABLE_HEADERS, rows: productTable_(sum) },
-    { title: 'المنصات', headers: ['المنصة', 'الصرف', 'الأوردرات', 'تكلفة الأوردر (CPP)', 'مشتريات البيكسل'], rows: byPlat },
-    { title: 'فحص الأرقام', headers: ['البند', 'القيمة', 'من', 'الحالة'], rows: checksRows_(p.from, p.to) }
-  ], 9);
-}
-
 function writeHealth_() {
   const sh = ensureTab_(APP.T.HEALTH);
   const am = ss_().getSheetByName(APP.T.ADMAP), st = { '❌': 0, '⚠️': 0, '✅': 0 };
@@ -280,7 +189,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['التابات التقيلة (Product Performance والمنتجات وتوب 100 وتعادل الحسابات، كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
 }
 
@@ -315,35 +224,12 @@ function intraSlot_(v) {
   return (h === 0 ? 24 : h) + ':00';
 }
 
-/* Tests: spend and pixel purchases of every ad whose campaign/ad set/ad name contains the Test ID as a whole token. */
-function writeTests_() {
-  const sh = ensureTab_(APP.T.TESTS, TESTS_HEADERS);
-  if (sh.getLastRow() < 2) return;
-  if (String(sh.getRange(1, 16).getValue()) !== TESTS_HEADERS[15]) sh.getRange(1, 16).setValue(TESTS_HEADERS[15]); // was "CPA + tax"
-  const tests = sh.getRange(2, 1, sh.getLastRow() - 1, TESTS_HEADERS.length).getValues();
-  const ads = rawRows_(APP.T.ADS, ADS_HEADERS.length).map(a => ({ text: norm_([a[5], a[7], a[9]].join(' ')), id: String(a[8]), spend: num_(a[10]), pixel: num_(a[13]) }));
-  const orders = ss_().getSheetByName(APP.T.ORDERS) ? rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length) : [];
-  const prods = products_();
-  tests.forEach(t => {
-    const id = norm_(t[0]);
-    if (!id) return;
-    const mine = ads.filter(a => hasToken_(a.text, id)), ids = new Set(mine.map(a => a.id));
-    const spend = mine.reduce((s, a) => s + a.spend, 0), pixel = mine.reduce((s, a) => s + a.pixel, 0);
-    const ord = orders.filter(o => o[14] && ids.has(String(o[14]))).length;
-    const be = breakEven_(prods.find(p => p.name === String(t[1]).trim()));
-    t[12] = round2_(spend); t[13] = pixel; t[14] = ord;
-    t[15] = ord ? round2_(spend * (1 + taxRate_()) / ord) : '';
-    t[16] = signal_(be, { spend: spend, orders: ord });
-  });
-  sh.getRange(2, 1, tests.length, TESTS_HEADERS.length).setValues(tests);
-}
-
 /*
  * opt.quick (the ⚡ button): Daily Log of the last 3 days + Today, nothing else.
  * Default (every 15 minutes): + Closing, Health and the catalog tab.
  * opt.full: the whole Daily Log again (daily run, after a backfill, or when the Ad Map changed in this run),
- * otherwise only its last 3 days. opt.slow: + the heavy period tabs (Product Performance, Tests, المنتجات,
- * تعادل الحسابات, توب 100), once a day and from the 📦 menu button.
+ * otherwise only its last 3 days. opt.slow: + the heavy period tab (توب 100), once a day and from the 📦 menu button.
+ * (Product Performance, Tests, المنتجات and تعادل الحسابات aren't drawn since 1.108.0: nothing read them.)
  */
 function rebuildViews_(opt) {
   if (!opt || typeof opt !== 'object') opt = { slow: !!opt };
@@ -354,7 +240,7 @@ function rebuildViews_(opt) {
   time_('Today', () => writeToday_());
   if (opt.quick) return;
   writeClosing_(); writeHealth_();
-  if (opt.slow) { writePerf_(); writeTests_(); PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now())); }
+  if (opt.slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
   EXT.views.forEach(f => { try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); } });
 }
 /* The heavy period tabs: once a day, in the first update after 1 AM (after the daily sync re-read the orders), if time is left. */
@@ -368,7 +254,6 @@ function slowViewsDue_() {
 function onEdit(e) {
   try {
     const sh = e.range.getSheet(), n = sh.getName(), a1 = e.range.getA1Notation();
-    if (n === APP.T.PERF && periodEdit_(sh, a1)) writePerf_();
     EXT.edit.forEach(f => f(n, a1, e));
   } catch (err) { console.log('onEdit: ' + err); }
 }

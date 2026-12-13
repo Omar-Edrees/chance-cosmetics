@@ -228,8 +228,11 @@ test('الإعداد بيعمل التابات من البروفايل وماب�
   const e = env();
   e.c.setupAll();
   const names = e.ss.getSheets().map(s => s.getName());
-  ['Settings', 'Accounts', 'Products', 'Ad Map', 'Today', 'Closing', 'المنتجات', 'تعادل الحسابات', 'TikTok Data']
+  ['Settings', 'Accounts', 'Products', 'Ad Map', 'Today', 'Closing', 'توب 100', 'TikTok Data']
     .forEach(n => assert.ok(names.includes(n), 'ناقص تاب ' + n));
+  // التابات اللي مفيش حاجة بتقراها مابقتش بتتعمل (1.108.0)
+  ['المنتجات', 'تعادل الحسابات', 'Product Performance', 'Tests', 'Benchmarks']
+    .forEach(n => assert.ok(!names.includes(n), 'تاب ' + n + ' مابقاش بيتعمل'));
   const settings = e.ss.getSheetByName('Settings').getDataRange().getValues();
   assert.equal(settings.find(r => r[0] === 'business.name')[1], 'Chance Cosmetics');
   assert.ok(settings.some(r => r[0] === 'stock.sheet_tab'), 'إعدادات الستوك موجودة');
@@ -533,26 +536,10 @@ test('صرف حساب ناقص من الشيت (اتضاف بعد ما صرف): 
   assert.match(e.ss.getSheetByName('Health').getDataRange().getValues().map(r => r.join(' ')).join('\n'), /مطابقة الصرف مع Meta .*✓ صرف كل حساب/);
 });
 
-test('تاب المنتجات: الستوك من شوبيفاي، والقطع المباعة، والإعلان الشغال', () => {
-  const e = scenario(), sh = e.ss.getSheetByName('المنتجات');
-  // الفترة بتتحرك لوحدها: آخر 30 يوم لحد امبارح، فأوردرات النهارده مش فيها
-  assert.equal(sh.getRange('B4').getValue(), 'آخر 30 يوم (لحد امبارح)');
-  assert.deepEqual([sh.getRange('B2').getValue(), sh.getRange('B3').getValue()], [e.c.shiftKey_(e.today, -30), e.yest]);
-  const before = block(sh, 'المنتجات من ');
-  assert.deepEqual([before.find(r => r[1] === 'Lip Oil')[4], before.find(r => r[1] === 'Blush')[4]], [1, 0], 'أوردر #1004 بتاع امبارح بس');
-  // اختيار الشهر ده من القايمة (B4) بيبني التاب تاني على طول
-  sh.getRange('B4').setValue('الشهر ده (لحد النهارده)');
-  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B4' } });
-  assert.deepEqual([sh.getRange('B2').getValue(), sh.getRange('B3').getValue()], [e.today.slice(0, 8) + '01', e.today]);
-  const rows = block(sh, 'المنتجات من ');
-  const lip = rows.find(r => r[1] === 'Lip Oil'), blush = rows.find(r => r[1] === 'Blush');
-  const sameMonth = e.yest.slice(0, 7) === e.today.slice(0, 7);
-  assert.equal(lip[0], '✅');
-  assert.equal(lip[2], 40);
-  assert.equal(lip[4], sameMonth ? 4 : 3);
-  assert.equal(blush[0], '');
-  assert.equal(blush[2], 5);
-  assert.equal(blush[4], 2);
+test('المنتجات بتتضاف لتاب Products من شيت الستوك، وتاب المنتجات مابقاش بيتعمل', () => {
+  const e = scenario();
+  assert.equal(e.ss.getSheetByName('المنتجات'), null, 'تاب المنتجات مابقاش بيتعمل (1.108.0)');
+  assert.equal(e.ss.getSheetByName('تعادل الحسابات'), null, 'ولا تعادل الحسابات');
   const products = e.ss.getSheetByName('Products').getDataRange().getValues();
   assert.deepEqual(products.slice(1).map(r => [r[0], r[2], r[5]]).sort(), [['Blush', 'blush', 250], ['Lip Oil', 'lip-oil', 300]]);
 });
@@ -1172,15 +1159,9 @@ test('توب 100: الأكثر مبيعًا والأعلى ROAS والستوك �
   assert.match(String(sh.getRange('D2').getValue()), /^✓ 4 منتج من فلو الستوك \(آخر قراية /);
   assert.deepEqual(cols('3) أعلى ستوك', 3), [[1, 'Serum', 70], [2, 'Lip Oil', 40], [3, 'Mask', 9], [4, 'Blush', 5]]);
   assert.match(String(sideBlock(sh, '1) الأكثر مبيعًا')[0]), /Lip Oil/);
-  const xp = e.ss.getSheetByName('المنتجات');
-  xp.getRange('B4').setValue('الشهر ده (لحد النهارده)');
-  e.c.writeProductsTab_();
-  const lip = block(xp, 'المنتجات من ').find(r => r[1] === 'Lip Oil'), blush = block(xp, 'المنتجات من ').find(r => r[1] === 'Blush');
-  assert.equal(lip[2], 40, 'وتاب المنتجات كمان');
-  assert.deepEqual([lip[4], blush[4]], [3, 3], 'وقطع تاب المنتجات زي توب 100: أوردر 4 (Blush x5) اتلغى مش محسوب');
 });
 
-test('الفترة بتتحرك لوحدها كل يوم، والتابات التقيلة بتتبني مرة في اليوم (بعد الساعة 1 بالليل) ونتيجتها في Health', () => {
+test('الفترة بتتحرك لوحدها كل يوم، وتاب توب 100 بيتبني مرة في اليوم (بعد الساعة 1 بالليل) ونتيجته في Health', () => {
   const e = env(), c = e.c, d = '2026-12-09', pr = (m, day) => JSON.parse(JSON.stringify(c.periodRange_(m, day)));
   assert.deepEqual(pr('آخر 7 أيام (لحد امبارح)', d), { from: '2026-12-02', to: '2026-12-08' });
   assert.deepEqual(pr('آخر 30 يوم (لحد امبارح)', d), { from: '2026-11-09', to: '2026-12-08' });
@@ -1200,8 +1181,8 @@ test('الفترة بتتحرك لوحدها كل يوم، والتابات ال
   c.setupAll();
   delete e.doc.SLOW_VIEWS_AT;
   c.liveTick(); c.liveTick();
-  assert.match(c.getStatus_('DAILY_TABS'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  ✓ اتبنوا على الفترة اللي في B4/);
-  assert.match(e.ss.getSheetByName('Health').getDataRange().getValues().map(r => r.join(' ')).join('\n'), /التابات التقيلة .*كل يوم\) .*✓ اتبنوا/);
+  assert.match(c.getStatus_('DAILY_TABS'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  ✓ اتبنى على الفترة اللي في B4/);
+  assert.match(e.ss.getSheetByName('Health').getDataRange().getValues().map(r => r.join(' ')).join('\n'), /تاب توب 100 \(كل يوم\) .*✓ اتبنى/);
   // فترة ثابتة (مكتوبة بالإيد) بتفضل زي ما هي، والمتحركة بتتكتب من جديد كل مرة
   const top = e.ss.getSheetByName('توب 100');
   top.getRange('B4').setValue('تواريخ ثابتة (اللي مكتوبة في من وإلى)'); top.getRange('B2:B3').setValues([['2026-10-01'], ['2026-10-29']]);
@@ -3156,12 +3137,6 @@ test('حساب المسجات (Chance 26، accounts.messages_only): مش بيط�
   let webColored = 0;
   for (let r = web + 2; r < web + 25; r++) for (let c = 3; c <= fv[0].length; c++) if (colors.indexOf(f.attr(r, c).bg) >= 0) webColored++;
   assert.ok(webColored > 0, 'حساب الموقع ليه ألوان عادي');
-
-  // تعادل الحسابات
-  e.c.writeAccountsBE_();
-  const be = e.ss.getSheetByName('تعادل الحسابات').getDataRange().getValues().find(r => /^Chance 26.*💬$/.test(String(r[0])));
-  assert.ok(be, 'الحساب عليه 💬');
-  assert.match(be[11], /^💬 مسجات/);
 
   // Today: حسابات الكونفرجن وتوتالها، وتحتها حساب المسجات بصرفه والأوردرات المانيول (زي MESSAGES في Closing)، وبعدين META TOTAL الاتنين
   const row = l => todayRow(e, l).slice(2, 6);

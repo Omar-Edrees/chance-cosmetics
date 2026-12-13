@@ -1,16 +1,15 @@
 /*
  * Generic Ads Sheet — engine v1.
- * Everything business-specific lives in the Settings / Accounts / Products / Benchmarks tabs.
+ * Everything business-specific lives in the Settings / Accounts / Products tabs.
  * The code never hard-codes a business. PROFILE (00_profile.gs) only seeds empty tabs once.
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.107.0',
+  VERSION: '1.108.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
-    TODAY: 'Today', PERF: 'Product Performance', CLOSING: 'Closing', INTRA: 'Intraday',
-    TESTS: 'Tests', BENCH: 'Benchmarks', HEALTH: 'Health', CATALOG: 'Catalog Raw'
+    TODAY: 'Today', CLOSING: 'Closing', INTRA: 'Intraday', HEALTH: 'Health', CATALOG: 'Catalog Raw'
   },
   UNMAPPED: '❌ صرف مش مربوط بمنتج',
   MULTI: 'صفحة كل المنتجات (MULTI)',
@@ -25,7 +24,7 @@ const APP = {
 };
 
 /* Chance tabs (90_hooks.gs plugs them into the engine through EXT). */
-const X = { PRODUCTS: 'المنتجات', ACC_BE: 'تعادل الحسابات', CATALOG: 'الكتالوج', FUNNEL: 'Daily Account Funnel', ACTUAL: 'Actual ROAS', TOP: 'توب 100', GOV: 'المحافظات' };
+const X = { CATALOG: 'الكتالوج', FUNNEL: 'Daily Account Funnel', ACTUAL: 'Actual ROAS', TOP: 'توب 100', GOV: 'المحافظات' };
 
 /* [key, default, Arabic description]. Empty default = must be filled or stays "ناقص". */
 const SETTINGS_SPEC = [
@@ -101,7 +100,7 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'تعادل ROAS للمتجر كله (بعد المصاريف الثابتة)، للمتجر بس: Actions و Analysis و تعادل الحسابات. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
+  ['be.roas', '', 'تعادل ROAS للمتجر كله (بعد المصاريف الثابتة)، للمتجر بس: Actions و Analysis. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
   ['be.roas_mode', 'تلقائي', 'be.roas: تلقائي = بيتحسب كل يوم من أوردرات المتجر في آخر 3 شهور (البضاعة والشحن والتغليف والمرتجع ونسبة التسليم والمصاريف الثابتة) ويتكتب في be.roas لوحده. ثابت = الرقم اللي إنت كاتبه في be.roas'],
   ['costs.fixed_month', '350039', 'المصاريف الثابتة في الشهر بالجنيه (مرتبات وإيجار واشتراكات، من غير التغليف لأنه محسوب على كل أوردر). الشيت بيقسمها على مبيعات المتسلّم في الشهر اللي فات، فتبقى نسبة من قيمة كل أوردر بيتسلّم (نوفمبر: حوالي 13%)، وتعادل ROAS و تعادل CPP وعمود «بعد الثابتة» في Meta Campaigns محسوبين بعدها. 0 = من غير مصاريف ثابتة'],
   ['be.min_roas', '', 'اختياري: أقل رؤاس تعادل، أي تعادل محسوب أقل من كده بيبقى الرقم ده. فاضي = من غير حد أدنى، كل كامبين بتعادلها الحقيقي (زي الأونر)'],
@@ -210,16 +209,4 @@ function beRoasOf_(p) {
   const x = breakEvenRaw_(p);
   if (!x || !(x.contrib > 0) || !(x.value > 0)) return null;
   return Math.max(x.value * (1 + taxRate_()) / x.contrib, beFloor_());
-}
-function missingFor_(p) {
-  const miss = [];
-  if (!p) return ['المنتج'];
-  if (breakEven_(p) !== null) return miss;
-  const st = econStore_();
-  if (st.ok) return [econCosts_().bad.some(n => norm_(n) === norm_(p.name)) ? 'تكلفة صح (أقل من السعر) في تاب ' + ECON.TAB : 'المنتج في تاب ' + ECON.TAB];
-  if (p.price === null) miss.push('السعر');
-  if (p.cost === null) miss.push('التكلفة (تاب ' + ECON.TAB + ')');
-  if (p.shipping === null && cfgNum_('costs.shipping') === null) miss.push('الشحن');
-  if (st.why && !/تاب|costs\.shipping/.test(st.why)) miss.push(st.why.replace(/^ناقص: /, ''));
-  return miss;
 }

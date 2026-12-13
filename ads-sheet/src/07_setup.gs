@@ -83,12 +83,10 @@ function setupAll() {
       seedTab_(acc, (typeof PROFILE !== 'undefined' && PROFILE.accounts) || [], 6);
       const pr = ensureTab_(APP.T.PRODUCTS, PRODUCT_HEADERS);
       seedTab_(pr, (typeof PROFILE !== 'undefined' && PROFILE.products) || [], PRODUCT_HEADERS.length);
-      const bn = ensureTab_(APP.T.BENCH, BENCH_HEADERS);
-      seedTab_(bn, (typeof PROFILE !== 'undefined' && PROFILE.benchmarks) || [], BENCH_HEADERS.length);
 
       ensureTab_(APP.T.ADMAP, ADMAP_HEADERS); ensureTab_(APP.T.ADS, ADS_HEADERS); ensureTab_(APP.T.ACC_RAW, ACC_HEADERS);
       ensureTab_(APP.T.ORDERS, ORDERS_HEADERS); ensureTab_(APP.T.DAILY, DAILY_HEADERS); ensureTab_(APP.T.INTRA, INTRA_HEADERS);
-      ensureTab_(APP.T.TESTS, TESTS_HEADERS); ensureTab_(APP.T.TODAY); ensureTab_(APP.T.PERF); ensureTab_(APP.T.CLOSING); ensureTab_(APP.T.HEALTH);
+      ensureTab_(APP.T.TODAY); ensureTab_(APP.T.CLOSING); ensureTab_(APP.T.HEALTH); // no Tests, Product Performance, Benchmarks (1.108.0)
       [APP.T.ADS, APP.T.ACC_RAW, APP.T.ORDERS, APP.T.DAILY].forEach(n => tab_(n).hideSheet());
       EXT.setup.forEach(f => f());
       resetCaches_();

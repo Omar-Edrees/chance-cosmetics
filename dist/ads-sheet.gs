@@ -6,17 +6,16 @@
 /* ======== 00_config.gs ======== */
 /*
  * Generic Ads Sheet — engine v1.
- * Everything business-specific lives in the Settings / Accounts / Products / Benchmarks tabs.
+ * Everything business-specific lives in the Settings / Accounts / Products tabs.
  * The code never hard-codes a business. PROFILE (00_profile.gs) only seeds empty tabs once.
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.107.0',
+  VERSION: '1.108.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
-    TODAY: 'Today', PERF: 'Product Performance', CLOSING: 'Closing', INTRA: 'Intraday',
-    TESTS: 'Tests', BENCH: 'Benchmarks', HEALTH: 'Health', CATALOG: 'Catalog Raw'
+    TODAY: 'Today', CLOSING: 'Closing', INTRA: 'Intraday', HEALTH: 'Health', CATALOG: 'Catalog Raw'
   },
   UNMAPPED: '❌ صرف مش مربوط بمنتج',
   MULTI: 'صفحة كل المنتجات (MULTI)',
@@ -31,7 +30,7 @@ const APP = {
 };
 
 /* Chance tabs (90_hooks.gs plugs them into the engine through EXT). */
-const X = { PRODUCTS: 'المنتجات', ACC_BE: 'تعادل الحسابات', CATALOG: 'الكتالوج', FUNNEL: 'Daily Account Funnel', ACTUAL: 'Actual ROAS', TOP: 'توب 100', GOV: 'المحافظات' };
+const X = { CATALOG: 'الكتالوج', FUNNEL: 'Daily Account Funnel', ACTUAL: 'Actual ROAS', TOP: 'توب 100', GOV: 'المحافظات' };
 
 /* [key, default, Arabic description]. Empty default = must be filled or stays "ناقص". */
 const SETTINGS_SPEC = [
@@ -107,7 +106,7 @@ const SETTINGS_SPEC = [
   ['stock.init_tab', 'stock_init', 'تاب فيه تصدير المنتجات من شوبيفاي لأول مرة (اختياري)'],
   ['stock.low_days', '7', 'الستوك يبقى "قليل" لو هيخلص في أقل من كام يوم'],
   ['products.auto_add', 'TRUE', 'أي منتج جديد في شيت الستوك يتضاف لتاب Products لوحده'],
-  ['be.roas', '', 'تعادل ROAS للمتجر كله (بعد المصاريف الثابتة)، للمتجر بس: Actions و Analysis و تعادل الحسابات. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
+  ['be.roas', '', 'تعادل ROAS للمتجر كله (بعد المصاريف الثابتة)، للمتجر بس: Actions و Analysis. كل كامبين وأد سيت وإعلان ومنتج ليه تعادله هو من أوردراته، مش من الرقم ده. لو be.roas_mode تلقائي الشيت بيكتبه لوحده من أوردرات آخر 3 شهور؛ لو ثابت إنت اللي بتكتبه. ولو مفيش تكاليف خالص بيبقى التعادل لكل الصفوف'],
   ['be.roas_mode', 'تلقائي', 'be.roas: تلقائي = بيتحسب كل يوم من أوردرات المتجر في آخر 3 شهور (البضاعة والشحن والتغليف والمرتجع ونسبة التسليم والمصاريف الثابتة) ويتكتب في be.roas لوحده. ثابت = الرقم اللي إنت كاتبه في be.roas'],
   ['costs.fixed_month', '350039', 'المصاريف الثابتة في الشهر بالجنيه (مرتبات وإيجار واشتراكات، من غير التغليف لأنه محسوب على كل أوردر). الشيت بيقسمها على مبيعات المتسلّم في الشهر اللي فات، فتبقى نسبة من قيمة كل أوردر بيتسلّم (نوفمبر: حوالي 13%)، وتعادل ROAS و تعادل CPP وعمود «بعد الثابتة» في Meta Campaigns محسوبين بعدها. 0 = من غير مصاريف ثابتة'],
   ['be.min_roas', '', 'اختياري: أقل رؤاس تعادل، أي تعادل محسوب أقل من كده بيبقى الرقم ده. فاضي = من غير حد أدنى، كل كامبين بتعادلها الحقيقي (زي الأونر)'],
@@ -217,25 +216,13 @@ function beRoasOf_(p) {
   if (!x || !(x.contrib > 0) || !(x.value > 0)) return null;
   return Math.max(x.value * (1 + taxRate_()) / x.contrib, beFloor_());
 }
-function missingFor_(p) {
-  const miss = [];
-  if (!p) return ['المنتج'];
-  if (breakEven_(p) !== null) return miss;
-  const st = econStore_();
-  if (st.ok) return [econCosts_().bad.some(n => norm_(n) === norm_(p.name)) ? 'تكلفة صح (أقل من السعر) في تاب ' + ECON.TAB : 'المنتج في تاب ' + ECON.TAB];
-  if (p.price === null) miss.push('السعر');
-  if (p.cost === null) miss.push('التكلفة (تاب ' + ECON.TAB + ')');
-  if (p.shipping === null && cfgNum_('costs.shipping') === null) miss.push('الشحن');
-  if (st.why && !/تاب|costs\.shipping/.test(st.why)) miss.push(st.why.replace(/^ناقص: /, ''));
-  return miss;
-}
 
 /* ======== 00_profile.gs ======== */
 /* Chance Cosmetics profile (preliminary). */
 /*
- * Seeds empty tabs once at setup. After that the Settings / Accounts / Products / Benchmarks tabs
+ * Seeds empty tabs once at setup. After that the Settings / Accounts / Products tabs
  * are the source of truth. Never put tokens here.
- * OPEN (to fill later): store domain, account purposes, costs, confirm/delivery rates, benchmarks.
+ * OPEN (to fill later): store domain, account purposes, costs, confirm/delivery rates.
  */
 const PROFILE = {
   settings: {
@@ -268,8 +255,7 @@ const PROFILE = {
     ['TIKTOK', '7433928103325794321', 'TikTok', '', true, '']
   ],
   // Products are added automatically from the stock sheet (Shopify title + handle + price).
-  products: [],
-  benchmarks: []
+  products: []
 };
 
 /* ======== 01_core.gs ======== */
@@ -1440,9 +1426,6 @@ function syncOrders_(full) {
  */
 const DAILY_HEADERS = ['Date', 'Platform', 'Product', 'Spend', 'Spend not exact', 'Impressions', 'Link clicks',
   'Pixel purchases', 'Orders', 'Cancelled', 'Revenue'];
-const BENCH_HEADERS = ['Metric', 'Platform', 'Low (weak)', 'Typical', 'Good (strong)', 'Better', 'Source', 'Source date', 'Confidence', 'Note'];
-const TESTS_HEADERS = ['Test ID', 'Product', 'Angle', 'Hook', 'Format', 'Creator', 'Landing page', 'Budget', 'Structure',
-  'Kill rule', 'Scale rule', 'Status', 'Spend', 'Pixel purchases', 'Orders', 'CPA', 'Signal', 'Notes'];
 const INTRA_HEADERS = ['Date', 'Slot', 'Platform', 'Spend', 'Orders', 'CPP', 'Revenue'];
 
 /* The tax on the ad spend (costs.ad_tax_pct): 0 since 1.101.0, so every number is on the spend as Ads Manager shows it. */
@@ -1535,67 +1518,10 @@ function summarize_(rows, from, to) {
   });
   return out;
 }
-function aov_(t) { return t.orders > 0 ? round2_(t.revenue / t.orders) : ''; }
-function roas_(t) { return t.spend > 0 ? round2_(t.revenue / t.spend) : ''; }
 function cpp_(t) { return t.orders > 0 ? round2_(t.spend * (1 + taxRate_()) / t.orders) : ''; }
 
-function signal_(be, t) {
-  if (be === null) return 'ناقص';
-  if (be <= 0) return 'خسران حتى من غير إعلانات';
-  const spendTax = t.spend * (1 + taxRate_());
-  if (t.orders === 0) return spendTax >= (cfgNum_('rules.kill_spend_x_be') || 2) * be ? 'Kill?' : (t.spend > 0 ? 'Wait' : '');
-  const cpa = spendTax / t.orders;
-  if (cpa <= be) return t.orders >= (cfgNum_('rules.winner_min_orders') || 5) ? 'Winner' : 'OK';
-  return cpa > be * (cfgNum_('rules.over_x_be') || 1.2) ? 'Over' : 'Watch';
-}
-
-/* Product rows for a period: real products first (by spend), then MULTI, unmapped, unknown product. */
-function productTable_(sum) {
-  const special = [APP.MULTI, APP.UNMAPPED, APP.UNKNOWN_PRODUCT], prods = products_();
-  const names = Object.keys(sum.byProduct).filter(n => special.indexOf(n) < 0)
-    .sort((a, b) => sum.byProduct[b].spend - sum.byProduct[a].spend);
-  prods.forEach(p => { if (names.indexOf(p.name) < 0 && sum.byProduct[p.name]) names.push(p.name); });
-  const rows = names.map(n => {
-    const t = sum.byProduct[n], p = prods.find(x => x.name === n), be = breakEven_(p), miss = missingFor_(p);
-    return [n, round2_(t.spend), round2_(t.notExact), t.orders, t.cancelled, cpp_(t), be === null ? '' : round2_(be),
-      signal_(be, t), miss.length ? 'ناقص: ' + miss.join('، ') : ''];
-  });
-  special.forEach(n => {
-    const t = sum.byProduct[n];
-    if (t && (t.spend > 0 || t.orders > 0)) rows.push([n, round2_(t.spend), round2_(t.notExact), t.orders, t.cancelled, '', '', '', '']);
-  });
-  return rows;
-}
-const PRODUCT_TABLE_HEADERS = ['المنتج', 'الصرف', 'منه مش متأكد', 'الأوردرات', 'ملغي', 'تكلفة الأوردر (CPP)',
-  'نقطة التعادل', 'الإشارة', 'ملاحظة'];
-
 /*
- * Writes blocks [{title, headers, rows}] starting at row `start`, in place (never cleared first, so the tab never
- * shows empty), then clears what's left below. Nothing is written when the blocks are the same as last time.
- */
-function writeBlocks_(sh, start, blocks, width) {
-  const vals = [], bg = [], fw = [], fc = [], heads = [];
-  const pad = x => { const a = x.slice(0, width); while (a.length < width) a.push(''); return a; };
-  const line = (v, b, w, c) => { vals.push(pad(v)); bg.push(new Array(width).fill(b)); fw.push(new Array(width).fill(w)); fc.push(new Array(width).fill(c)); };
-  blocks.forEach(b => {
-    line([b.title], '#1f2937', 'bold', '#ffffff');
-    if (b.headers) { heads.push(vals.length); line(b.headers, '#fff200', 'bold', '#000000'); }
-    b.rows.forEach(r => line(r, null, 'normal', '#000000'));
-    line([], null, 'normal', '#000000');
-  });
-  const end = start + vals.length, last = sh.getLastRow(), props = PropertiesService.getDocumentProperties();
-  const key = 'BH_' + sh.getName() + '|' + start, hash = sha_(width + '|' + JSON.stringify(vals));
-  if (props.getProperty(key) === hash && last < end && vals.length && String(sh.getRange(start, 1).getValue()) === String(vals[0][0])) return end;
-  if (end > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), end - sh.getMaxRows());
-  if (vals.length) sh.getRange(start, 1, vals.length, width).setValues(vals).setBackgrounds(bg).setFontWeights(fw).setFontColors(fc);
-  heads.forEach(h => sh.getRange(start + h, 1, 1, width).setWrap(true));
-  if (last >= end) sh.getRange(end, 1, last - end + 1, Math.max(width, sh.getLastColumn())).clearContent().setBackground(null).setFontWeight('normal').setFontColor('#000000');
-  props.setProperty(key, hash);
-  return end;
-}
-
-/*
- * Like writeBlocks_, but side by side from column A, one empty column between blocks, each as wide as its headers.
+ * Blocks side by side from column A, one empty column between blocks, each as wide as its headers.
  * The title is merged over its block. Returns the first column of each block, the width, and the row after the tallest.
  */
 function writeSideBlocks_(sh, start, blocks) {
@@ -1630,24 +1556,6 @@ function writeSideBlocks_(sh, start, blocks) {
   sh.setRowHeight(start, 44); // a merged title doesn't grow its row by itself: room for 2 lines
   props.setProperty(key, hash);
   return out;
-}
-
-function checksRows_(from, to) {
-  const acc = ss_().getSheetByName(APP.T.ACC_RAW), ads = rawRows_(APP.T.ADS, ADS_HEADERS.length);
-  const adSum = {}, accSum = {};
-  ads.forEach(a => { const d = asKey_(a[0]); if (d >= from && d <= to) adSum[a[1]] = (adSum[a[1]] || 0) + num_(a[10]); });
-  if (acc) rawRows_(APP.T.ACC_RAW, ACC_HEADERS.length).forEach(a => { const d = asKey_(a[0]); if (d >= from && d <= to) accSum[a[1]] = (accSum[a[1]] || 0) + num_(a[4]); });
-  const rows = Object.keys(Object.assign({}, adSum, accSum)).map(p => {
-    const diff = round2_((accSum[p] || 0) - (adSum[p] || 0));
-    return [p + ': صرف الإعلانات / صرف الحساب', round2_(adSum[p] || 0), round2_(accSum[p] || 0),
-      Math.abs(diff) <= 1 ? '✅ مطابق' : '⚠️ فرق ' + diff + ' (ميتا ممكن تتأخر دقايق بين المستويين)'];
-  });
-  const sum = summarize_(dailyRows_(), from, to), cov = sum.total.spend ? (sum.total.spend - sum.total.notExact) / sum.total.spend : 1;
-  rows.unshift(['الصرف المربوط بدليل أكيد', round2_(sum.total.spend - sum.total.notExact), round2_(sum.total.spend),
-    cov >= 0.999 ? '✅ ١٠٠٪' : (cov >= 0.9 ? '⚠️ ' : '❌ ') + Math.round(cov * 1000) / 10 + '% — راجع تاب ' + APP.T.ADMAP]);
-  const slugs = PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS');
-  if (slugs) rows.push(['صفحات منتجات مش متسجلة في تاب Products', slugs, '', '❌ سجّلها عشان صرفها يتربط']);
-  return rows;
 }
 
 /*
@@ -1690,19 +1598,6 @@ function periodEdit_(sh, a1) {
   if (a1 === 'B2' || a1 === 'B3') { sh.getRange(PERIOD.CELL).setValue(PERIOD.FIXED); return true; }
   return a1 === PERIOD.CELL;
 }
-function writePerf_() {
-  const sh = ensureTab_(APP.T.PERF);
-  sh.getRange('A1:A3').setValues([['أداء المنتجات — اختار الفترة'], ['من'], ['إلى']]);
-  sh.getRange('B2:B3').setNumberFormat('@').setBackground('#fff2cc');
-  const p = periodFromCells_(sh), rows = dailyRows_(), sum = summarize_(rows, p.from, p.to);
-  const byPlat = Object.keys(sum.byPlatform).sort().map(k => { const t = sum.byPlatform[k]; return [k, round2_(t.spend), t.orders, cpp_(t), t.pixel]; });
-  writeBlocks_(sh, 5, [
-    { title: 'المنتجات من ' + p.from + ' لـ ' + p.to, headers: PRODUCT_TABLE_HEADERS, rows: productTable_(sum) },
-    { title: 'المنصات', headers: ['المنصة', 'الصرف', 'الأوردرات', 'تكلفة الأوردر (CPP)', 'مشتريات البيكسل'], rows: byPlat },
-    { title: 'فحص الأرقام', headers: ['البند', 'القيمة', 'من', 'الحالة'], rows: checksRows_(p.from, p.to) }
-  ], 9);
-}
-
 function writeHealth_() {
   const sh = ensureTab_(APP.T.HEALTH);
   const am = ss_().getSheetByName(APP.T.ADMAP), st = { '❌': 0, '⚠️': 0, '✅': 0 };
@@ -1715,7 +1610,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['التابات التقيلة (Product Performance والمنتجات وتوب 100 وتعادل الحسابات، كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
 }
 
@@ -1750,35 +1645,12 @@ function intraSlot_(v) {
   return (h === 0 ? 24 : h) + ':00';
 }
 
-/* Tests: spend and pixel purchases of every ad whose campaign/ad set/ad name contains the Test ID as a whole token. */
-function writeTests_() {
-  const sh = ensureTab_(APP.T.TESTS, TESTS_HEADERS);
-  if (sh.getLastRow() < 2) return;
-  if (String(sh.getRange(1, 16).getValue()) !== TESTS_HEADERS[15]) sh.getRange(1, 16).setValue(TESTS_HEADERS[15]); // was "CPA + tax"
-  const tests = sh.getRange(2, 1, sh.getLastRow() - 1, TESTS_HEADERS.length).getValues();
-  const ads = rawRows_(APP.T.ADS, ADS_HEADERS.length).map(a => ({ text: norm_([a[5], a[7], a[9]].join(' ')), id: String(a[8]), spend: num_(a[10]), pixel: num_(a[13]) }));
-  const orders = ss_().getSheetByName(APP.T.ORDERS) ? rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length) : [];
-  const prods = products_();
-  tests.forEach(t => {
-    const id = norm_(t[0]);
-    if (!id) return;
-    const mine = ads.filter(a => hasToken_(a.text, id)), ids = new Set(mine.map(a => a.id));
-    const spend = mine.reduce((s, a) => s + a.spend, 0), pixel = mine.reduce((s, a) => s + a.pixel, 0);
-    const ord = orders.filter(o => o[14] && ids.has(String(o[14]))).length;
-    const be = breakEven_(prods.find(p => p.name === String(t[1]).trim()));
-    t[12] = round2_(spend); t[13] = pixel; t[14] = ord;
-    t[15] = ord ? round2_(spend * (1 + taxRate_()) / ord) : '';
-    t[16] = signal_(be, { spend: spend, orders: ord });
-  });
-  sh.getRange(2, 1, tests.length, TESTS_HEADERS.length).setValues(tests);
-}
-
 /*
  * opt.quick (the ⚡ button): Daily Log of the last 3 days + Today, nothing else.
  * Default (every 15 minutes): + Closing, Health and the catalog tab.
  * opt.full: the whole Daily Log again (daily run, after a backfill, or when the Ad Map changed in this run),
- * otherwise only its last 3 days. opt.slow: + the heavy period tabs (Product Performance, Tests, المنتجات,
- * تعادل الحسابات, توب 100), once a day and from the 📦 menu button.
+ * otherwise only its last 3 days. opt.slow: + the heavy period tab (توب 100), once a day and from the 📦 menu button.
+ * (Product Performance, Tests, المنتجات and تعادل الحسابات aren't drawn since 1.108.0: nothing read them.)
  */
 function rebuildViews_(opt) {
   if (!opt || typeof opt !== 'object') opt = { slow: !!opt };
@@ -1789,7 +1661,7 @@ function rebuildViews_(opt) {
   time_('Today', () => writeToday_());
   if (opt.quick) return;
   writeClosing_(); writeHealth_();
-  if (opt.slow) { writePerf_(); writeTests_(); PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now())); }
+  if (opt.slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
   EXT.views.forEach(f => { try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); } });
 }
 /* The heavy period tabs: once a day, in the first update after 1 AM (after the daily sync re-read the orders), if time is left. */
@@ -1803,7 +1675,6 @@ function slowViewsDue_() {
 function onEdit(e) {
   try {
     const sh = e.range.getSheet(), n = sh.getName(), a1 = e.range.getA1Notation();
-    if (n === APP.T.PERF && periodEdit_(sh, a1)) writePerf_();
     EXT.edit.forEach(f => f(n, a1, e));
   } catch (err) { console.log('onEdit: ' + err); }
 }
@@ -1894,12 +1765,10 @@ function setupAll() {
       seedTab_(acc, (typeof PROFILE !== 'undefined' && PROFILE.accounts) || [], 6);
       const pr = ensureTab_(APP.T.PRODUCTS, PRODUCT_HEADERS);
       seedTab_(pr, (typeof PROFILE !== 'undefined' && PROFILE.products) || [], PRODUCT_HEADERS.length);
-      const bn = ensureTab_(APP.T.BENCH, BENCH_HEADERS);
-      seedTab_(bn, (typeof PROFILE !== 'undefined' && PROFILE.benchmarks) || [], BENCH_HEADERS.length);
 
       ensureTab_(APP.T.ADMAP, ADMAP_HEADERS); ensureTab_(APP.T.ADS, ADS_HEADERS); ensureTab_(APP.T.ACC_RAW, ACC_HEADERS);
       ensureTab_(APP.T.ORDERS, ORDERS_HEADERS); ensureTab_(APP.T.DAILY, DAILY_HEADERS); ensureTab_(APP.T.INTRA, INTRA_HEADERS);
-      ensureTab_(APP.T.TESTS, TESTS_HEADERS); ensureTab_(APP.T.TODAY); ensureTab_(APP.T.PERF); ensureTab_(APP.T.CLOSING); ensureTab_(APP.T.HEALTH);
+      ensureTab_(APP.T.TODAY); ensureTab_(APP.T.CLOSING); ensureTab_(APP.T.HEALTH); // no Tests, Product Performance, Benchmarks (1.108.0)
       [APP.T.ADS, APP.T.ACC_RAW, APP.T.ORDERS, APP.T.DAILY].forEach(n => tab_(n).hideSheet());
       EXT.setup.forEach(f => f());
       resetCaches_();
@@ -2376,77 +2245,10 @@ function productNameOf_(title) {
   return p ? p.name : String(title).trim();
 }
 
-/* ---------- Tab: المنتجات ---------- */
-/* A product's break-even ROAS for a cell (never under be.min_roas), '' when there are no costs or it loses with no ads. */
-function beRoasCell_(p) { const v = beRoasOf_(p); return v === null ? '' : round2_(v); }
-const XP_HEADERS = ['شغال', 'المنتج', 'الستوك', 'الستوك يكفي كام يوم', 'قطع اتباعت', 'أوردرات فيها المنتج', 'الصرف',
-  'منه مش متأكد', 'أوردرات (المنتج أول قطعة)', 'تكلفة الأوردر (CPP)', 'المبيعات', 'Shopify ROAS', 'AOV',
-  'نقطة التعادل', 'تعادل ROAS', 'الإشارة', 'إعلانات Meta شغالة', 'ملاحظة'];
-
-function writeProductsTab_() {
-  const sh = ensureTab_(X.PRODUCTS);
-  sh.getRange('A1:A3').setValues([['المنتجات — من الأكتر مبيعًا للأقل'], ['من'], ['إلى']]);
-  sh.getRange('A1').setFontWeight('bold').setFontSize(13);
-  sh.getRange('B2:B3').setNumberFormat('@').setBackground('#fff2cc');
-  const p = periodFromCells_(sh), today = todayKey_(), week = shiftKey_(today, -6);
-  const daily = dailyRows_(), sum = summarize_(daily, p.from, p.to), tkRecent = {};
-  daily.forEach(r => { if (r[1] === 'TIKTOK' && r[0] >= shiftKey_(today, -1) && num_(r[3]) > 0) tkRecent[r[2]] = true; });
-  const stock0 = stockByName_(), stockOf = stock0.by, active = activeMap_(), prods = products_(), lowDays = cfgNum_('stock.low_days') || 7;
-
-  // Units and orders per product from Orders Raw.
-  const units = {}, ordersWith = {}, units7 = {};
-  const osh = ss_().getSheetByName(APP.T.ORDERS);
-  if (osh) rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length).forEach(o => {
-    const d = asKey_(o[2]);
-    if (!d || !orderKept_(o)) return; // like توب 100: cancelled and returned orders aren't sales
-    const seen = new Set();
-    lineItems_(o[6]).forEach(li => {
-      const n = productNameOf_(li.title);
-      if (d >= p.from && d <= p.to) { units[n] = (units[n] || 0) + li.qty; if (!seen.has(n)) { ordersWith[n] = (ordersWith[n] || 0) + 1; seen.add(n); } }
-      if (d >= week && d <= today) units7[n] = (units7[n] || 0) + li.qty;
-    });
-  });
-
-  const special = [APP.MULTI, APP.UNMAPPED, APP.UNKNOWN_PRODUCT];
-  // Spend on a name that's no product (CATALOG, a page or category named in the Campaign Map): at the bottom, like MULTI.
-  Object.keys(sum.byProduct).forEach(n => { if (special.indexOf(n) < 0 && !prods.some(x => x.name === n) && stockOf[n] === undefined && !units[n]) special.push(n); });
-  const names = new Set(prods.map(x => x.name).concat(Object.keys(units), Object.keys(stockOf),
-    Object.keys(sum.byProduct).filter(n => special.indexOf(n) < 0)));
-  const z = { spend: 0, notExact: 0, orders: 0, revenue: 0 };
-  const rows = Array.from(names).filter(n => special.indexOf(n) < 0).map(n => {
-    const t = sum.byProduct[n] || z, pr = prods.find(x => x.name === n), be = breakEven_(pr), miss = missingFor_(pr);
-    const running = (active[n] || 0) > 0 || !!tkRecent[n];
-    const stock = stockOf[n] === undefined ? '' : stockOf[n], perDay = (units7[n] || 0) / 7;
-    let days = '';
-    if (stock !== '') days = stock <= 0 ? 'نفد' : perDay > 0 ? Math.floor(stock / perDay) : '—';
-    const notes = [];
-    if (stock === '') notes.push('مش لاقي ستوك');
-    else if (days === 'نفد') notes.push('⛔ الستوك خلص');
-    else if (typeof days === 'number' && days < lowDays) notes.push('⚠️ الستوك قليل');
-    if (running && stock !== '' && stock <= 0) notes.push('إعلان شغال على منتج خلص');
-    if (miss.length) notes.push('ناقص: ' + miss.join('، '));
-    return [running ? '✅' : '', n, stock, days, units[n] || 0, ordersWith[n] || 0, round2_(t.spend), round2_(t.notExact), t.orders,
-      cpp_(t), round2_(t.revenue), roas_(t), aov_(t), be === null ? '' : round2_(be), beRoasCell_(pr), signal_(be, t), active[n] || '', notes.join(' — ')];
-  }).sort((a, b) => (b[4] - a[4]) || (b[6] - a[6]));
-  special.forEach(n => {
-    const t = sum.byProduct[n];
-    if (t && (t.spend > 0 || t.orders > 0)) rows.push([(active[n] || 0) > 0 ? '✅' : '', n, '', '', '', '', round2_(t.spend), round2_(t.notExact),
-      t.orders, '', round2_(t.revenue), '', '', '', '', '', active[n] || '', '']);
-  });
-  sh.getRange('C2:D3').setValues([['الستوك', stock0.status],
-    ['الإعلانات الشغالة', getStatus_('ACTIVE')]]);
-  writeBlocks_(sh, 5, [{ title: 'المنتجات من ' + p.from + ' لـ ' + p.to + ' (✅ = عليه إعلان شغال دلوقتي)', headers: XP_HEADERS, rows: rows }], XP_HEADERS.length);
-  const n = Math.max(rows.length, 1), colA = sh.getRange(7, 1, n, 1), colD = sh.getRange(7, 4, n, 1);
-  sh.setConditionalFormatRules([
-    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('✅').setBackground('#b7e1cd').setRanges([colA]).build(),
-    SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('نفد').setBackground('#f4c7c3').setRanges([colD]).build(),
-    SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(lowDays).setBackground('#fff4ce').setRanges([colD]).build()
-  ]);
-  sh.setFrozenRows(6);
-}
+/* The tab "المنتجات" (writeProductsTab_) isn't drawn since 1.108.0: nothing read it. */
 
 /* ======== 13_accounts_be.gs ======== */
-/* ---------- Tab: تعادل الحسابات ---------- */
+/* ---------- The store's break-even ROAS (be.roas). The tab "تعادل الحسابات" isn't drawn since 1.108.0. ---------- */
 /* EXT.live: be.roas تلقائي = the store's break-even of its last 3 months, written in Settings when it changes. */
 function syncBeRoasCell_() {
   if (beRoasFixed_()) return;
@@ -2463,7 +2265,7 @@ function beRoas_(aov) {
   return x;
 }
 /*
- * The store's break-even ROAS before the floor (be.roas, for Actions, Analysis and this tab; never a campaign's), after the
+ * The store's break-even ROAS before the floor (be.roas, for Actions and Analysis; never a campaign's), after the
  * fixed costs (econStoreQ_; pre = before them):
  * be.roas_mode ثابت = be.roas as typed; تلقائي = the store's orders of the last 3 closed months (econStoreQ_, the same steps
  * as a campaign's), written into be.roas by syncBeRoasCell_. Without the cost tab: the costs in Settings, else be.roas.
@@ -2487,107 +2289,6 @@ function beRoasRaw_(aov) {
   const profit = c * (d * aov * (1 - cogs) - ship - other);
   if (profit <= 0) return { v: null, src: 'خسران حتى من غير إعلانات بالتكاليف دي' };
   return { v: round2_(aov * (1 + taxRate_()) / profit), src: 'محسوبة من التكاليف ومتوسط الأوردر' };
-}
-
-function writeAccountsBE_() {
-  const sh = ensureTab_(X.ACC_BE);
-  sh.getRange('A1:A2').setValues([['تعادل كل حساب يوم بيوم'], ['الشهر (yyyy-MM)']]);
-  sh.getRange('A1').setFontWeight('bold').setFontSize(13);
-  sh.getRange('B2').setNumberFormat('@').setBackground('#fff2cc');
-  let month = String(sh.getRange('B2').getDisplayValue() || '').trim();
-  if (!/^\d{4}-\d{2}$/.test(month)) { month = todayKey_().slice(0, 7); sh.getRange('B2').setValue(month); }
-  const pm = month.split('-').map(Number), days = new Date(Date.UTC(pm[0], pm[1], 0)).getUTCDate();
-  const from = month + '-01', to = month + '-' + String(days).padStart(2, '0'), tax = taxRate_();
-
-  // Accounts: Accounts tab + anything that spent.
-  const accs = new Map();
-  accounts_().forEach(a => accs.set(a.platform + '|' + a.id, { key: a.platform + '|' + a.id, platform: a.platform, name: a.name || a.id, purpose: a.purpose,
-    msg: a.platform === 'META' && isMsgAccount_(a.id) }));
-  const cell = {}, add = (k, d, f, v) => { const c = cell[k + '|' + d] = cell[k + '|' + d] || { spend: 0, pixel: 0, pval: 0, orders: 0, revenue: 0 }; c[f] += v; };
-  rawRows_(APP.T.ADS, ADS_HEADERS.length).forEach(a => {
-    const d = asKey_(a[0]);
-    if (d < from || d > to) return;
-    const k = a[1] + '|' + String(a[2]);
-    if (!accs.has(k)) accs.set(k, { key: k, platform: a[1], name: a[3] || a[2], purpose: '' });
-    add(k, d, 'spend', num_(a[10])); add(k, d, 'pixel', num_(a[13])); add(k, d, 'pval', num_(a[14]));
-  });
-  // Orders → account: Ad ID in UTM (exact) → Ad Map account; else the only account of that platform; else "مش معروف الحساب".
-  const adAcc = {}, am = ss_().getSheetByName(APP.T.ADMAP);
-  if (am) rawRows_(APP.T.ADMAP, ADMAP_HEADERS.length).forEach(r => { if (r[AM.ID]) adAcc[String(r[AM.ID])] = r[AM.PLAT] + '|' + String(r[AM.ACC]); });
-  const byPlat = {};
-  accs.forEach(a => { (byPlat[a.platform] = byPlat[a.platform] || []).push(a.key); });
-  let storeOrders = 0, storeRev = 0, attributed = 0;
-  const osh = ss_().getSheetByName(APP.T.ORDERS);
-  if (osh) rawRows_(APP.T.ORDERS, ORDERS_HEADERS.length).forEach(o => {
-    const d = asKey_(o[2]);
-    if (d < from || d > to) return;
-    storeOrders++; storeRev += num_(o[7]);
-    let k = o[14] ? adAcc[String(o[14])] : '';
-    if (!k && byPlat[o[3]] && byPlat[o[3]].length === 1) k = byPlat[o[3]][0];
-    if (!k && (o[3] === 'META' || o[3] === 'TIKTOK')) k = o[3] + '|?';
-    if (!k) return;
-    if (!accs.has(k)) accs.set(k, { key: k, platform: o[3], name: o[3] + ' — مش معروف الحساب', purpose: '' });
-    attributed++;
-    add(k, d, 'orders', 1); add(k, d, 'revenue', num_(o[7]));
-  });
-
-  const tot = (k, a, b) => {
-    const t = { spend: 0, pixel: 0, pval: 0, orders: 0, revenue: 0 };
-    for (let d = a; d <= b; d++) {
-      const c = cell[k + '|' + month + '-' + String(d).padStart(2, '0')];
-      if (c) Object.keys(t).forEach(f => { t[f] += c[f]; });
-    }
-    return t;
-  };
-  const be = beRoas_(storeOrders ? storeRev / storeOrders : 0);
-  const line = (label, t, useReal, msg) => {
-    const pr = t.spend ? round2_(t.pval / t.spend) : '', rr = t.spend ? round2_(t.revenue / t.spend) : '';
-    const roas = useReal ? rr : pr;
-    let status = '';
-    if (msg) return [label, round2_(t.spend), round2_(t.spend * (1 + tax)), t.pixel, pr, t.orders, round2_(t.revenue), rr,
-      t.orders ? round2_(t.revenue / t.orders) : '', t.orders ? round2_(t.spend * (1 + tax) / t.orders) : '', be.v === null ? '' : be.v,
-      t.spend > 0 ? MSG_TAG + ' (مش بيتحكم عليه بالتعادل)' : ''];
-    if (t.spend > 0) status = be.v === null ? 'ناقص نقطة التعادل' : roas === '' ? '' :
-      roas >= be.v ? '✅ فوق التعادل' : roas >= be.v * 0.8 ? '⚠️ قريب من التعادل' : '🔻 تحت التعادل';
-    if (status && !useReal) status += ' (بيكسل)';
-    return [label, round2_(t.spend), round2_(t.spend * (1 + tax)), t.pixel, pr, t.orders, round2_(t.revenue), rr,
-      t.orders ? round2_(t.revenue / t.orders) : '', t.orders ? round2_(t.spend * (1 + tax) / t.orders) : '', be.v === null ? '' : be.v, status];
-  };
-  const H = ['اليوم', 'الصرف', tax ? 'الصرف + الضريبة' : 'الصرف (مفيش ضريبة)', 'مشتريات البيكسل', 'Meta ROAS', 'أوردرات الموقع (UTM)', 'مبيعات (UTM)',
-    'Shopify ROAS', 'AOV', tax ? 'تكلفة الأوردر + الضريبة' : 'تكلفة الأوردر (CPP)', 'نقطة التعادل ROAS', 'الحالة'];
-  const list = Array.from(accs.values()).sort((a, b) => tot(b.key, 1, days).spend - tot(a.key, 1, days).spend);
-  const summary = list.map(a => {
-    const t = tot(a.key, 1, days);
-    return line(a.name + (a.purpose ? ' — ' + a.purpose : '') + (a.msg ? ' 💬' : ''), t, t.orders > 0, a.msg);
-  });
-  const all = { spend: 0, pixel: 0, pval: 0, orders: storeOrders, revenue: storeRev };
-  list.forEach(a => { const t = tot(a.key, 1, days); all.spend += t.spend; all.pixel += t.pixel; all.pval += t.pval; });
-  summary.push(line('المتجر كله (كل الأوردرات)', all, true));
-  const blocks = [
-    { title: 'نقطة التعادل: ' + (be.v === null ? '—' : be.v) + '  (' + be.src + ')  |  أوردرات الشهر المربوطة بحساب: ' + attributed + ' من ' + storeOrders +
-      (storeOrders ? ' (' + Math.round(attributed / storeOrders * 100) + '%)' : ''), headers: null, rows: [] },
-    { title: 'ملخص الشهر لكل حساب', headers: ['الحساب'].concat(H.slice(1)), rows: summary }
-  ];
-  const weeks = [[1, 7], [8, 14], [15, 21], [22, 28], [29, days]];
-  list.forEach(a => {
-    if (tot(a.key, 1, days).spend <= 0 && tot(a.key, 1, days).orders <= 0) return;
-    const useReal = tot(a.key, 1, days).orders > 0, rows = [];
-    weeks.forEach((w, i) => {
-      if (w[0] > days) return;
-      for (let d = w[0]; d <= w[1]; d++) rows.push(line(month + '-' + String(d).padStart(2, '0'), tot(a.key, d, d), useReal, a.msg));
-      rows.push(line('إجمالي الأسبوع ' + (i + 1), tot(a.key, w[0], w[1]), useReal, a.msg));
-    });
-    rows.push(line('إجمالي الشهر', tot(a.key, 1, days), useReal, a.msg));
-    blocks.push({ title: a.name + (a.msg ? ' — ' + MSG_TAG + ' بس: أوردرات الشات مش متتبعة، فمش بيتحكم عليه بالتعادل'
-      : useReal ? '' : ' — مفيش أوردرات مربوطة بالحساب ده لسه، الحالة من البيكسل'), headers: H, rows: rows });
-  });
-  writeBlocks_(sh, 4, blocks, H.length);
-  const lr = Math.max(sh.getLastRow() - 3, 1), stCol = sh.getRange(4, 12, lr, 1);
-  sh.setConditionalFormatRules([
-    SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('✅').setBackground('#e6f4ea').setRanges([stCol]).build(),
-    SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('⚠️').setBackground('#fff4ce').setRanges([stCol]).build(),
-    SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('🔻').setBackground('#fce8e6').setRanges([stCol]).build()
-  ]);
 }
 
 /* ======== 15_catalog.gs ======== */
@@ -11714,7 +11415,7 @@ function msgTopic_(camp, set, ad) {
 /* ======== 43_unit_econ.gs ======== */
 /*
  * What one order really leaves before ads, for the break-even of every campaign, ad set and ad (Meta Campaigns), of every
- * product (Products, المنتجات, Product Performance) and of the store (Actions, Analysis, تعادل الحسابات): the owner's way,
+ * product (Products, Top 100) and of the store (Actions, Analysis): the owner's way,
  * the same as his limits sheet (شيت حدود الإعلانات, tab «تجربة») and his report «ديسمبر لحد 8: كسبنا كام وخسرنا فين».
  * Before ads, and then after the fixed costs (salaries, rent):
  *
@@ -12255,7 +11956,7 @@ function econCampTarget_(plat, camp, acc) {
 }
 
 /*
- * A product's break-even (Products, المنتجات, Product Performance, and a row without orders to go by): {value (a placed
+ * A product's break-even (Products, and a row without orders to go by): {value (a placed
  * order's), contrib (the most it may cost, before be.min_roas), est (its cost is a guess), parts}, or null. The orders of it
  * alone in the last closed month (ECON.REF_MIN or more: the owner's main number), else its price + the customer's shipping
  * fee and its cost, with the delivery rate of the cost tab (ECON.MIN_PRODUCT_ORDERS orders or more there) or the store's,
@@ -12562,8 +12263,6 @@ function todayChecklist_(g, r) {
  *  - Stock: live from the Shopify app (31_shopify_stock.gs), else the Shopify Flow stock tab, else the one-time snapshot.
  *  - Orders: from the Shopify app (32_shopify_orders.gs, called by syncOrders_), the Flow sheet only until the app's first read ends.
  *  - Products tab auto-filled from the Flow stock sheet (title + handle + price) only while the app has no stock.
- *  - "المنتجات": products from best seller to least, live stock, running ✅, key numbers.
- *  - "تعادل الحسابات": each ad account day by day vs break-even, to see where the month drops.
  *  - "توب 100": best sellers, highest ROAS, most stock, selling without ads and dead stock (22_top.gs).
  *  - "المحافظات": orders, cancellation, delivery and return by governorate (25_governorates.gs).
  *  - Today: what's left in each Meta ad account, read every 15 minutes (26_balances.gs).
@@ -12571,13 +12270,15 @@ function todayChecklist_(g, r) {
  *  - "Meta Campaigns": every campaign → its ad sets → its ads, judged on Shopify ROAS (34_meta_camps.gs).
  *  - Running ✅ = the product has at least one ACTIVE Meta ad now (or TikTok spend today/yesterday).
  * Read-only on Meta and Shopify.
+ * Since 1.108.0 the tabs nothing read aren't drawn any more: "المنتجات", "تعادل الحسابات" (and in the engine Product
+ * Performance, Tests, Benchmarks); "TikTok Data" only while TikTok isn't connected by its API and reads a tab.
  */
 
 function chanceSetup_() {
-  ensureTab_(X.PRODUCTS); ensureCostTab_(); ensureTab_(X.ACC_BE); ensureTab_(X.CATALOG); ensureTab_(X.FUNNEL); ensureTab_(X.ACTUAL); ensureTab_(X.TOP); ensureTab_(X.GOV);
+  ensureCostTab_(); ensureTab_(X.CATALOG); ensureTab_(X.FUNNEL); ensureTab_(X.ACTUAL); ensureTab_(X.TOP); ensureTab_(X.GOV);
   const tk = ['date', 'account_id', 'campaign', 'adgroup', 'ad_id', 'ad', 'spend', 'impressions', 'clicks', 'purchases', 'landing']
     .map(k => cfgStr_('tiktok.col.' + k)).filter(Boolean);
-  ensureTab_(cfgStr_('tiktok.tab') || 'TikTok Data', tk);
+  if (!tiktokToken_() && /^(connector_tab|csv_tab)$/.test(cfgStr_('tiktok.method'))) ensureTab_(cfgStr_('tiktok.tab') || 'TikTok Data', tk);
 }
 function chanceLive_() {
   STOCK_ = null;
@@ -12596,15 +12297,13 @@ function chanceViews_(slow) {
   writeCatalogTab_(); writeGovTab_(); writeCampaignMap_();
   if (!slow) return;
   const bad = [];
-  [[X.PRODUCTS, () => writeProductsTab_()], [X.ACC_BE, () => writeAccountsBE_()], [X.TOP, () => writeTopTab_()]].forEach(x => {
+  [[X.TOP, () => writeTopTab_()]].forEach(x => {
     try { x[1](); } catch (e) { bad.push(x[0] + ': ' + errText_(e)); console.error(x[0] + ': ' + errText_(e)); }
   });
-  setStatus_('DAILY_TABS', bad.length ? '✗ ' + bad.join(' — ') : '✓ اتبنوا على الفترة اللي في B4 والستوك: ' + stockByName_().status);
+  setStatus_('DAILY_TABS', bad.length ? '✗ ' + bad.join(' — ') : '✓ اتبنى على الفترة اللي في B4 والستوك: ' + stockByName_().status);
 }
 function chanceEdit_(name, a1) {
   const sh = () => ss_().getSheetByName(name);
-  if (name === X.PRODUCTS && periodEdit_(sh(), a1)) writeProductsTab_();
-  if (name === X.ACC_BE && a1 === 'B2') writeAccountsBE_();
   if (name === X.TOP && periodEdit_(sh(), a1)) writeTopTab_();
   if (name === X.GOV && periodEdit_(sh(), a1)) writeGovTab_();
 }
@@ -12612,8 +12311,8 @@ function refreshProductsNow() {
   try {
     resetCaches_(); syncShopifyStock_(true); syncCostTab_(true); chanceLive_();
     withLock_(() => { rebuildViews_({ full: true, slow: true }); });
-    alert_('اتحدثت المنتجات والستوك ✅\nالستوك: ' + stockByName_().status + '\nالإعلانات الشغالة: ' + getStatus_('ACTIVE'));
-    ss_().setActiveSheet(tab_(X.PRODUCTS));
+    alert_('اتحدث الستوك وتوب 100 ✅\nالستوك: ' + stockByName_().status + '\nالإعلانات الشغالة: ' + getStatus_('ACTIVE'));
+    ss_().setActiveSheet(tab_(X.TOP));
   } catch (e) { alert_('التحديث ماكملش:\n' + errText_(e)); }
 }
 
@@ -12628,6 +12327,6 @@ const EXT = {
   live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
     () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
   today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
-  menu: [['📦 تحديث المنتجات والستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
+  menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]
 };
