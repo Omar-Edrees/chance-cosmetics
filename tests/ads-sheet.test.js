@@ -246,6 +246,12 @@ test('الإعداد بيعمل التابات من البروفايل وماب�
 function todayRow(e, label, col) {
   return e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[(col || 1) - 1] === label);
 }
+/* خانة في Settings (بتتضاف لو مش موجودة) */
+function setCfg(e, key, value) {
+  const st = e.ss.getSheetByName('Settings'), i = st.getDataRange().getValues().findIndex(r => r[0] === key);
+  if (i >= 0) st.getRange(i + 1, 2).setValue(value); else st.appendRow([key, value, '']);
+  e.c.resetCaches_();
+}
 
 test('Today: صف لكل حساب بأرقام المنصة، والإجماليات من أوردرات الموقع، ومن غير 14%', () => {
   const e = scenario(), tab = e.ss.getSheetByName('Today');
@@ -811,6 +817,7 @@ test('كل 5 دقايق: الكروت وجدول الحسابات بس بيتح�
   const e = env({ ads, orders: [['#1001', iso('10:00'), 'Lip Oil x1', 300, '01001234567', 'Cairo', 'fb', 'Camp', '']] });
   e.c.setupAll();
   e.c.liveTick();
+  setCfg(e, 'sync.fast_off_hours', '0-0'); // كل 5 دقايق طول اليوم، مهما كانت الساعة وقت التيست
   assert.ok(e.triggers.map(t => t.getHandlerFunction()).includes('todayTick'), 'التريجر بتاع كل 5 دقايق اتعمل');
   const tab = e.ss.getSheetByName('Today'), status = () => e.c.getStatus_('TODAY_FAST');
   const before = status();
@@ -845,6 +852,7 @@ test('تحديث الـ 5 دقايق بيستنى التحديث اللي شغا
   const e = env();
   e.c.setupAll();
   e.c.liveTick();
+  setCfg(e, 'sync.fast_off_hours', '0-0');
   const status = () => e.c.getStatus_('TODAY_FAST'), live = () => e.c.getStatus_('LIVE');
   // تحديث تاني شغال ومابيخلصش: الـ 5 دقايق بيستنى شوية وبعدين بيسيب دوره
   e.doc.TODAY_TOP_AT = '0';
@@ -886,6 +894,30 @@ test('تحديث الـ 5 دقايق بيستنى التحديث اللي شغا
   assert.ok(!e.triggers.some(t => t.getHandlerFunction() === 'todayTick'));
   e.c.installTriggers();
   assert.equal(e.triggers.filter(t => t.getHandlerFunction() === 'todayTick').length, 1);
+});
+
+test('من 3 الفجر لـ 3 العصر الكروت وجدول الحسابات بيتحدثوا كل 15 دقيقة بس، وباقي اليوم كل 5 دقايق', () => {
+  const e = env(), c = e.c, at = hm => c.Utilities.parseDate('2026-12-13 ' + hm, 'Africa/Cairo', 'yyyy-MM-dd HH:mm');
+  c.setupAll();
+  c.liveTick();
+  const off = hm => c.todayFastOff_(at(hm));
+  assert.deepEqual(['02:59', '03:00', '09:30', '14:59', '15:00', '23:00'].map(off), [false, true, true, true, false, false], 'الافتراضي 3-15');
+  setCfg(e, 'sync.fast_off_hours', '22-6');
+  assert.deepEqual(['21:59', '22:00', '05:59', '06:00'].map(off), [false, true, true, false], 'بيعدي نص الليل');
+  setCfg(e, 'sync.fast_off_hours', '0-0');
+  assert.equal(off('10:00'), false, '0-0: كل 5 دقايق طول اليوم');
+  // في الساعات دي التحديث بيقف، و Health بتقول كده
+  const h = Number(c.Utilities.formatDate(new Date(), 'Africa/Cairo', 'H'));
+  setCfg(e, 'sync.fast_off_hours', h + '-' + ((h + 1) % 24));
+  e.doc.TODAY_TOP_AT = '0';
+  const n = e.requests.length;
+  c.todayTick();
+  assert.match(c.getStatus_('TODAY_FAST'), /⏸ واقف من \d+-\d+ \(الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي\)/);
+  assert.equal(e.requests.length, n, 'ماقراش حاجة');
+  assert.equal(e.doc.LIVE_AT, undefined);
+  setCfg(e, 'sync.fast_off_hours', '0-0');
+  c.todayTick();
+  assert.match(c.getStatus_('TODAY_FAST'), /✓ \d+ث/, 'وبعد الساعات دي بيرجع يشتغل');
 });
 
 test('الأوردرات: التحديث بيقرا الجديد بس من شيت الأوردرات، والقراية الكاملة مرة في اليوم', () => {
@@ -1961,6 +1993,7 @@ test('تاب Shopify: بيتقري من شوبيفاي مع التحديث وي�
   e.c.liveTick();
   assert.equal(e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[0] === 'Sessions')[1], 1000 + (sameMonth ? 800 : 0), 'التحديث الجاي بيفضل على الشهر');
   // كل 5 دقايق: الكروت (شوبيفاي بالساعة وصرف Meta بالساعة) وجدول الحسابات بس، من غير ما التاب كله يترسم
+  setCfg(e, 'sync.fast_off_hours', '0-0');
   const q5 = queries.length, a5 = api.length;
   e.doc.TODAY_TOP_AT = '0';
   e.c.todayTick();

@@ -6,6 +6,7 @@
  * numbers (Shopify by hour + Meta spend by hour), today's rows of Daily Log, then only those cells of Today are written:
  * B5 (Last Update) and the rows from the cards' period (row SHOPTAB.TC_MODE_ROW) to GRAND TOTAL, columns A:G. The problem
  * cards (C2:F4), OFFERS, the balances and everything on the right stay as the last full draw left them.
+ * From sync.fast_off_hours (3-15: 3 AM until 3 PM) the run doesn't go: Today's top is on the 15-minute update then, like the rest.
  * When the table isn't the same shape as in the last full draw (an account or a row came or went, a new day, a new code
  * version), the whole tab is drawn instead (writeToday_), so nothing under the table is ever written over.
  * One update at a time (LIVE_AT): this run waits for a running update (the 15-minute one, ⚡, 🔄) to finish, up to
@@ -33,6 +34,16 @@ function waitLive_(props, fastOnly) {
   for (let i = 0; i < T.WAIT_STEPS && busy(); i++) Utilities.sleep(T.STEP_MS);
   return !busy();
 }
+/*
+ * The hours the 5-minute run stays off (sync.fast_off_hours, "from-to", the sheet's time zone): true now. From is in, to
+ * isn't (3-15: 3:00 AM until 2:59 PM); 22-6 goes over midnight; the same hour twice (0-0) or no hours: never off.
+ */
+function todayFastOff_(now) {
+  const m = cfgStr_('sync.fast_off_hours').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+  if (!m) return false;
+  const from = Number(m[1]) % 24, to = Number(m[2]) % 24, h = Number(Utilities.formatDate(now || new Date(), tz_(), 'H'));
+  return from < to ? h >= from && h < to : from > to ? (h >= from || h < to) : false;
+}
 /* The numbers on Today's top were read now (the run's start): the 15-minute update, ⚡ and this run set it. */
 function todayTopRead_(at) { PropertiesService.getDocumentProperties().setProperty(TODAY_FAST.AT_KEY, String(at || Date.now())); }
 
@@ -40,6 +51,10 @@ function todayTopRead_(at) { PropertiesService.getDocumentProperties().setProper
 function todayTick() {
   const T = TODAY_FAST, props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (props.getProperty('TRIGGERS_PAUSED')) return;
+  if (todayFastOff_()) { // off hours: the 15-minute update draws Today's top; said once in Health
+    if (getStatus_('TODAY_FAST').indexOf('⏸') < 0) setStatus_('TODAY_FAST', '⏸ واقف من ' + cfgStr_('sync.fast_off_hours') + ' (الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي)');
+    return;
+  }
   if (!waitLive_(props, false)) return; // still running: the next turn
   if (Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < T.FRESH_MS) return;
   const run = startRun_(false, true);
