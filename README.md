@@ -178,6 +178,8 @@
 
 ## الربط بأبليكيشن شوبيفاي
 
+- **المرتجع الجزئي (من 1.113.0):** أوردر شوبيفاي حاطط عليه مرتجع (`returnStatus` = RETURNED)، بس العميلة احتفظت بجزء منه ودفعته (فيه قطع لسه في الأوردر، والدفع PAID أو PARTIALLY_REFUNDED أو PARTIALLY_PAID): بيتحسب متسلّم بالمبلغ اللي اتدفع وعدد القطع اللي فضلت (`shopifyKeptPart_`)، مش مرتجع. ومرة واحدة بعد اللصق، الشيت بيقرا الأوردرات دي من آخر 60 يوم (`SHOPIFY_KEPT_V1`)، والأرشيف بيتكتب تاني بيها. في نوفمبر كانوا 11 أوردر بحوالي 16,500 جنيه.
+
 الأبليكيشن معمول في Dev Dashboard في organization بتاعة Partner (مش organization المتجر)، فالمفتاح بيتاخد بموافقة صاحب المتجر مرة واحدة (OAuth)، مش بالـ Client ID والـ secret لوحدهم. صلاحياته قراية بس: `read_orders,read_products,read_inventory,read_returns,read_order_edits,read_reports,read_analytics`. من غير `read_all_orders` شوبيفاي بيدّي أوردرات آخر 60 يوم بس، والأقدم بيفضلوا زي ما هم في الملف الثابت.
 
 - **الإعداد (مرة واحدة):** الكود يتعمله Deploy كـ Web app (Execute as: Me، و Who has access: Anyone). لينك `/exec` بتاعه (من Manage deployments) يتحط في **App URL** و **Allowed redirection URL(s)** في نسخة الأبليكيشن ويتعمل Release. بعدين من المنيو **🔑 ربط أبليكيشن شوبيفاي**: لينك `/exec` (بيتسأل دايمًا، لأن `ScriptApp.getService().getUrl()` ممكن يرجّع رقم مش بتاع الـ deployment فشوبيفاي يرفضه بـ `redirect_uri is not whitelisted`)، والـ Client ID والـ Client secret (الخانة الفاضية بتسيب اللي اتحفظ قبل كده) (بيتحفظوا في UserProperties، مش في الشيت)، وزرار بيفتح صفحة الموافقة في شوبيفاي. شوبيفاي بيرجع لـ `doGet` بكود، والكود بيتأكد من `state` و HMAC، وبياخد مفتاح بيخلص بعد ساعة ومعاه refresh token (90 يوم، بيتجدد مع كل تجديد).

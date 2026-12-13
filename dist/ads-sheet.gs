@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.112.0',
+  VERSION: '1.113.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -4881,7 +4881,7 @@ const SHOPIFY = {
   SINCE_KEY: 'SHOPIFY_SINCE', DAY_KEY: 'SHOPIFY_STATUS_DAY', AT_KEY: 'SHOPIFY_STATUS_AT', PAGES: 20,
   ORDERS_QUERY: 'query($q:String!,$after:String){orders(first:100,after:$after,sortKey:UPDATED_AT,query:$q){' +
     'pageInfo{hasNextPage endCursor} nodes{id createdAt updatedAt cancelledAt edited displayFinancialStatus returnStatus ' +
-    'subtotalLineItemsQuantity originalTotalPriceSet{shopMoney{amount}} currentTotalPriceSet{shopMoney{amount}} ' +
+    'subtotalLineItemsQuantity currentSubtotalLineItemsQuantity originalTotalPriceSet{shopMoney{amount}} currentTotalPriceSet{shopMoney{amount}} ' +
     'fulfillments{status displayStatus}}}}'
 };
 
@@ -5005,16 +5005,25 @@ function shopifyStatusCode_(o) {
   const ok = (o.fulfillments || []).filter(f => f.displayStatus !== 'CANCELED' && ['CANCELLED', 'ERROR', 'FAILURE'].indexOf(f.status) < 0);
   const shipped = ok.length > 0, cancelled = !!o.cancelledAt, fin = o.displayFinancialStatus;
   if (cancelled && !shipped) return 'C';
+  if (shopifyKeptPart_(o)) return 'D';
   if (o.returnStatus === 'RETURNED' || cancelled || (shipped && (fin === 'REFUNDED' || fin === 'VOIDED'))) return 'R';
   if (['PAID', 'PARTIALLY_REFUNDED', 'PARTIALLY_PAID'].indexOf(fin) >= 0) return 'D';
   return shipped ? 'S' : 'P';
+}
+/*
+ * A part returned or exchanged, and the rest kept and paid (1.113.0): Shopify says RETURNED, but she paid for what's left
+ * (pieces still in the order). Delivered, at what she paid (currentTotalPriceSet), not a lost order.
+ */
+function shopifyKeptPart_(o) {
+  return o.returnStatus === 'RETURNED' && !o.cancelledAt && Number(o.currentSubtotalLineItemsQuantity || 0) > 0 &&
+    ['PAID', 'PARTIALLY_REFUNDED', 'PARTIALLY_PAID'].indexOf(o.displayFinancialStatus) >= 0;
 }
 /* A row of the "Order Status" tab. Revenue / cross-sell only for a delivered order (as the fixed file). */
 function shopifyStatusRow_(o) {
   const code = shopifyStatusCode_(o), amt = x => Number(((x || {}).shopMoney || {}).amount || 0);
   const orig = amt(o.originalTotalPriceSet), cur = amt(o.currentTotalPriceSet), d = code === 'D';
   return [o.id, o.createdAt, o.updatedAt, code, d && Math.abs(cur - orig) > 0.005 ? round2_(cur) : '',
-    d && cur - orig > 0.005 ? round2_(cur - orig) : '', o.subtotalLineItemsQuantity || ''];
+    d && cur - orig > 0.005 ? round2_(cur - orig) : '', (shopifyKeptPart_(o) ? o.currentSubtotalLineItemsQuantity : o.subtotalLineItemsQuantity) || ''];
 }
 
 /*
@@ -5032,6 +5041,24 @@ function syncShopifyStatus_() {
     props.setProperty('SHOPIFY_EDITED_V1', '1');
   }
   const rows = [], edited = [];
+  // Once (1.113.0): the orders already read as returned that were partly kept and paid, from the last 60 days (what Shopify
+  // shows), so the months already in the sheet get them as delivered too, not only the orders that change from now on.
+  if (!props.getProperty('SHOPIFY_KEPT_V1') && timeLeft_()) {
+    try {
+      const from = new Date(Date.now() - 60 * 86400000).toISOString().replace(/\.\d+Z$/, 'Z');
+      let a = null, m = true, n = 0;
+      while (m && n < SHOPIFY.PAGES) {
+        const res = shopifyGql_(SHOPIFY.ORDERS_QUERY, { q: "created_at:>='" + from + "' return_status:returned (financial_status:paid OR financial_status:partially_refunded OR financial_status:partially_paid)", after: a }).orders;
+        res.nodes.forEach(o => rows.push(shopifyStatusRow_(o)));
+        m = res.pageInfo.hasNextPage; a = res.pageInfo.endCursor; n++;
+      }
+      if (!m) {
+        props.setProperty('SHOPIFY_KEPT_V1', '1');
+        if (rows.length) { props.deleteProperty(CLOSING.PART_KEY); props.setProperty(CLOSING.DIRTY_KEY, '1'); } // the archives get them now
+      }
+    } catch (e) { console.error('kept part: ' + errText_(e)); }
+  }
+  const kept = rows.length;
   try {
     while (more && pages < SHOPIFY.PAGES && timeLeft_()) {
       const res = shopifyGql_(SHOPIFY.ORDERS_QUERY, { q: "updated_at:>='" + since + "'", after: after }).orders;
@@ -5044,7 +5071,7 @@ function syncShopifyStatus_() {
   try { fixEditedOrders_(); } catch (e) { setStatus_('SHOP_ORDERS_EDITED', '✗ ' + errText_(e)); }
   if (rows.length) {
     withLock_(() => shopifyMergeStatus_(rows));
-    since = rows.reduce((m, r) => (r[2] > m ? r[2] : m), since);
+    since = rows.slice(kept).reduce((m, r) => (r[2] > m ? r[2] : m), since); // the once-read above isn't by update time
     props.setProperty(SHOPIFY.SINCE_KEY, since);
   }
   if (!more) {

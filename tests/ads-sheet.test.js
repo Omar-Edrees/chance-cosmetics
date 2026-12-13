@@ -1595,6 +1595,14 @@ test('شوبيفاي: حالة الأوردر من بياناته (زي المل
   assert.equal(s({ fulfillments: shipped }), 'S', 'في الشحن');
   assert.equal(s({ returnStatus: 'IN_PROGRESS', fulfillments: shipped }), 'S', 'مرتجع لسه ماخلصش');
   assert.equal(s({}), 'P', 'لسه مااتشحنش');
+  // رجّعت جزء أو بدّلت، واحتفظت بالباقي ودفعته: متسلّم بالمبلغ اللي اتدفع (مش مرتجع)
+  const kept = { returnStatus: 'RETURNED', displayFinancialStatus: 'PAID', fulfillments: done, subtotalLineItemsQuantity: 11,
+    currentSubtotalLineItemsQuantity: 8, currentTotalPriceSet: { shopMoney: { amount: '2718.0' } }, originalTotalPriceSet: { shopMoney: { amount: '3216.0' } } };
+  assert.equal(s(kept), 'D', 'احتفظت بـ 8 قطع ودفعت');
+  assert.deepEqual(Array.from(c.shopifyStatusRow_(shopOrder(3, '2026-11-01', kept)).slice(3)), ['D', 2718, '', 8], 'بالمبلغ اللي اتدفع، و8 قطع');
+  assert.equal(s(Object.assign({}, kept, { currentSubtotalLineItemsQuantity: 0, currentTotalPriceSet: { shopMoney: { amount: '85.0' } } })), 'R',
+    'رجّعت كله ودفعت الشحن بس: مرتجع');
+  assert.equal(s(Object.assign({}, kept, { displayFinancialStatus: 'PENDING' })), 'R', 'مادفعتش: مرتجع');
   const row = c.shopifyStatusRow_(shopOrder(2, '2026-11-01', { displayFinancialStatus: 'PAID', fulfillments: done, subtotalLineItemsQuantity: 3,
     currentTotalPriceSet: { shopMoney: { amount: '820.0' } } }));
   assert.deepEqual(Array.from(row.slice(3)), ['D', 820, 320, 3], 'المتسلم: المبيعات الحالية، والكروس سيل 320، و3 قطع');
