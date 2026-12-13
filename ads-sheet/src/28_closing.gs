@@ -40,6 +40,8 @@ const CLOSING = {
   // Archives still in Actual ROAS (the FUNNEL.MONTHS months before this one): written again once a day, and right after
   // spend was pulled again (DIRTY_KEY, from backfillStep), so they always show the same numbers as Actual ROAS.
   REFRESH_KEY: 'CLOSING_ARCHIVE_REFRESHED', DIRTY_KEY: 'CLOSING_ARCHIVE_DIRTY',
+  // The archives already written for a stamp not finished yet: one run may not have time for all of them.
+  PART_KEY: 'CLOSING_ARCHIVE_PART',
   DARK: '#1f2937', WEEK: '#dbe8fb', HEAD: '#fff200', TOTAL: '#e0e0e0', ACTUAL: '#e2f0d9', TODAY: '#fff7d6', SOFT: '#4b5563',
   /* [header, value(t), number format, tinted (delivered / actual numbers), its own color by value (optional)] */
   COLS: [
@@ -280,14 +282,22 @@ function refreshArchives_(today) {
   // The columns are part of the stamp: a new layout (new code pasted) rewrites the archives on the next update, not tomorrow.
   const stamp = today + '|' + CLOSING.COLS.map(c => c[0]).join(',') + '|' + closingSideCols_().map(c => c[3] + ' ' + c[0]).join(',');
   if (!props.getProperty(CLOSING.DIRTY_KEY) && props.getProperty(CLOSING.REFRESH_KEY) === stamp) return [];
+  // One archive at a time, while the run has time (timeLeft_), and each one is remembered (PART_KEY): a run Apps Script
+  // stopped half way used to start them all over again in every update, and nothing after Closing got drawn.
+  const part = JSON.parse(props.getProperty(CLOSING.PART_KEY) || 'null'), before = part && part.stamp === stamp ? part.months : [];
   const from = spendFrom_(), done = [];
-  let m = today.slice(0, 7);
+  let m = today.slice(0, 7), left = false;
   for (let i = 0; i < FUNNEL.MONTHS; i++) {
     m = closingPrevMonth_(m);
-    if (from && m + '-01' >= from && ss_().getSheetByName(closingArchiveName_(m))) { archiveClosing_(m); done.push(m); }
+    if (!from || m + '-01' < from || !ss_().getSheetByName(closingArchiveName_(m)) || before.indexOf(m) >= 0) continue;
+    if (!timeLeft_()) { left = true; continue; }
+    archiveClosing_(m); done.push(m);
+    props.setProperty(CLOSING.PART_KEY, JSON.stringify({ stamp: stamp, months: before.concat(done) }));
   }
+  if (left) return done; // the rest in the next update
   props.setProperty(CLOSING.REFRESH_KEY, stamp);
   props.deleteProperty(CLOSING.DIRTY_KEY);
+  props.deleteProperty(CLOSING.PART_KEY);
   return done;
 }
 

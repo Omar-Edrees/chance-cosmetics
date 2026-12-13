@@ -4539,3 +4539,55 @@ test('Analysis: قسم ✅ التشيك ليست (بيتفتح ويتقفل) ف�
     ['🟠 مهم', 'اعمل كرياتيف جديد', 'لسه\nاتضافت ' + today + '\nCamp K1']]);
   assert.equal(an.attr(ot + 3, 7).bg, '#dc2626', 'المتأخرة حمرا زي Actions');
 });
+
+test('التحديث كل 15 دقيقة مابيقفش لو الوقت خلص: Health الأول، و Closing والتابات التانية تستنى التحديث الجاي، والتريجر بيتعمل في الأول', () => {
+  const probe = env(), e = env({ ads: { [A1]: [adRow(probe.c.todayKey_(), '111', 100)] } });
+  e.c.setupAll();
+  e.c.liveTick();
+  // الوقت خلص بعد Today (زي الشيت الحقيقي: أوردرات و Meta وإضافات خدوا أغلب الـ 6 دقايق)
+  const shown = { closing: 0, shop: 0 };
+  const realClosing = e.c.writeClosing_, realShop = e.c.writeShopTab_;
+  e.c.writeClosing_ = () => { shown.closing++; return realClosing(); };
+  e.c.writeShopTab_ = () => { shown.shop++; return realShop(); };
+  let out = false;
+  const realToday = e.c.writeToday_;
+  e.c.writeToday_ = () => { const v = realToday(); out = true; return v; };
+  e.c.timeLeft_ = () => !out;
+  e.ss.getSheetByName('Health').getRange(2, 2).setValue('قديم');
+  e.c.liveTick({ triggerUid: '1' });
+  assert.deepEqual(shown, { closing: 0, shop: 0 }, 'مفيش وقت: Closing وتاب Shopify مااترسموش');
+  assert.match(String(e.ss.getSheetByName('Health').getRange(2, 2).getValue()), /^\d+\.\d+\.\d+$/, 'Health اتكتب قبلهم');
+  assert.match(e.c.getStatus_('LIVE'), /✓ OK .*الوقت خلص قبل: Closing و توب 100 و Shopify و Meta Campaigns و Actions و Analysis \(في التحديث الجاي\)/);
+  out = false; e.c.writeToday_ = realToday; e.c.timeLeft_ = () => true;
+  e.c.liveTick({ triggerUid: '1' });
+  assert.deepEqual(shown, { closing: 1, shop: 1 }, 'التحديث اللي بعده فيه وقت: اترسموا');
+  assert.doesNotMatch(e.c.getStatus_('LIVE'), /الوقت خلص/);
+  // تحديث وقع في النص (Apps Script وقفه): التريجرات اتعملت في أوله برضه
+  e.triggers.splice(0, e.triggers.length);
+  e.c.syncOrders_ = () => { throw new Error('Exceeded maximum execution time'); };
+  e.c.liveTick({ triggerUid: '1' });
+  assert.ok(e.triggers.some(t => t.getHandlerFunction() === 'todayTick'), 'تريجر كل 5 دقايق اتعمل قبل ما التحديث يقع');
+});
+
+test('أرشيف Closing بيتكتب تاني شهر شهر على قد الوقت، واللي اتكتب مابيتكتبش تاني لو التحديث وقع', () => {
+  const e = env();
+  const today = e.c.todayKey_(), m1 = e.c.closingPrevMonth_(today.slice(0, 7)), m2 = e.c.closingPrevMonth_(m1);
+  [m1, m2].forEach(m => e.ss.insertSheet(e.c.closingArchiveName_(m)));
+  e.c.spendFrom_ = () => m2 + '-01';
+  const wrote = [];
+  e.c.archiveClosing_ = m => { wrote.push(m); };
+  let budget = 1;
+  e.c.timeLeft_ = () => budget-- > 0;
+  assert.deepEqual(Array.from(e.c.refreshArchives_(today)), [m1], 'الوقت كفى شهر واحد');
+  assert.equal(e.doc.CLOSING_ARCHIVE_REFRESHED, undefined, 'لسه مخلصش');
+  budget = 0;
+  assert.deepEqual(Array.from(e.c.refreshArchives_(today)), [], 'مفيش وقت: ولا شهر');
+  budget = 5;
+  assert.deepEqual(Array.from(e.c.refreshArchives_(today)), [m2], 'الشهر اللي اتكتب مابيتكتبش تاني، والباقي بس');
+  assert.deepEqual(wrote, [m1, m2]);
+  assert.ok(e.doc.CLOSING_ARCHIVE_REFRESHED, 'خلص: اتعلم عليه');
+  assert.equal(e.doc.CLOSING_ARCHIVE_PART, undefined);
+  assert.deepEqual(Array.from(e.c.refreshArchives_(today)), [], 'نفس اليوم ونفس الأعمدة: مفيش حاجة');
+  e.doc.CLOSING_ARCHIVE_DIRTY = '1';
+  assert.deepEqual(Array.from(e.c.refreshArchives_(today)), [m1, m2], 'صرف اتسحب تاني: الاتنين من الأول');
+});

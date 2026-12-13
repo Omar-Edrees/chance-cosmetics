@@ -243,6 +243,7 @@ function backfillStep() {
     runLiveExt_();
     withLock_(() => rebuildViews_({ full: true, slow: slowViewsDue_() }));
     props.deleteProperty('BACKFILL');
+    props.deleteProperty(CLOSING.PART_KEY);
     props.setProperty(CLOSING.DIRTY_KEY, '1'); // archives of the months still in Actual ROAS get the spend pulled again
     props.setProperty(FUNNEL.DUE_KEY, '1'); // and Actual ROAS on the next update, even at night
     const through = asKey_(props.getProperty('SYNCED_THROUGH') || ''), done = st.until < todayKey_() ? st.until : shiftKey_(todayKey_(), -1);
@@ -262,14 +263,17 @@ function liveTick(manual) {
   const run = startRun_(manual);
   if (!run) return;
   try {
+    // First, not last: a run Apps Script stops at 6 minutes never reached the end, so a new trigger (todayTick) never got made.
+    try { ensureTriggers_(); } catch (e) { console.error('triggers: ' + errText_(e)); }
     step_(run, 'أوردرات', () => syncOrders_());
     const today = todayKey_();
     step_(run, 'Meta', () => syncAds_(today, today));
     if (timeLeft_()) step_(run, 'إضافات', () => runLiveExt_());
     const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_() }), manual ? 120000 : 5000));
     if (!r.skipped) todayTopRead_(run.start);
-    setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، '));
-    try { ensureTriggers_(); catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
+    const left = !r.skipped && VIEWS_LEFT_.length ? ' — الوقت خلص قبل: ' + VIEWS_LEFT_.join(' و ') + ' (في التحديث الجاي)' : '';
+    setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + left);
+    try { catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
     if (timeLeft_()) try { runSpendCheck_(manual); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
   } catch (e) { setStatus_('LIVE', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
   finally { endRun_(run); }

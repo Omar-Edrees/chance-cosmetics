@@ -3,6 +3,8 @@
 let LOCK_DEPTH_ = 0;
 /* Apps Script stops a run at 6 minutes. Long loops check this and leave the rest for the next run. */
 let DEADLINE_ = 0;
+/* What rebuildViews_ left for the next update because the run was out of time (shown in the LIVE status). */
+let VIEWS_LEFT_ = [];
 function timeLeft_() { return !DEADLINE_ || Date.now() < DEADLINE_; }
 /*
  * A menu button's run sets LOCK_UNTIL_: its locks wait for an update that's writing the tabs until then (a 15-minute

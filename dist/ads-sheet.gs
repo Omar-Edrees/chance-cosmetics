@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.110.0',
+  VERSION: '1.111.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -265,6 +265,8 @@ const PROFILE = {
 let LOCK_DEPTH_ = 0;
 /* Apps Script stops a run at 6 minutes. Long loops check this and leave the rest for the next run. */
 let DEADLINE_ = 0;
+/* What rebuildViews_ left for the next update because the run was out of time (shown in the LIVE status). */
+let VIEWS_LEFT_ = [];
 function timeLeft_() { return !DEADLINE_ || Date.now() < DEADLINE_; }
 /*
  * A menu button's run sets LOCK_UNTIL_: its locks wait for an update that's writing the tabs until then (a 15-minute
@@ -1661,9 +1663,16 @@ function rebuildViews_(opt) {
   ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false;
   time_('Today', () => writeToday_());
   if (opt.quick) return;
-  writeClosing_(); writeHealth_();
+  // Apps Script stops a run at 6 minutes. Health first (light), then Closing and the extra tabs only while the run has
+  // time (timeLeft_): a run stopped half way kept the next ones from drawing anything after Today (1.111.0).
+  VIEWS_LEFT_ = [];
+  writeHealth_();
+  if (timeLeft_()) writeClosing_(); else VIEWS_LEFT_.push('Closing');
   if (opt.slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
-  EXT.views.forEach(f => { try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); } });
+  EXT.views.forEach((f, i) => {
+    if (!timeLeft_()) { VIEWS_LEFT_.push(VIEW_NAMES[i] || 'تاب'); return; }
+    try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); }
+  });
 }
 /* The heavy period tabs: once a day, in the first update after 1 AM (after the daily sync re-read the orders), if time is left. */
 function slowViewsDue_() {
@@ -1926,6 +1935,7 @@ function backfillStep() {
     runLiveExt_();
     withLock_(() => rebuildViews_({ full: true, slow: slowViewsDue_() }));
     props.deleteProperty('BACKFILL');
+    props.deleteProperty(CLOSING.PART_KEY);
     props.setProperty(CLOSING.DIRTY_KEY, '1'); // archives of the months still in Actual ROAS get the spend pulled again
     props.setProperty(FUNNEL.DUE_KEY, '1'); // and Actual ROAS on the next update, even at night
     const through = asKey_(props.getProperty('SYNCED_THROUGH') || ''), done = st.until < todayKey_() ? st.until : shiftKey_(todayKey_(), -1);
@@ -1945,14 +1955,17 @@ function liveTick(manual) {
   const run = startRun_(manual);
   if (!run) return;
   try {
+    // First, not last: a run Apps Script stops at 6 minutes never reached the end, so a new trigger (todayTick) never got made.
+    try { ensureTriggers_(); } catch (e) { console.error('triggers: ' + errText_(e)); }
     step_(run, 'أوردرات', () => syncOrders_());
     const today = todayKey_();
     step_(run, 'Meta', () => syncAds_(today, today));
     if (timeLeft_()) step_(run, 'إضافات', () => runLiveExt_());
     const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_() }), manual ? 120000 : 5000));
     if (!r.skipped) todayTopRead_(run.start);
-    setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، '));
-    try { ensureTriggers_(); catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
+    const left = !r.skipped && VIEWS_LEFT_.length ? ' — الوقت خلص قبل: ' + VIEWS_LEFT_.join(' و ') + ' (في التحديث الجاي)' : '';
+    setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + left);
+    try { catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
     if (timeLeft_()) try { runSpendCheck_(manual); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
   } catch (e) { setStatus_('LIVE', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
   finally { endRun_(run); }
@@ -4506,6 +4519,8 @@ const CLOSING = {
   // Archives still in Actual ROAS (the FUNNEL.MONTHS months before this one): written again once a day, and right after
   // spend was pulled again (DIRTY_KEY, from backfillStep), so they always show the same numbers as Actual ROAS.
   REFRESH_KEY: 'CLOSING_ARCHIVE_REFRESHED', DIRTY_KEY: 'CLOSING_ARCHIVE_DIRTY',
+  // The archives already written for a stamp not finished yet: one run may not have time for all of them.
+  PART_KEY: 'CLOSING_ARCHIVE_PART',
   DARK: '#1f2937', WEEK: '#dbe8fb', HEAD: '#fff200', TOTAL: '#e0e0e0', ACTUAL: '#e2f0d9', TODAY: '#fff7d6', SOFT: '#4b5563',
   /* [header, value(t), number format, tinted (delivered / actual numbers), its own color by value (optional)] */
   COLS: [
@@ -4746,14 +4761,22 @@ function refreshArchives_(today) {
   // The columns are part of the stamp: a new layout (new code pasted) rewrites the archives on the next update, not tomorrow.
   const stamp = today + '|' + CLOSING.COLS.map(c => c[0]).join(',') + '|' + closingSideCols_().map(c => c[3] + ' ' + c[0]).join(',');
   if (!props.getProperty(CLOSING.DIRTY_KEY) && props.getProperty(CLOSING.REFRESH_KEY) === stamp) return [];
+  // One archive at a time, while the run has time (timeLeft_), and each one is remembered (PART_KEY): a run Apps Script
+  // stopped half way used to start them all over again in every update, and nothing after Closing got drawn.
+  const part = JSON.parse(props.getProperty(CLOSING.PART_KEY) || 'null'), before = part && part.stamp === stamp ? part.months : [];
   const from = spendFrom_(), done = [];
-  let m = today.slice(0, 7);
+  let m = today.slice(0, 7), left = false;
   for (let i = 0; i < FUNNEL.MONTHS; i++) {
     m = closingPrevMonth_(m);
-    if (from && m + '-01' >= from && ss_().getSheetByName(closingArchiveName_(m))) { archiveClosing_(m); done.push(m); }
+    if (!from || m + '-01' < from || !ss_().getSheetByName(closingArchiveName_(m)) || before.indexOf(m) >= 0) continue;
+    if (!timeLeft_()) { left = true; continue; }
+    archiveClosing_(m); done.push(m);
+    props.setProperty(CLOSING.PART_KEY, JSON.stringify({ stamp: stamp, months: before.concat(done) }));
   }
+  if (left) return done; // the rest in the next update
   props.setProperty(CLOSING.REFRESH_KEY, stamp);
   props.deleteProperty(CLOSING.DIRTY_KEY);
+  props.deleteProperty(CLOSING.PART_KEY);
   return done;
 }
 
@@ -12459,6 +12482,8 @@ function refreshProductsNow() {
  * views: after the core views are rebuilt (inside the lock). edit: onEdit(e). setup: inside setupAll's lock.
  * live: after ads sync, before views (outside the lock, for reads). today: the same for ⚡ (Today's own reads).
  * menu: [label, functionName]. */
+/* EXT.views by name, in the same order (the LIVE status lists the ones an update left for the next one). */
+const VIEW_NAMES = ['توب 100', 'Shopify', 'Meta Campaigns', 'Actions و Analysis'];
 const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],

@@ -239,9 +239,16 @@ function rebuildViews_(opt) {
   ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false;
   time_('Today', () => writeToday_());
   if (opt.quick) return;
-  writeClosing_(); writeHealth_();
+  // Apps Script stops a run at 6 minutes. Health first (light), then Closing and the extra tabs only while the run has
+  // time (timeLeft_): a run stopped half way kept the next ones from drawing anything after Today (1.111.0).
+  VIEWS_LEFT_ = [];
+  writeHealth_();
+  if (timeLeft_()) writeClosing_(); else VIEWS_LEFT_.push('Closing');
   if (opt.slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
-  EXT.views.forEach(f => { try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); } });
+  EXT.views.forEach((f, i) => {
+    if (!timeLeft_()) { VIEWS_LEFT_.push(VIEW_NAMES[i] || 'تاب'); return; }
+    try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); }
+  });
 }
 /* The heavy period tabs: once a day, in the first update after 1 AM (after the daily sync re-read the orders), if time is left. */
 function slowViewsDue_() {
