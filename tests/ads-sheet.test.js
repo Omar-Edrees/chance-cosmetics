@@ -716,8 +716,8 @@ test('أيام ناقصة في الصرف بتتسحب لوحدها، والتح
   delete e.doc.SYNCED_THROUGH;
   e.c.liveTick();
   const names = e.triggers.map(t => t.getHandlerFunction()).sort();
-  assert.deepEqual(names, ['analysisTick', 'backfillStep', 'dailySync', 'liveTick', 'mcToggleEdit', 'todayPickEdit'],
-    'Meta متوصلة: الـ ON / OFF في Meta Campaigns ليه تريجر، واختيار كامبينات OFFERS & NEW TESTING في Today كمان');
+  assert.deepEqual(names, ['analysisTick', 'backfillStep', 'dailySync', 'liveTick', 'mcToggleEdit', 'todayPickEdit', 'todayTick'],
+    'Meta متوصلة: الـ ON / OFF في Meta Campaigns ليه تريجر، واختيار كامبينات OFFERS & NEW TESTING في Today كمان، وكروت Today وجدول الحسابات كل 5 دقايق');
   const job = JSON.parse(e.doc.BACKFILL);
   // أول مرة: الشهر كله تاني عشان صرف الكتالوج يتقسم، أو من أول يوم ناقص لو قبل كده
   const monthStart = today.slice(0, 8) + '01';
@@ -803,6 +803,89 @@ test('التحديث التلقائي مابيشتغلش فوق تحديث تا�
   e.c.liveTick(true); // من الزرار
   assert.match(e.c.getStatus_('LIVE'), /✓ OK/);
   assert.equal(e.doc.LIVE_AT, undefined, 'العلامة بتتشال بعد ما يخلص');
+});
+
+test('كل 5 دقايق: الكروت وجدول الحسابات بس بيتحدثوا في Today، وباقي التاب زي ما هو', () => {
+  const probe = env(), today = probe.c.todayKey_(), iso = hm => today + 'T' + hm + ':00+03:00';
+  const ads = { [A1]: [adRow(today, '111', 600)], [A2]: [adRow(today, '333', 100)] };
+  const e = env({ ads, orders: [['#1001', iso('10:00'), 'Lip Oil x1', 300, '01001234567', 'Cairo', 'fb', 'Camp', '']] });
+  e.c.setupAll();
+  e.c.liveTick();
+  assert.ok(e.triggers.map(t => t.getHandlerFunction()).includes('todayTick'), 'التريجر بتاع كل 5 دقايق اتعمل');
+  const tab = e.ss.getSheetByName('Today'), status = () => e.c.getStatus_('TODAY_FAST');
+  const before = status();
+  // لسه متحدث من أقل من 3 دقايق (التحديث اللي كل 15 دقيقة): مفيش حاجة
+  e.c.todayTick();
+  assert.equal(status(), before, 'الأرقام لسه جديدة');
+  // صرف وأوردر جداد، وعلامات برا الجدول عشان نتأكد إنها ماتكتبش
+  ads[A1][0].spend = '650';
+  e.source.getSheetByName('orders').appendRow(['#1002', iso('11:00'), 'Lip Oil x1', 300, '01001234568', 'Giza', 'facebook', 'Camp', '']);
+  const grand = tab.getDataRange().getValues().findIndex(r => r[0] === 'GRAND TOTAL') + 1;
+  tab.getRange(1, 9).setValue('MARK RIGHT'); tab.getRange(grand + 2, 1).setValue('MARK UNDER'); tab.getRange(2, 3).setValue('MARK CARD');
+  e.doc.TODAY_TOP_AT = String(Date.now() - 4 * 60000);
+  e.c.todayTick();
+  assert.match(status(), /✓ \d+ث — أوردرات \d+ث، صرف \d+ث، كروت \d+ث، رسم \d+ث$/);
+  assert.equal(todayRow(e, 'Chance 26', 2)[2], 650, 'صرف الحساب اتحدث');
+  assert.deepEqual(todayRow(e, 'META TOTAL').slice(2, 4), [750, 2], 'والأوردر الجديد في META TOTAL');
+  assert.equal(todayRow(e, 'GRAND TOTAL')[3], 2);
+  assert.deepEqual([tab.getRange(1, 9).getValue(), tab.getRange(grand + 2, 1).getValue(), tab.getRange(2, 3).getValue()],
+    ['MARK RIGHT', 'MARK UNDER', 'MARK CARD'], 'اللي برا الكروت وجدول الحسابات ماتكتبش');
+  assert.equal(e.doc.LIVE_AT, undefined, 'العلامة بتتشال بعد ما يخلص');
+  assert.ok(Date.now() - Number(e.doc.TODAY_TOP_AT) < 60000);
+  // شكل الجدول اتغير عن آخر رسمة كاملة (حساب جديد، صف جديد، يوم جديد): التاب كله بيترسم
+  e.doc.TODAY_TOP_SHAPE = 'x'; e.doc.TODAY_TOP_AT = '0';
+  e.c.todayTick();
+  assert.match(status(), /✓ \d+ث \(اترسم Today كله\)/);
+  assert.notEqual(tab.getRange(1, 9).getValue(), 'MARK RIGHT', 'التاب كله اترسم');
+  assert.notEqual(e.doc.TODAY_TOP_SHAPE, 'x', 'والشكل الجديد اتحفظ');
+  assert.match(e.ss.getSheetByName('Health').getDataRange().getValues().map(r => r.join(' ')).join('\n'), /كروت Today وجدول الحسابات \(كل 5 دقايق\)/);
+});
+
+test('تحديث الـ 5 دقايق بيستنى التحديث اللي شغال، واللي كل 15 دقيقة و Actions بيستنوه بدل ما يسيبوا دورهم', () => {
+  const e = env();
+  e.c.setupAll();
+  e.c.liveTick();
+  const status = () => e.c.getStatus_('TODAY_FAST'), live = () => e.c.getStatus_('LIVE');
+  // تحديث تاني شغال ومابيخلصش: الـ 5 دقايق بيستنى شوية وبعدين بيسيب دوره
+  e.doc.TODAY_TOP_AT = '0';
+  e.doc.LIVE_AT = String(Date.now() - 60000);
+  let waits = 0;
+  e.c.Utilities.sleep = () => { waits++; };
+  const before = status();
+  e.c.todayTick();
+  assert.equal(status(), before, 'ماشتغلش فوق التحديث التاني');
+  assert.equal(waits, 9, 'استنى الأول (TODAY_FAST.WAIT_STEPS مرة)');
+  // التحديث التاني خلص وهو مستني: بيشتغل
+  e.c.Utilities.sleep = () => { delete e.doc.LIVE_AT; };
+  e.c.todayTick();
+  assert.match(status(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  ✓/);
+  // اللي كل 15 دقيقة لقى تحديث الـ 5 دقايق شغال: بيستناه ويكمّل
+  e.doc.LIVE_AT = e.doc.LIVE_FAST = String(Date.now() - 20000);
+  e.c.setStatus_('LIVE', '');
+  e.c.liveTick({ triggerUid: '1' });
+  assert.match(live(), /✓ OK/, 'استنى تحديث الـ 5 دقايق وكمّل');
+  // ولو مش هو اللي شغال (🔄 مثلًا): بيسيب دوره زي الأول
+  e.c.Utilities.sleep = () => {};
+  e.doc.LIVE_AT = String(Date.now() - 20000); delete e.doc.LIVE_FAST;
+  e.c.setStatus_('LIVE', '');
+  e.c.liveTick({ triggerUid: '1' });
+  assert.doesNotMatch(live(), /OK/);
+  // Actions و Analysis: نفس الكلام
+  let drew = 0;
+  const draw = e.c.writeAnalysisTab_;
+  e.c.writeAnalysisTab_ = () => { drew++; return draw(); };
+  e.doc.ANA_AT = '0';
+  e.c.analysisTick();
+  assert.equal(drew, 0, 'تحديث تاني شغال: Actions مستنية');
+  e.doc.LIVE_FAST = e.doc.LIVE_AT;
+  e.c.Utilities.sleep = () => { delete e.doc.LIVE_AT; };
+  e.c.analysisTick();
+  assert.equal(drew, 1, 'استنت تحديث الـ 5 دقايق واترسمت');
+  // ⏸ بيوقفه، والتشغيل بيرجّعه
+  e.c.pauseTriggers();
+  assert.ok(!e.triggers.some(t => t.getHandlerFunction() === 'todayTick'));
+  e.c.installTriggers();
+  assert.equal(e.triggers.filter(t => t.getHandlerFunction() === 'todayTick').length, 1);
 });
 
 test('الأوردرات: التحديث بيقرا الجديد بس من شيت الأوردرات، والقراية الكاملة مرة في اليوم', () => {
@@ -1877,6 +1960,17 @@ test('تاب Shopify: بيتقري من شوبيفاي مع التحديث وي�
   e.doc['GH_Today'] = 'x';
   e.c.liveTick();
   assert.equal(e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[0] === 'Sessions')[1], 1000 + (sameMonth ? 800 : 0), 'التحديث الجاي بيفضل على الشهر');
+  // كل 5 دقايق: الكروت (شوبيفاي بالساعة وصرف Meta بالساعة) وجدول الحسابات بس، من غير ما التاب كله يترسم
+  const q5 = queries.length, a5 = api.length;
+  e.doc.TODAY_TOP_AT = '0';
+  e.c.todayTick();
+  assert.match(e.c.getStatus_('TODAY_FAST'), /✓ \d+ث — أوردرات/, 'من غير ما التاب كله يترسم');
+  assert.equal(queries.length - q5, 2, 'من شوبيفاي الزيارات والمبيعات بالساعة بس');
+  assert.ok(api.slice(a5).every(reqs => reqs.every(r => r.updateChartSpec)), 'الكروت مكانها، أرقامها بس اللي بتتغير');
+  const t5 = e.ss.getSheetByName('Today').getDataRange().getValues();
+  assert.equal(t5.find(r => r[0] === 'Sessions')[1], 1000 + (sameMonth ? 800 : 0), 'وعلى الشهر زي ما هو مختار');
+  assert.equal(t5[6][1], 'الشهر ده');
+  assert.equal(t5[17][0], 'PLATFORM', 'جدول الأكاونتات مكانه');
 });
 
 test('Today: من غير خدمة Google Sheets API، مكان الكروت فيه سطر بيقول تعمل إيه', () => {

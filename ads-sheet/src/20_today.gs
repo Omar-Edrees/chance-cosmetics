@@ -777,6 +777,7 @@ function writeToday_() {
   const shown = Utilities.formatDate(noon, 'UTC', 'dd-MMM-yyyy'), month = Utilities.formatDate(noon, 'UTC', 'MMM-yyyy');
   const gap = todayCardRows_(), cards = gap && todayCardsReady_(), view = cards ? todayCardCells_(g) : gap ? todayCardNote_(g) : null;
   let left = todayClosing_(g, today, sum, rows, gap) + 2;
+  const topShape = todayTopShape_(g, today, left - 2, gap, cards); // for the 5-minute run (45_today_fast.gs)
   try { left = todayOffers_(g, left, 'OFFERS & NEW TESTING — ' + month.toUpperCase() + ' (من أول الشهر لحد ' + shown + ')', today, today) + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
   try { todayChecklist_(g, left); } catch (e) { console.error('today checklist: ' + errText_(e)); } // column G, next to the balances
   todayCampaignWarning_(g, todayStockCover_(g, todayBalances_(g, left, today) + 1, today) + 1);
@@ -788,6 +789,7 @@ function writeToday_() {
   todayProblemCells_(g); // the problem cards, top right of Closing Date (40_today_problems.gs)
   todayMakeRoom_(g);
   const drew = writeGrid_(sh, g);
+  PropertiesService.getDocumentProperties().setProperty(TODAY_FAST.SHAPE_KEY, topShape);
   try { todayStockGroups_(sh, g); } catch (e) { console.error('today groups: ' + errText_(e)); }
   if (!drew) { try { todayProblemLinks_(sh, false); } catch (e) { setStatus_('TODAY_CARDS', '✗ كروت المشاكل: ' + errText_(e)); } return; }
   sh.setFrozenRows(0);

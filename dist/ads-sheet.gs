@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.108.0',
+  VERSION: '1.109.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -1605,7 +1605,7 @@ function writeHealth_() {
   const o = ss_().getSheetByName(APP.T.ORDERS), unk = { p: 0, pr: 0 };
   if (o) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, todayKey_().slice(0, 8) + '01').filter(r => asKey_(r[2]) >= todayKey_().slice(0, 8) + '01')
     .forEach(r => { if (r[3] === APP.UNKNOWN_PLATFORM) unk.p++; if (r[5] === APP.UNKNOWN_PRODUCT) unk.pr++; });
-  const rows = [['نسخة الكود', APP.VERSION], ['مصدر الأوردرات', cfgStr_('orders.method') === 'pixel' ? '⚠️ مشتريات البيكسل' : appOrdersReady_() ? 'أبليكيشن شوبيفاي ✓' : cfgStr_('orders.method')], ['أول سحب', getStatus_('BACKFILL')], ['آخر مزامنة كاملة', getStatus_('FULL')], ['آخر تحديث خلال اليوم', getStatus_('LIVE')], ['آخر تحديث سريع ⚡', getStatus_('QUICK')],
+  const rows = [['نسخة الكود', APP.VERSION], ['مصدر الأوردرات', cfgStr_('orders.method') === 'pixel' ? '⚠️ مشتريات البيكسل' : appOrdersReady_() ? 'أبليكيشن شوبيفاي ✓' : cfgStr_('orders.method')], ['أول سحب', getStatus_('BACKFILL')], ['آخر مزامنة كاملة', getStatus_('FULL')], ['آخر تحديث خلال اليوم', getStatus_('LIVE')], ['آخر تحديث سريع ⚡', getStatus_('QUICK')], ['كروت Today وجدول الحسابات (كل 5 دقايق)', getStatus_('TODAY_FAST')],
     ['الأوردرات', getStatus_('ORDERS')], ['أوردرات من غير تاريخ مفهوم', getStatus_('ORDERS_NODATE')], ['ربط الإعلانات', getStatus_('ADMAP')],
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
@@ -1859,6 +1859,7 @@ function ensureTriggers_() {
   try { ensureMcToggleTrigger_(have); } catch (e) { console.error('toggle trigger: ' + errText_(e)); }
   try { ensureTodayPickTrigger_(have); } catch (e) { console.error('today pick trigger: ' + errText_(e)); }
   if (have.indexOf('analysisTick') < 0) ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
+  if (have.indexOf('todayTick') < 0) ScriptApp.newTrigger('todayTick').timeBased().everyMinutes(TODAY_FAST.EVERY).create();
   if (have.indexOf('liveTick') >= 0 && have.indexOf('dailySync') >= 0) return;
   let every = cfgNum_('sync.live_minutes') || 15;
   every = [1, 5, 10, 15, 30].filter(v => v <= every).pop() || 15;
@@ -1948,18 +1949,25 @@ function liveTick(manual) {
     step_(run, 'Meta', () => syncAds_(today, today));
     if (timeLeft_()) step_(run, 'إضافات', () => runLiveExt_());
     const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_() }), manual ? 120000 : 5000));
+    if (!r.skipped) todayTopRead_(run.start);
     setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، '));
     try { ensureTriggers_(); catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
     if (timeLeft_()) try { runSpendCheck_(manual); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
   } catch (e) { setStatus_('LIVE', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
   finally { endRun_(run); }
 }
-/* One update run: marks LIVE_AT so the 15-minute trigger doesn't start on top of it; timings per step. */
-function startRun_(manual) {
-  const props = PropertiesService.getDocumentProperties(), start = Date.now(), busySince = Number(props.getProperty('LIVE_AT') || 0);
-  if (!manual && busySince && start - busySince < 6 * 60000) return null;
+/*
+ * One update run: marks LIVE_AT so the 15-minute trigger doesn't start on top of it; timings per step.
+ * A trigger run skips itself while another update runs, but waits for a 5-minute Today run (fast: this is one, LIVE_FAST;
+ * 45_today_fast.gs), which is short.
+ */
+function startRun_(manual, fast) {
+  const props = PropertiesService.getDocumentProperties(), entered = Date.now();
+  if (!manual && liveBusy_(props) && (fast || !liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props))) return null;
+  const start = Date.now();
   props.setProperty('LIVE_AT', String(start));
-  DEADLINE_ = start + 4.5 * 60000;
+  if (fast) props.setProperty(TODAY_FAST.FAST_KEY, String(start));
+  DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
   resetCaches_();
   return { start: start, took: [], props: props };
 }
@@ -1997,6 +2005,7 @@ function quickRefresh() {
     step_(run, 'صرف', () => syncAds_(todayKey_(), todayKey_(), true));
     step_(run, 'البنشمارك والرصيد', () => EXT.today.forEach(f => { try { f(); } catch (e) { console.error('ext today: ' + errText_(e)); } }));
     step_(run, 'Today', () => withLock_(() => rebuildViews_({ quick: true }), 120000));
+    todayTopRead_(run.start);
     const secs = Math.round((Date.now() - run.start) / 1000);
     setStatus_('QUICK', '✓ ' + secs + 'ث — ' + run.took.join('، '));
     alert_('اتحدث تاب Today ✅ في ' + secs + ' ثانية\n' + run.took.join('، ') +
@@ -2009,18 +2018,19 @@ function quickRefresh() {
 }
 
 function installTriggers() {
-  const names = ['liveTick', 'dailySync', 'analysisTick'];
+  const names = ['liveTick', 'dailySync', 'analysisTick', 'todayTick'];
   ScriptApp.getProjectTriggers().filter(t => names.indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
+  ScriptApp.newTrigger('todayTick').timeBased().everyMinutes(TODAY_FAST.EVERY).create();
   let every = cfgNum_('sync.live_minutes') || 15;
   every = [1, 5, 10, 15, 30].filter(v => v <= every).pop() || 15;
   ScriptApp.newTrigger('liveTick').timeBased().everyMinutes(every).create();
   ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
   PropertiesService.getDocumentProperties().deleteProperty('TRIGGERS_PAUSED');
-  alert_('التحديث التلقائي شغال ✅\nكل ' + every + ' دقيقة خلال اليوم، ومزامنة كاملة الساعة 12:30 بالليل.');
+  alert_('التحديث التلقائي شغال ✅\nكل ' + every + ' دقيقة خلال اليوم، وكروت Today وجدول الحسابات كل ' + TODAY_FAST.EVERY + ' دقايق، ومزامنة كاملة الساعة 12:30 بالليل.');
 }
 function pauseTriggers() {
-  ScriptApp.getProjectTriggers().filter(t => ['liveTick', 'dailySync', 'analysisTick'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => ['liveTick', 'dailySync', 'analysisTick', 'todayTick'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   PropertiesService.getDocumentProperties().setProperty('TRIGGERS_PAUSED', nowText_());
   alert_('التحديث التلقائي اتوقف ⏸');
 }
@@ -3793,6 +3803,7 @@ function writeToday_() {
   const shown = Utilities.formatDate(noon, 'UTC', 'dd-MMM-yyyy'), month = Utilities.formatDate(noon, 'UTC', 'MMM-yyyy');
   const gap = todayCardRows_(), cards = gap && todayCardsReady_(), view = cards ? todayCardCells_(g) : gap ? todayCardNote_(g) : null;
   let left = todayClosing_(g, today, sum, rows, gap) + 2;
+  const topShape = todayTopShape_(g, today, left - 2, gap, cards); // for the 5-minute run (45_today_fast.gs)
   try { left = todayOffers_(g, left, 'OFFERS & NEW TESTING — ' + month.toUpperCase() + ' (من أول الشهر لحد ' + shown + ')', today, today) + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
   try { todayChecklist_(g, left); } catch (e) { console.error('today checklist: ' + errText_(e)); } // column G, next to the balances
   todayCampaignWarning_(g, todayStockCover_(g, todayBalances_(g, left, today) + 1, today) + 1);
@@ -3804,6 +3815,7 @@ function writeToday_() {
   todayProblemCells_(g); // the problem cards, top right of Closing Date (40_today_problems.gs)
   todayMakeRoom_(g);
   const drew = writeGrid_(sh, g);
+  PropertiesService.getDocumentProperties().setProperty(TODAY_FAST.SHAPE_KEY, topShape);
   try { todayStockGroups_(sh, g); } catch (e) { console.error('today groups: ' + errText_(e)); }
   if (!drew) { try { todayProblemLinks_(sh, false); } catch (e) { setStatus_('TODAY_CARDS', '✗ كروت المشاكل: ' + errText_(e)); } return; }
   sh.setFrozenRows(0);
@@ -10051,13 +10063,14 @@ function writeAnalysisTab_() {
 /*
  * Trigger every 5 minutes: the 15-minute update draws Actions and Analysis last, and skips them when its run has no time
  * left, so they could stay hours old. This draws them in a run of their own when they're ANA.STALE_MIN minutes old or more
- * and no update is running (LIVE_AT), so they're never older than about 20 minutes. Reads the sheet's tabs only.
+ * and no update is running (LIVE_AT; a 5-minute Today run is waited for), so they're never older than about 20 minutes.
+ * Reads the sheet's tabs only.
  */
 function analysisTick() {
   const props = PropertiesService.getDocumentProperties(), start = Date.now();
   const fresh = () => Date.now() - Number(props.getProperty(ANA.AT_KEY) || 0) < ANA.STALE_MIN * 60000;
-  const busy = Number(props.getProperty('LIVE_AT') || 0);
-  if (props.getProperty('TRIGGERS_PAUSED') || fresh() || (busy && start - busy < 6 * 60000)) return;
+  // A running update: skip, but wait for a 5-minute Today run (short; 45_today_fast.gs) instead of losing the turn to it.
+  if (props.getProperty('TRIGGERS_PAUSED') || fresh() || (liveBusy_(props) && (!liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props)))) return;
   try {
     tryLock_(() => {
       if (fresh()) return;
@@ -12255,6 +12268,116 @@ function todayChecklist_(g, r) {
   r += 2;
   if (saved && saved.at) g.set(r, C, 'آخر مراجعة ' + String(saved.at).slice(-5), Object.assign({ fc: '#6b7280' }, mid));
   return r;
+}
+
+/* ======== 45_today_fast.gs ======== */
+/*
+ * Today's top every 5 minutes (since 1.109.0): the cards (Ad spend (Meta) and Shopify's numbers) and the accounts table
+ * under them (every ad account, the totals, GRAND TOTAL). The rest of Today and every other tab stay on the 15-minute
+ * update (liveTick) as before.
+ * A run (todayTick, its own 5-minute trigger): the new orders, today's spend (Meta and TikTok, no catalog split), the cards'
+ * numbers (Shopify by hour + Meta spend by hour), today's rows of Daily Log, then only those cells of Today are written:
+ * B5 (Last Update) and the rows from the cards' period (row SHOPTAB.TC_MODE_ROW) to GRAND TOTAL, columns A:G. The problem
+ * cards (C2:F4), OFFERS, the balances and everything on the right stay as the last full draw left them.
+ * When the table isn't the same shape as in the last full draw (an account or a row came or went, a new day, a new code
+ * version), the whole tab is drawn instead (writeToday_), so nothing under the table is ever written over.
+ * One update at a time (LIVE_AT): this run waits for a running update (the 15-minute one, ⚡, 🔄) to finish, up to
+ * WAIT_STEPS × STEP_MS, then goes; and skips when the numbers shown were read less than FRESH_MS ago. The 15-minute update
+ * and Actions & Analysis wait for this run (it's short) instead of skipping their turn (LIVE_FAST marks it).
+ */
+const TODAY_FAST = {
+  AT_KEY: 'TODAY_TOP_AT', SHAPE_KEY: 'TODAY_TOP_SHAPE', FAST_KEY: 'LIVE_FAST',
+  EVERY: 5, FRESH_MS: 3 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
+};
+
+/* The time a running update started (LIVE_AT), or 0 when none is running (or it died more than BUSY_MS ago). */
+function liveBusy_(props) {
+  const at = Number(props.getProperty('LIVE_AT') || 0);
+  return at && Date.now() - at < TODAY_FAST.BUSY_MS ? at : 0;
+}
+/* The running update is a 5-minute Today run. */
+function liveBusyFast_(props) {
+  const at = liveBusy_(props);
+  return !!at && props.getProperty(TODAY_FAST.FAST_KEY) === String(at);
+}
+/* Waits while an update runs (only a 5-minute Today run when fastOnly), up to WAIT_STEPS × STEP_MS. True when it's over. */
+function waitLive_(props, fastOnly) {
+  const T = TODAY_FAST, busy = () => (fastOnly ? liveBusyFast_(props) : !!liveBusy_(props));
+  for (let i = 0; i < T.WAIT_STEPS && busy(); i++) Utilities.sleep(T.STEP_MS);
+  return !busy();
+}
+/* The numbers on Today's top were read now (the run's start): the 15-minute update, ⚡ and this run set it. */
+function todayTopRead_(at) { PropertiesService.getDocumentProperties().setProperty(TODAY_FAST.AT_KEY, String(at || Date.now())); }
+
+/* Trigger, every 5 minutes: Today's cards and accounts table. */
+function todayTick() {
+  const T = TODAY_FAST, props = PropertiesService.getDocumentProperties(), entered = Date.now();
+  if (props.getProperty('TRIGGERS_PAUSED')) return;
+  if (!waitLive_(props, false)) return; // still running: the next turn
+  if (Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < T.FRESH_MS) return;
+  const run = startRun_(false, true);
+  if (!run) return;
+  DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
+  LOCK_UNTIL_ = run.start + T.LOCK_MS; // Actions & Analysis writing: wait for it, not 60 seconds
+  try {
+    step_(run, 'أوردرات', () => syncOrders_());
+    const today = todayKey_();
+    step_(run, 'صرف', () => syncAds_(today, today, true));
+    step_(run, 'كروت', () => refreshShopCards_());
+    const w = step_(run, 'رسم', () => tryLock_(() => {
+      rebuildDaily_(ADMAP_CHANGED_ || ORDERS_REREAD_ ? '' : today);
+      ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false;
+      return writeTodayTop_();
+    }, Math.max(5000, LOCK_UNTIL_ - Date.now())));
+    if (w.skipped) { setStatus_('TODAY_FAST', 'اتأجل (تحديث تاني بيكتب) — ' + run.took.join('، ')); return; }
+    todayTopRead_(run.start);
+    setStatus_('TODAY_FAST', '✓ ' + Math.round((Date.now() - run.start) / 1000) + 'ث' + (w.value === 'full' ? ' (اترسم Today كله)' : '') + ' — ' + run.took.join('، '));
+  } catch (e) { setStatus_('TODAY_FAST', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
+  finally { LOCK_UNTIL_ = 0; endRun_(run); }
+}
+
+/*
+ * The shape of Today's top (A1:B6 but Last Update, the rows of the accounts table and what's merged in them, the cards' rows),
+ * as drawn by writeToday_: the cells this run writes are where the last full draw put them only while it's the same.
+ */
+function todayTopShape_(g, today, end, gap, cards) {
+  const head = [], colA = [];
+  for (let r = 1; r <= 6; r++) for (let c = 1; c <= 2; c++) if (!(r === 5 && c === 2)) head.push(((g.rows[r - 1] || [])[c - 1] || {}).v);
+  for (let r = 1; r <= end; r++) colA.push(((g.rows[r - 1] || [])[0] || {}).v);
+  return sha_(JSON.stringify([APP.VERSION, today, end, gap, !!cards, g.merges, head, colA]));
+}
+
+/*
+ * Writes Today's cards and accounts table only (inside the lock, after today's Daily Log). Returns 'top', or 'full' when the
+ * table's shape changed since the last full draw and the whole tab was drawn instead.
+ */
+function writeTodayTop_() {
+  const sh = ss_().getSheetByName(APP.T.TODAY), props = PropertiesService.getDocumentProperties(), today = todayKey_();
+  const full = () => { writeToday_(); return 'full'; };
+  if (!sh || !props.getProperty(TODAY_FAST.SHAPE_KEY)) return full();
+  const rows = dailyRows_(), sum = summarize_(rows, today, today), g = todayGrid_();
+  const gap = todayCardRows_(), cards = gap && todayCardsReady_(), view = cards ? todayCardCells_(g) : gap ? todayCardNote_(g) : null;
+  const end = todayClosing_(g, today, sum, rows, gap);
+  if (props.getProperty(TODAY_FAST.SHAPE_KEY) !== todayTopShape_(g, today, end, gap, cards) || sh.getLastRow() < end) return full();
+  const from = SHOPTAB.TC_MODE_ROW, n = end - from + 1, W = 7, out = { v: [], nf: [], bg: [], fc: [], b: [], al: [] };
+  for (let r = from; r <= end; r++) {
+    Object.keys(out).forEach(k => out[k].push([]));
+    for (let c = 1; c <= W; c++) {
+      const x = (g.rows[r - 1] || [])[c - 1];
+      out.v[out.v.length - 1].push(x ? x.v : '');
+      out.nf[out.nf.length - 1].push(x ? x.nf : 'General');
+      out.bg[out.bg.length - 1].push(x ? x.bg : null);
+      out.fc[out.fc.length - 1].push(x ? x.fc : '#000000');
+      out.b[out.b.length - 1].push(x ? x.b : 'normal');
+      out.al[out.al.length - 1].push(x ? x.al : 'left');
+    }
+  }
+  sh.getRange(5, 2).setValue(g.rows[4][1].v); // Last Update
+  sh.getRange(from, 1, n, W).setNumberFormats(out.nf).setValues(out.v).setBackgrounds(out.bg).setFontColors(out.fc)
+    .setFontWeights(out.b).setHorizontalAlignments(out.al);
+  props.deleteProperty('GH_' + APP.T.TODAY); // the next full draw writes the whole page again
+  if (cards) todayCardCharts_(sh, view);
+  return 'top';
 }
 
 /* ======== 90_hooks.gs ======== */

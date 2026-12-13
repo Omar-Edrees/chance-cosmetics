@@ -177,6 +177,7 @@ function ensureTriggers_() {
   try { ensureMcToggleTrigger_(have); } catch (e) { console.error('toggle trigger: ' + errText_(e)); }
   try { ensureTodayPickTrigger_(have); } catch (e) { console.error('today pick trigger: ' + errText_(e)); }
   if (have.indexOf('analysisTick') < 0) ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
+  if (have.indexOf('todayTick') < 0) ScriptApp.newTrigger('todayTick').timeBased().everyMinutes(TODAY_FAST.EVERY).create();
   if (have.indexOf('liveTick') >= 0 && have.indexOf('dailySync') >= 0) return;
   let every = cfgNum_('sync.live_minutes') || 15;
   every = [1, 5, 10, 15, 30].filter(v => v <= every).pop() || 15;
@@ -266,18 +267,25 @@ function liveTick(manual) {
     step_(run, 'Meta', () => syncAds_(today, today));
     if (timeLeft_()) step_(run, 'إضافات', () => runLiveExt_());
     const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_() }), manual ? 120000 : 5000));
+    if (!r.skipped) todayTopRead_(run.start);
     setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، '));
     try { ensureTriggers_(); catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
     if (timeLeft_()) try { runSpendCheck_(manual); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
   } catch (e) { setStatus_('LIVE', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
   finally { endRun_(run); }
 }
-/* One update run: marks LIVE_AT so the 15-minute trigger doesn't start on top of it; timings per step. */
-function startRun_(manual) {
-  const props = PropertiesService.getDocumentProperties(), start = Date.now(), busySince = Number(props.getProperty('LIVE_AT') || 0);
-  if (!manual && busySince && start - busySince < 6 * 60000) return null;
+/*
+ * One update run: marks LIVE_AT so the 15-minute trigger doesn't start on top of it; timings per step.
+ * A trigger run skips itself while another update runs, but waits for a 5-minute Today run (fast: this is one, LIVE_FAST;
+ * 45_today_fast.gs), which is short.
+ */
+function startRun_(manual, fast) {
+  const props = PropertiesService.getDocumentProperties(), entered = Date.now();
+  if (!manual && liveBusy_(props) && (fast || !liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props))) return null;
+  const start = Date.now();
   props.setProperty('LIVE_AT', String(start));
-  DEADLINE_ = start + 4.5 * 60000;
+  if (fast) props.setProperty(TODAY_FAST.FAST_KEY, String(start));
+  DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
   resetCaches_();
   return { start: start, took: [], props: props };
 }
@@ -315,6 +323,7 @@ function quickRefresh() {
     step_(run, 'صرف', () => syncAds_(todayKey_(), todayKey_(), true));
     step_(run, 'البنشمارك والرصيد', () => EXT.today.forEach(f => { try { f(); } catch (e) { console.error('ext today: ' + errText_(e)); } }));
     step_(run, 'Today', () => withLock_(() => rebuildViews_({ quick: true }), 120000));
+    todayTopRead_(run.start);
     const secs = Math.round((Date.now() - run.start) / 1000);
     setStatus_('QUICK', '✓ ' + secs + 'ث — ' + run.took.join('، '));
     alert_('اتحدث تاب Today ✅ في ' + secs + ' ثانية\n' + run.took.join('، ') +
@@ -327,18 +336,19 @@ function quickRefresh() {
 }
 
 function installTriggers() {
-  const names = ['liveTick', 'dailySync', 'analysisTick'];
+  const names = ['liveTick', 'dailySync', 'analysisTick', 'todayTick'];
   ScriptApp.getProjectTriggers().filter(t => names.indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
+  ScriptApp.newTrigger('todayTick').timeBased().everyMinutes(TODAY_FAST.EVERY).create();
   let every = cfgNum_('sync.live_minutes') || 15;
   every = [1, 5, 10, 15, 30].filter(v => v <= every).pop() || 15;
   ScriptApp.newTrigger('liveTick').timeBased().everyMinutes(every).create();
   ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
   PropertiesService.getDocumentProperties().deleteProperty('TRIGGERS_PAUSED');
-  alert_('التحديث التلقائي شغال ✅\nكل ' + every + ' دقيقة خلال اليوم، ومزامنة كاملة الساعة 12:30 بالليل.');
+  alert_('التحديث التلقائي شغال ✅\nكل ' + every + ' دقيقة خلال اليوم، وكروت Today وجدول الحسابات كل ' + TODAY_FAST.EVERY + ' دقايق، ومزامنة كاملة الساعة 12:30 بالليل.');
 }
 function pauseTriggers() {
-  ScriptApp.getProjectTriggers().filter(t => ['liveTick', 'dailySync', 'analysisTick'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => ['liveTick', 'dailySync', 'analysisTick', 'todayTick'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   PropertiesService.getDocumentProperties().setProperty('TRIGGERS_PAUSED', nowText_());
   alert_('التحديث التلقائي اتوقف ⏸');
 }
