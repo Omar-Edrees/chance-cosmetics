@@ -249,18 +249,18 @@ function todayClosing_(g, today, sum, rows, gap) {
   const metaSpend = (sum.byPlatform.META || {}).spend || 0, isMsg = a => !!a.id && isMsgAccount_(a.id);
   const msgAccs = accs.META.filter(isMsg), metaStyle = { bg: S.META_TOTAL, b: 'bold', fc: '#1d4ed8' };
   if (msgAccs.length) {
-    // The messages account (accounts.messages_only, Chance 26) apart, like Closing's ROAS BREAKDOWN: the conversion accounts
-    // and CONVERSIONS TOTAL (their spend, the orders of Meta ads and DIRECT), then MESSAGES (its spend and the MANUAL
-    // (draft) orders: the chats' orders), then META TOTAL = the two.
+    // The messages account (accounts.messages_only, Chance 26) apart: the conversion accounts and CONVERSIONS TOTAL (their
+    // spend, the orders of Meta ads and DIRECT), then MESSAGES with its spend only (no orders, CPP, ROAS or AOV, until the
+    // chats' orders are tracked), then META TOTAL = the two accounts' spend with the orders of CONVERSIONS TOTAL.
+    // The MANUAL (draft) orders keep their own row, above ORGANIC (BIO).
     const msgSpend = msgAccs.reduce((s, a) => s + a.spend, 0);
     block('META', S.META, accs.META.filter(a => !isMsg(a)), 'META');
     total('CONVERSIONS TOTAL', { bg: S.CONV_TOTAL, b: 'bold', fc: '#1d4ed8' }, metaSpend - msgSpend, ['META', APP.DIRECT], dirNote);
-    const m = of([APP.MANUAL]);
     g.set(r, 1, 'MESSAGES', { bg: S.MSG, fc: '#ffffff', b: 'bold', al: 'center' });
-    line(r, msgAccs.map(a => a.name).join(' + ') + ' (MANUAL ORDERS)', msgSpend, m.orders, m.revenue, { b: 'bold' }, true);
-    g.cell(r, 7).v = netAov([APP.MANUAL]);
+    line(r, msgAccs.map(a => a.name).join(' + ') + ' (صرف بس)', msgSpend, 0, 0, { b: 'bold' }, false);
+    [4, 5, 6, 7].forEach(c => { g.cell(r, c).v = ''; });
     r++;
-    total('META TOTAL', metaStyle, metaSpend, ['META', APP.DIRECT, APP.MANUAL], 'الكونفرجن + المسجات');
+    total('META TOTAL', metaStyle, metaSpend, ['META', APP.DIRECT], 'الكونفرجن + صرف المسجات');
   } else {
     block('META', S.META, accs.META, 'META');
     total('META TOTAL', metaStyle, metaSpend, ['META', APP.DIRECT], dirNote);
@@ -280,7 +280,6 @@ function todayClosing_(g, today, sum, rows, gap) {
     [APP.UNKNOWN_PLATFORM, 'NO SOURCE', 'من غير بيانات مصدر']].forEach(x => {
     const t = sum.byPlatform[x[0]] || { orders: 0, revenue: 0 };
     if ((x[0] === APP.UNKNOWN_PLATFORM || x[0] === APP.META_OUT) && !t.orders) return;
-    if (x[0] === APP.MANUAL && msgAccs.length) return; // in MESSAGES, with the messages account's spend
     const style = { bg: S.OTHER };
     g.set(r, 1, x[1], { bg: S.OTHER, b: 'bold' });
     g.set(r, 2, x[2], style);

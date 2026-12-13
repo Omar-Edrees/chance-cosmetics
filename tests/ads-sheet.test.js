@@ -2542,6 +2542,37 @@ test('Meta Campaigns: إعلان Meta بتقسم صرفه على المنتجا�
   assert.deepEqual(Object.keys(JSON.parse(e.c.propGetBig_('MCAMP_CAT_KIND'))).sort(), ['1200000000811', '1200000000911', '1200000000999']);
 });
 
+test('Meta Campaigns: تغيير الفترة في B2 بيحط أرقامها على طول، وبعدين بيحدّث الصرف من Meta كأنك دوست تحديث', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
+  const ad = (n, spend) => Object.assign(adRow(d(n), '1200000000811', spend), { campaign_id: 'C8', campaign_name: 'Camp C8',
+    adset_id: 'SC8', adset_name: 'Set C8', ad_name: 'Ad 811', impressions: '1000', inline_link_clicks: '20' });
+  const now = ad(0, 100), rows = [ad(1, 100), ad(2, 100), now];
+  const e = env({ ads: { [A1]: rows }, activeAds: { [A1]: ['1200000000811'] },
+    creatives: { 1200000000811: 'https://chance-cosmetics.com/products/lip-oil' } });
+  e.c.setupAll();
+  const pull = () => { for (let i = 0; i < 20 && e.doc.BACKFILL; i++) e.c.backfillStep(); };
+  delete e.doc.BACKFILL;
+  e.c.startBackfill_(d(3), d(1));
+  pull();
+  liveAll(e);
+  const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
+  const spend = () => v()[v().findIndex(r => String(r[4]).trim() === 'Camp C8')][7];
+  assert.equal(spend(), 100, 'النهارده');
+  now.spend = '250'; // صرفت أكتر من آخر رسمة
+  sh.getRange('B2').setValue('آخر 3 أيام');
+  const edit = { range: { getColumn: () => 2, getRow: () => 2, getSheet: () => sh, getNumRows: () => 1, getNumColumns: () => 1, getValue: () => 'آخر 3 أيام' } };
+  e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
+  assert.equal(spend(), 300, 'على طول من الكاش: أرقام آخر رسمة');
+  e.c.mcToggleEdit(edit);
+  assert.equal(spend(), 450, 'بعد التحديث: صرف النهارده الجديد من Meta');
+  assert.match(e.c.getStatus_('MCAMP_B2'), /✓ \d+ث — أوردرات/);
+  assert.equal(e.doc.MCAMP_B2_RUN, undefined, 'خلص');
+  // تغيير تاني وواحد لسه شغال: مفيش تحديث تاني، اللي شغال بيرسم التاب تاني في الآخر
+  e.doc.MCAMP_B2_RUN = String(Date.now());
+  e.c.mcToggleEdit(edit);
+  assert.equal(e.doc.MCAMP_B2_AGAIN, '1');
+});
+
 test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغّل ويقفل الكامبين في Meta على طول، والميزانية اليومية قبل الصرف', () => {
   const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
   const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
@@ -3288,11 +3319,15 @@ test('حساب المسجات (Chance 26، accounts.messages_only): مش بيط�
   for (let r = web + 2; r < web + 25; r++) for (let c = 3; c <= fv[0].length; c++) if (colors.indexOf(f.attr(r, c).bg) >= 0) webColored++;
   assert.ok(webColored > 0, 'حساب الموقع ليه ألوان عادي');
 
-  // Today: حسابات الكونفرجن وتوتالها، وتحتها حساب المسجات بصرفه والأوردرات المانيول (زي MESSAGES في Closing)، وبعدين META TOTAL الاتنين
+  // Today: حسابات الكونفرجن وتوتالها، وتحتها حساب المسجات بصرفه بس (من غير أوردرات ولا رواز)، وبعدين META TOTAL = صرف الاتنين
+  // وأوردرات الكونفرجن. المانيول في صفه لوحده فوق ORGANIC (BIO)
   const row = l => todayRow(e, l).slice(2, 6);
-  assert.deepEqual([row('CONVERSIONS TOTAL'), row('MESSAGES'), row('META TOTAL')], [[100, 1, 100, 4], [500, 1, 500, 1.4], [600, 2, 300, 1.83]]);
-  assert.equal(todayRow(e, 'MESSAGES')[1], 'Chance 26 (MANUAL ORDERS)');
-  assert.equal(todayRow(e, 'MANUAL (DRAFT)'), undefined, 'المانيول في صف المسجات، مش صف لوحده');
+  assert.deepEqual([row('CONVERSIONS TOTAL'), row('MESSAGES'), row('META TOTAL')], [[100, 1, 100, 4], [500, '', '', ''], [600, 1, 600, 0.67]]);
+  assert.equal(todayRow(e, 'MESSAGES')[6], '', 'مفيش AOV للمسجات');
+  assert.equal(todayRow(e, 'MESSAGES')[1], 'Chance 26 (صرف بس)');
+  assert.equal(todayRow(e, 'MANUAL (DRAFT)')[3], 1, 'المانيول في صفه لوحده');
+  const labs = e.ss.getSheetByName('Today').getDataRange().getValues().map(r => r[0]);
+  assert.equal(labs.indexOf('ORGANIC (BIO)') - labs.indexOf('MANUAL (DRAFT)'), 1, 'المانيول فوق ORGANIC (BIO) على طول');
   assert.equal(todayRow(e, 'GRAND TOTAL')[3], 2);
 
   // صرفه لسه في Closing
@@ -3590,11 +3625,11 @@ test('Today: Chance 26 (حساب المسجات) لوحده تحت CONVERSIONS T
     orders: [flow(1, '1200000000511', 400), flow(2, '1200000000512', 600), flow(3, '1200000000531', 500), flow(4, '1200000000511', 300, old),
       flow(5, '1200000000511', 900, prev)] });
   e.c.setupAll(); liveAll(e); liveAll(e);
-  // Chance 26 (حساب المسجات) لوحده تحت CONVERSIONS TOTAL: صرفه والأوردرات المانيول (مفيش النهارده)، و META TOTAL الاتنين
+  // Chance 26 (حساب المسجات) لوحده تحت CONVERSIONS TOTAL: صرفه بس، و META TOTAL صرف الاتنين
   const tv = e.ss.getSheetByName('Today').getDataRange().getValues(), lab = tv.map(r => r[0]);
   const conv = lab.indexOf('CONVERSIONS TOTAL'), msgAt = lab.indexOf('MESSAGES'), metaAt = lab.indexOf('META TOTAL');
   assert.deepEqual([msgAt - conv, metaAt - msgAt], [1, 1], 'CONVERSIONS TOTAL وتحته MESSAGES وتحته META TOTAL');
-  assert.deepEqual(tv[msgAt].slice(1, 7), ['Chance 26 (MANUAL ORDERS)', 100, 0, '', 0, '']);
+  assert.deepEqual(tv[msgAt].slice(1, 7), ['Chance 26 (صرف بس)', 100, '', '', '', '']);
   assert.ok(!tv.slice(0, conv).some(r => r[1] === 'Chance 26'), 'مش مع حسابات الكونفرجن');
   assert.equal(tv[conv][2] + 100, tv[metaAt][2], 'META TOTAL = الكونفرجن + المسجات');
   const read = () => { const rg = e.ss.getSheetByName('Today').getDataRange(), v = rg.getValues(), f = rg.getFormulas();
