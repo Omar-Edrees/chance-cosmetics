@@ -1160,7 +1160,7 @@ function writeMetaCamps_() {
   // The accounts cards: Meta, then TikTok. A line per account (and all of them): the period's duplication first, then
   // ROAS of the decision's days against the 7 and the 14, who pulled it down and what to scale.
   let r = 5;
-  const cardHead = { bg: '#e8eefc', b: 'bold', al: 'center', wr: true, va: 'middle' }, pcards = [];
+  const cardHead = { bg: '#e8eefc', b: 'bold', al: 'center', wr: true, va: 'middle' }, pcards = [], cardRows = [];
   const cardHeader = (word, plat) => {
     g.set(r, 1, 'حسابات ' + word, cardHead); g.fill(r, 2, 3, cardHead);
     g.set(r, 5, 'أوردرات ' + word + ' (الفترة)', cardHead);
@@ -1182,21 +1182,29 @@ function writeMetaCamps_() {
     const state = isMsg ? MSG_TAG : ch === null ? '' : ch <= -0.1 ? '📉 نازل' : ch >= 0.1 ? '📈 طالع' : '➖ ثابت';
     const drag = !isMsg && typeof R === 'number' && S > 0 ? camps.filter(c => c.w[3].spend > 0)
       .map(c => ({ c: c, v: c.w[3].spend * ((mcStats_(c.w[3]).roas || 0) - R) / S })).filter(x => x.v <= -0.01).sort((a, b) => a.v - b.v).slice(0, 3) : [];
-    const up = camps.filter(c => c.verdict.code === '🟢').sort((a, b) => mcStats_(b.w[3]).roas - mcStats_(a.w[3]).roas).slice(0, 3);
-    const back = camps.filter(c => c.verdict.code === '🔁').slice(0, 2);
+    const up = camps.filter(c => c.verdict.code === '🟢').sort((a, b) => mcStats_(b.w[3]).roas - mcStats_(a.w[3]).roas);
+    const back = camps.filter(c => c.verdict.code === '🔁');
+    // At most 3 a list (one stopped good one among them when there is one), each campaign on a row of its own: the card's
+    // other cells merged down those rows (like BOUGHT WITH in Today), so a card is never one tall row pushing the table down.
+    const nUp = Math.min(up.length, back.length ? 2 : 3);
+    const scale = up.slice(0, nUp).map(c => c.name + ' (' + round2_(mcStats_(c.w[3]).roas) + ')').concat(back.slice(0, 3 - nUp).map(c => '🔁 ' + c.name));
+    const pulled = isMsg ? ['كامبينات مسجات: مش بيتحكم عليها بـ Shopify ROAS'] : drag.length ? drag.map(x => x.c.name + ' (' + (Math.round(x.v * 100) / 100) + ')')
+      : [ch !== null && ch < 0 ? 'نزول خفيف في كذا كامبين' : '—'];
+    const n = Math.max(pulled.length, scale.length, 1), mid = { va: 'middle' };
     g.set(r, 1, label, { b: 'bold', va: 'middle' });
-    g.merge(r, 1, 1, 4);
+    g.merge(r, 1, n, 4);
+    cardRows.push(r);
     pcards.push({ r: r, plat: plat, ids: ids, isMsg: isMsg }); // the period's duplication (5 to 7): paint
+    if (n > 1) for (let k = 5; k <= 14; k++) g.merge(r, k, n, 1);
     g.set(r, 8, state, { al: 'center', va: 'middle', bg: isMsg ? MC.BG['💬'] : ch === null ? null : ch <= -0.1 ? '#f4cccc' : ch >= 0.1 ? '#d9ead3' : null });
     [S, s3.orders, s3.roas, s7.roas, s14.roas].forEach((v, i) => g.set(r, 9 + i, typeof v === 'number' ? (i < 2 ? Math.round(v) : round2_(v)) : '',
       { nf: i < 2 ? '#,##0' : '0.00', al: 'center', va: 'middle' }));
     g.set(r, 14, ch === null ? '' : Math.round(ch * 1000) / 1000, { nf: '+0%;-0%;0%', al: 'center', va: 'middle', fc: ch === null || isMsg ? '#000000' : ch < 0 ? '#cc0000' : '#38761d', b: 'bold' });
-    // One campaign a line (a cell with a lot in it is never one long line), at most 3.
-    g.set(r, 15, isMsg ? 'كامبينات مسجات: مش بيتحكم عليها بـ Shopify ROAS' : drag.length ? drag.map(x => x.c.name + ' (' + (Math.round(x.v * 100) / 100) + ')').join('\n') : ch !== null && ch < 0 ? 'نزول خفيف في كذا كامبين' : '—', { wr: true, va: 'middle' });
-    g.merge(r, 15, 1, 7);
-    g.set(r, 22, up.map(c => c.name + ' (' + round2_(mcStats_(c.w[3]).roas) + ')').concat(back.map(c => '🔁 ' + c.name)).join('\n') || '—', { wr: true, va: 'middle' });
-    g.merge(r, 22, 1, 2);
-    r++;
+    for (let i = 0; i < n; i++) {
+      g.set(r + i, 15, pulled[i] || '', mid); g.merge(r + i, 15, 1, 7);
+      g.set(r + i, 22, scale[i] || (i ? '' : '—'), mid); g.merge(r + i, 22, 1, 2);
+    }
+    r += n;
   };
   const cards = (plat, word, camps, J) => {
     cardHeader(word, plat);
@@ -1406,9 +1414,13 @@ function writeMetaCamps_() {
   }
   propSetBig_(MCP.ROWS, JSON.stringify(tasks));
   propSetBig_(MCP.TOGGLES, JSON.stringify(toggles));
-  // Each campaign's row, for the links in Today's OFFERS & NEW TESTING table (fixed in place there at once).
+  // Each campaign's and ad set's row, for the links in Today's OFFERS & NEW TESTING table (fixed in place there at once):
+  // 'META|id' for a campaign, 'META|adset:id' for an ad set (todayPickKey_).
   const campRows = {};
-  ids.forEach((x, i) => { const k = String(x[0]).split('|'); if (k[1] === 'campaign') campRows[k[0] + '|' + k.slice(2).join('|')] = first + i; });
+  ids.forEach((x, i) => {
+    const k = String(x[0]).split('|'), id = k.slice(2).join('|');
+    if (k[1] === 'campaign') campRows[k[0] + '|' + id] = first + i; else if (k[1] === 'adset') campRows[k[0] + '|adset:' + id] = first + i;
+  });
   propSetBig_(MCP.LINKS, JSON.stringify({ gid: sh.getSheetId(), rows: campRows }));
   try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
   const drew = writeGrid_(sh, g);
@@ -1429,6 +1441,11 @@ function writeMetaCamps_() {
   props.setProperty(MCP.CACHE, JSON.stringify({ day: todayKey_(), sig: sig }));
   // The widths every time (a narrow المؤشر column even when the rest is the same), and the ID column hidden.
   MCP.WIDTHS.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  // Each card's name bigger than the numbers next to it (the rest of column A back to normal: rows move between draws).
+  try {
+    sh.getRange(5, 1, Math.max(sh.getLastRow() - 4, 1), 1).setFontSize(10);
+    cardRows.forEach(x => sh.getRange(x, 1).setFontSize(12));
+  } catch (e) { console.error('card titles: ' + errText_(e)); }
   sh.showColumns(MCP.NAME_COL, MCP.ID_COL - MCP.NAME_COL); // the ID column moved: the old one is a column with numbers now
   sh.hideColumns(MCP.ID_COL);
   if (!drew && same) return;

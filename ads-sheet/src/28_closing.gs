@@ -13,13 +13,18 @@
  * before discounts, no shipping, after the order's edits (a piece added counts, one taken off or swapped doesn't), on the day the
  * order was made; cancellations and returns don't change it: 32_shopify_orders.gs), NET SALES (the Total sales card without shipping: Shopify's total_sales of the
  * day − its shipping_charges, refreshShopNet_ in 30_shopify_tab.gs; every store order, after that day's returns), REVENUE (delivered orders only, what was
- * collected), TOTAL UNITS, UPO (units ÷ orders), TOTAL ORDERS again (next to the status columns), CANCEL RATE (cancelled before
+ * collected), NET PROFIT (1.107.0: what's really left after everything, closingProfit_), TOTAL UNITS, UPO (units ÷ orders), TOTAL ORDERS again (next to the status columns), CANCEL RATE (cancelled before
  * shipping ÷ the orders), CONFIRMATION RATE (shipped ÷ the orders), IN SHIPPING (shipped, not delivered or back yet), DELIVERY RATE
  * (delivered ÷ shipped), DELIVERED, OVERALL DELIVERY RATE (delivered ÷ the orders), CPL (spend ÷ orders), CPO (spend ÷ delivered),
  * CROSS-SELL REVENUE (what was added to delivered orders after they were placed). The rates of a week or month count only
  * the orders of the days that have a status (knownOrders).
  * Where each order stands comes from 19_order_status.gs (read from Shopify up to ORDER_STATUS_AT): later days show those
  * columns empty, and ACTUAL ROAS / CPO of a week or month use only the spend of the days that have them.
+ *
+ * NET PROFIT = what the day's orders leave (43_unit_econ.gs, econLeft_: a delivered one what it left after its goods,
+ * shipping and packaging, a returned one − its return fee, a cancelled one 0, one still open as likely as the store's rates
+ * say) − the spend (with costs.ad_tax_pct) − the day's share of the fixed costs (costs.fixed_month ÷ the month's days, so
+ * the month's total takes them all). Green when ≥ 0, red under. Empty without the costs tab (econStore_).
  *
  * Next to it, on the same rows (one empty column in between), a table of its own: ROAS BREAKDOWN (CLOSING.SIDE), the
  * same day's ROAS split by where the orders came from. ROAS = the orders' totals as made (like ROAS in the table) ÷ spend.
@@ -36,7 +41,7 @@ const CLOSING = {
   // spend was pulled again (DIRTY_KEY, from backfillStep), so they always show the same numbers as Actual ROAS.
   REFRESH_KEY: 'CLOSING_ARCHIVE_REFRESHED', DIRTY_KEY: 'CLOSING_ARCHIVE_DIRTY',
   DARK: '#1f2937', WEEK: '#dbe8fb', HEAD: '#fff200', TOTAL: '#e0e0e0', ACTUAL: '#e2f0d9', TODAY: '#fff7d6', SOFT: '#4b5563',
-  /* [header, value(t), number format, tinted (delivered / actual numbers)] */
+  /* [header, value(t), number format, tinted (delivered / actual numbers), its own color by value (optional)] */
   COLS: [
     ['TOTAL SPEND', t => round2_(t.spend), '#,##0', false],
     ['TOTAL ORDERS', t => t.orders, '#,##0', false],
@@ -48,6 +53,7 @@ const CLOSING = {
     // Total sales − shipping from Shopify, for every day counted, else empty rather than too small.
     ['NET SALES', t => (t.shopN > 0 && !t.shopMiss ? round2_(t.shop) : ''), '#,##0', false],
     ['REVENUE', t => (t.known ? round2_(t.revenue) : ''), '#,##0', true],
+    ['NET PROFIT', t => (t.profitN > 0 ? Math.round(t.profit - t.fixed) : ''), '#,##0;-#,##0', false, v => (v === '' ? null : v >= 0 ? '#b7e1cd' : '#f4c7c3')],
     ['TOTAL UNITS', t => t.units, '#,##0', false],
     ['UPO', t => ratioOrBlank_(t.units, t.orders, 2), '0.00', false],
     ['TOTAL ORDERS', t => t.orders, '#,##0', false],
@@ -97,7 +103,8 @@ function closingArchiveName_(month) { return closingMonthName_(month) + CLOSING.
 function closingZero_() {
   return { spend: 0, knownSpend: 0, orders: 0, knownOrders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
     shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false,
-    metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0 };
+    metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0,
+    profit: 0, profitN: 0, fixed: 0 };
 }
 function closingAdd_(into, x) { Object.keys(into).forEach(k => { if (k === 'known') into.known = into.known || x.known; else into[k] += x[k]; }); return into; }
 
@@ -107,8 +114,9 @@ function closingAdd_(into, x) { Object.keys(into).forEach(k => { if (k === 'know
  * Orders from Orders Raw: every store order but the outside account's (META OUT), as GRAND TOTAL. Units: from Shopify
  * (19_order_status.gs) when it has the order, else the order's product lines. Status numbers only for days up to ORDER_STATUS_DAY.
  */
-function closingData_(month) { return bizDays_(month + '-01', closingKey_(month, closingDays_(month))); }
-function bizDays_(from, to) {
+function closingData_(month) { return bizDays_(month + '-01', closingKey_(month, closingDays_(month)), true); }
+/* withProfit: each day's profit before the fixed costs too (profit, profitN = 1: NET PROFIT), when the costs tab is there. */
+function bizDays_(from, to, withProfit) {
   const days = {};
   const day = k => days[k] || (days[k] = closingZero_());
   dailyRows_().forEach(r => {
@@ -125,12 +133,13 @@ function bizDays_(from, to) {
     const t = day(d), s = num_(a[10]);
     t.msgSpend += s; t.metaSpend -= s;
   });
-  const known = metaIdsOf_(ads), gross = grossSalesMap_(), net = grossSalesMap_(true);
+  const known = metaIdsOf_(ads), gross = grossSalesMap_(), net = grossSalesMap_(true), econ = withProfit ? closingEcon_() : null;
   recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
     const d = asKey_(o[2]);
     if (!d || d < from || d > to || outsideMeta_(o, known)) return;
     const t = day(d), st = orderStatus_(o[0]);
     t.orders++; t.sales += num_(o[7]);
+    if (econ) { const x = econOrder_(o); if (x) t.profit += econLeft_(x, econ.ref); }
     if (gross.has(String(o[0]))) { t.gross += gross.get(String(o[0])); t.grossN++; }
     if (net.has(String(o[0]))) { t.net += net.get(String(o[0])); t.netN++; }
     const ch = closingChannel_(o[3]);
@@ -144,7 +153,12 @@ function bizDays_(from, to) {
     if (st.code === 'D') { t.delivered++; t.revenue += st.revenue === null || st.revenue === undefined ? num_(o[7]) : st.revenue; t.cross += st.cross || 0; }
   });
   Object.keys(days).forEach(k => { if (k <= orderStatusDay_()) { days[k].known = true; days[k].knownSpend = days[k].spend; days[k].knownOrders = days[k].orders; } });
+  if (econ) Object.keys(days).forEach(k => { days[k].profit -= days[k].spend * (1 + taxRate_()); days[k].profitN = 1; });
   return days;
+}
+/* What NET PROFIT needs: {ref (the whole store's rates, for an order still open)}, or null without the costs tab. */
+function closingEcon_() {
+  try { return econStore_().ok ? { ref: econRefOf_('', '', '') } : null; } catch (e) { console.error('closing econ: ' + errText_(e)); return null; }
 }
 
 /* The weeks like House of Beauty: 1–7, 8–14, 15–21, then 22 to the month's end. */
@@ -153,6 +167,7 @@ function closingWeeks_(month) { return [[1, 7], [8, 14], [15, 21], [22, closingD
 /* Draws a month (Closing or an archive) on grid g. today: days after it stay empty (the current month). */
 function closingGrid_(month, title, note, today, updated) {
   const C = CLOSING, g = todayGrid_(), W = 1 + C.COLS.length, data = closingData_(month), all = closingZero_(), shop = shopNetDays_();
+  const fixDay = closingEcon_() ? econFixMonth_() / closingDays_(month) : null; // NET PROFIT: each day's share of the fixed costs
   const SC = W + 2, side = closingSideCols_(); // ROAS BREAKDOWN: from column SC, one empty column after the table
   g.width = closingWidth_();
   const band = (r, text, bg, fc) => { g.set(r, 1, text, { bg: bg, fc: fc, b: 'bold', al: 'center' }); g.fill(r, 2, W - 1, { bg: bg }); g.merge(r, 1, 1, W); };
@@ -172,6 +187,8 @@ function closingGrid_(month, title, note, today, updated) {
     'CANCEL RATE = اللي اتلغى قبل الشحن ÷ TOTAL ORDERS. CONFIRMATION RATE = اللي اتشحن ÷ TOTAL ORDERS. IN SHIPPING = اتشحن ولسه في الشحن (مااتسلمش ومارجعش). ' +
     'DELIVERY RATE = المتسلم ÷ اللي اتشحن (بتعلى لما الشحنات توصل). DELIVERED = اتسلم واتحصّل. OVERALL DELIVERY RATE = المتسلم ÷ TOTAL ORDERS. ' +
     'نسب الأسبوع والشهر على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف. ' +
+    'NET PROFIT = صافي الربح بعد كل حاجة: اللي سابته الأوردرات (المتسلم بعد البضاعة والشحن والتغليف، والمرتجع بيخسر رسوم رجوعه، والملغي صفر، واللي لسه مفتوح على نسب تسليم المتجر) ' +
+    '− الصرف − نصيب اليوم من المصاريف الثابتة (costs.fixed_month ÷ أيام الشهر). أخضر = كسبان، أحمر = خسران. ' +
     'UPO = القطع ÷ الأوردرات. CPL = الصرف ÷ كل الأوردرات. CPO = الصرف ÷ المتسلم. CROSS-SELL REVENUE = اللي اتزود على الأوردرات المتسلمة بعد ما اتعملت (جوه REVENUE). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأيام اللي بعدها أعمدة الحالة فيها فاضية لحد التحديث الجاي.', { fc: C.SOFT });
   g.merge(3, 1, 1, W);
@@ -186,7 +203,10 @@ function closingGrid_(month, title, note, today, updated) {
   let r = 5;
   const line = (label, t, style, tint) => {
     g.set(r, 1, label, Object.assign({ al: 'center' }, style));
-    C.COLS.forEach((c, i) => g.set(r, 2 + i, t ? c[1](t) : '', Object.assign({ nf: c[2], al: 'center' }, style, tint && c[3] && !style.bg ? { bg: C.ACTUAL } : {})));
+    C.COLS.forEach((c, i) => {
+      const v = t ? c[1](t) : '', own = c[4] ? c[4](v) : null;
+      g.set(r, 2 + i, v, Object.assign({ nf: c[2], al: 'center' }, style, tint && c[3] && !style.bg ? { bg: C.ACTUAL } : {}, own ? { bg: own, b: 'bold', fc: '#000000' } : {}));
+    });
     side.forEach((c, i) => g.set(r, SC + i, t ? c[1](t) : '', Object.assign({ nf: c[2], al: 'center' }, style)));
     r++;
   };
@@ -209,6 +229,7 @@ function closingGrid_(month, title, note, today, updated) {
       if (today && k > today) { line(label, null, { fc: '#9ca3af' }, false); continue; }
       const t = data[k] || closingZero_();
       if (k <= orderStatusDay_()) { t.known = true; t.knownOrders = t.orders; }
+      if (fixDay !== null) { t.fixed = fixDay; t.profitN = 1; }
       if (typeof shop[k] === 'number') { t.shop = shop[k]; t.shopN = 1; } else t.shopMiss = 1;
       closingAdd_(sum, t);
       line(label, t, today && k === today ? { bg: C.TODAY, b: 'bold' } : {}, true);
