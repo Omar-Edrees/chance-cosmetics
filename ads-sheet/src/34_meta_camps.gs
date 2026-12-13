@@ -216,14 +216,11 @@ function mcTtState_() {
  *  - الميزانية اليومية: a new number there becomes the daily budget of that campaign or ad set (where the budget is set:
  *    the campaign with CBO, else each ad set; not a lifetime budget).
  * Done: a note on the cell and a message at the bottom. Refused: the cell goes back and the note says why. Health: "MCAMP_TOGGLE".
- *  - B2 (the period): the simple onEdit already put the period's numbers from the cache (at once); this one then updates
- *    it all like the 📊 button (today's orders and spend, Meta, the tab: mcPeriodRefresh_), so the spend is the latest.
  */
 function mcToggleEdit(e) {
   try {
     const rg = e && e.range;
     if (!rg || rg.getSheet().getName() !== MC.TAB || rg.getNumRows() !== 1 || rg.getNumColumns() !== 1) return;
-    if (rg.getRow() === 2 && rg.getColumn() === 2) { mcPeriodRefresh_(); return; }
     if (rg.getColumn() === MCP.TOGGLE_COL) mcToggle_(rg.getSheet(), rg.getRow(), rg.getValue());
     else if (rg.getColumn() === MCP.BUDGET_COL) mcBudget_(rg.getSheet(), rg.getRow(), rg.getValue());
   } catch (err) { console.log('mcToggleEdit: ' + errText_(err)); }
@@ -457,33 +454,6 @@ function mcRefreshRun_() {
     else PropertiesService.getDocumentProperties().setProperty(MC.DRAWN_KEY, String(run.start));
     return { skipped: !!w.skipped, secs: Math.round((Date.now() - run.start) / 1000), took: run.took.join('، ') };
   } finally { LOCK_UNTIL_ = 0; endRun_(run); }
-}
-
-/*
- * B2 changed (mcToggleEdit): the whole tab updated like the 📊 button, with a message at the bottom while it reads and when
- * it's done. A change while one is running: that one draws the tab again at its end (the period in B2 then), no second run.
- * Health: "MCAMP_B2".
- */
-const MC_B2 = { RUN: 'MCAMP_B2_RUN', AGAIN: 'MCAMP_B2_AGAIN', MAX_MS: 6 * 60000 };
-function mcPeriodRefresh_() {
-  const props = PropertiesService.getDocumentProperties(), now = Date.now(), busy = Number(props.getProperty(MC_B2.RUN) || 0);
-  const toast = (t, s) => { try { ss_().toast(t, MC.TAB, s); } catch (e) { /* مفيش شاشة */ } };
-  if (busy && now - busy < MC_B2.MAX_MS) { props.setProperty(MC_B2.AGAIN, '1'); return; }
-  props.setProperty(MC_B2.RUN, String(now));
-  props.deleteProperty(MC_B2.AGAIN);
-  try {
-    toast('⏳ بحدّث أرقام ' + mcChoice_() + ' (الصرف والأوردرات و Meta)…', 20);
-    const x = mcRefreshRun_();
-    if (props.getProperty(MC_B2.AGAIN)) {
-      props.deleteProperty(MC_B2.AGAIN);
-      tryLock_(() => writeMetaCamps_(), lockWait_());
-    }
-    setStatus_('MCAMP_B2', (x.skipped ? '⚠️ اتقرت بس تحديث تاني بيكتب' : '✓ ' + x.secs + 'ث') + ' — ' + x.took);
-    toast(x.skipped ? 'الأرقام اتقرت، والتاب هيترسم خلال 5 دقايق' : '✅ اتحدثت أرقام ' + mcChoice_() + ' في ' + x.secs + ' ثانية', 5);
-  } catch (e) {
-    setStatus_('MCAMP_B2', '✗ ' + errText_(e));
-    toast('✗ ماتحدثش: ' + errText_(e), 8);
-  } finally { props.deleteProperty(MC_B2.RUN); }
 }
 
 function mcZero_() { return { spend: 0, imp: 0, reach: 0, clicks: 0, v3: 0, orders: 0, revenue: 0 }; }

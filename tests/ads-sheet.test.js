@@ -2542,7 +2542,7 @@ test('Meta Campaigns: إعلان Meta بتقسم صرفه على المنتجا�
   assert.deepEqual(Object.keys(JSON.parse(e.c.propGetBig_('MCAMP_CAT_KIND'))).sort(), ['1200000000811', '1200000000911', '1200000000999']);
 });
 
-test('Meta Campaigns: تغيير الفترة في B2 بيحط أرقامها على طول، وبعدين بيحدّث الصرف من Meta كأنك دوست تحديث', () => {
+test('Meta Campaigns: تغيير الفترة في B2 بيحط أرقامها على طول من الكاش بس، من غير تحديث ولا رسم', () => {
   const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
   const ad = (n, spend) => Object.assign(adRow(d(n), '1200000000811', spend), { campaign_id: 'C8', campaign_name: 'Camp C8',
     adset_id: 'SC8', adset_name: 'Set C8', ad_name: 'Ad 811', impressions: '1000', inline_link_clicks: '20' });
@@ -2564,13 +2564,8 @@ test('Meta Campaigns: تغيير الفترة في B2 بيحط أرقامها ع
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   assert.equal(spend(), 300, 'على طول من الكاش: أرقام آخر رسمة');
   e.c.mcToggleEdit(edit);
-  assert.equal(spend(), 450, 'بعد التحديث: صرف النهارده الجديد من Meta');
-  assert.match(e.c.getStatus_('MCAMP_B2'), /✓ \d+ث — أوردرات/);
-  assert.equal(e.doc.MCAMP_B2_RUN, undefined, 'خلص');
-  // تغيير تاني وواحد لسه شغال: مفيش تحديث تاني، اللي شغال بيرسم التاب تاني في الآخر
-  e.doc.MCAMP_B2_RUN = String(Date.now());
-  e.c.mcToggleEdit(edit);
-  assert.equal(e.doc.MCAMP_B2_AGAIN, '1');
+  assert.equal(spend(), 300, 'التريجر التاني مابيعملش تحديث كامل');
+  assert.equal(e.doc.LIVE_AT, undefined, 'مفيش تحديث اتعمل');
 });
 
 test('Meta Campaigns: زرار ON / OFF قبل اسم الكامبين بيشغّل ويقفل الكامبين في Meta على طول، والميزانية اليومية قبل الصرف', () => {
