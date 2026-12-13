@@ -15,7 +15,7 @@
  */
 const TODAY_FAST = {
   AT_KEY: 'TODAY_TOP_AT', SHAPE_KEY: 'TODAY_TOP_SHAPE', FAST_KEY: 'LIVE_FAST',
-  EVERY: 5, FRESH_MS: 3 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
+  EVERY: 5, FRESH_MS: 3 * 60000, OFF_MS: 20 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
 };
 
 /* The time a running update started (LIVE_AT), or 0 when none is running (or it died more than BUSY_MS ago). */
@@ -51,12 +51,14 @@ function todayTopRead_(at) { PropertiesService.getDocumentProperties().setProper
 function todayTick() {
   const T = TODAY_FAST, props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (props.getProperty('TRIGGERS_PAUSED')) return;
-  if (todayFastOff_()) { // off hours: the 15-minute update draws Today's top; said once in Health
-    if (getStatus_('TODAY_FAST').indexOf('⏸') < 0) setStatus_('TODAY_FAST', '⏸ واقف من ' + cfgStr_('sync.fast_off_hours') + ' (الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي)');
+  // Off hours: the 15-minute update draws Today's top; this run only when that didn't happen for OFF_MS (said in Health).
+  const off = todayFastOff_(), fresh = off ? T.OFF_MS : T.FRESH_MS;
+  if (off && Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < fresh) {
+    if (getStatus_('TODAY_FAST').indexOf('⏸') < 0) setStatus_('TODAY_FAST', '⏸ واقف من ' + cfgStr_('sync.fast_off_hours') + ' (الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي، ولو ماتحدثوش 20 دقيقة التحديث ده بيحدثهم)');
     return;
   }
   if (!waitLive_(props, false)) return; // still running: the next turn
-  if (Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < T.FRESH_MS) return;
+  if (Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < fresh) return;
   const run = startRun_(false, true);
   if (!run) return;
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all

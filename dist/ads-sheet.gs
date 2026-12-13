@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.111.0',
+  VERSION: '1.112.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -268,6 +268,8 @@ let DEADLINE_ = 0;
 /* What rebuildViews_ left for the next update because the run was out of time (shown in the LIVE status). */
 let VIEWS_LEFT_ = [];
 function timeLeft_() { return !DEADLINE_ || Date.now() < DEADLINE_; }
+/* More than ms left before the run's deadline (none set: always). */
+function timeFor_(ms) { return !DEADLINE_ || DEADLINE_ - Date.now() > ms; }
 /*
  * A menu button's run sets LOCK_UNTIL_: its locks wait for an update that's writing the tabs until then (a 15-minute
  * update can hold the lock for 2-3 minutes), not a minute each and then an error after all the reading was done.
@@ -1613,7 +1615,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['تاب Meta Campaigns و Actions (كل 10 دقايق)', getStatus_('MC_TICK')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
 }
 
@@ -1650,10 +1652,12 @@ function intraSlot_(v) {
 
 /*
  * opt.quick (the ⚡ button): Daily Log of the last 3 days + Today, nothing else.
- * Default (every 15 minutes): + Closing, Health and the catalog tab.
- * opt.full: the whole Daily Log again (daily run, after a backfill, or when the Ad Map changed in this run),
- * otherwise only its last 3 days. opt.slow: + the heavy period tab (توب 100), once a day and from the 📦 menu button.
- * (Product Performance, Tests, المنتجات and تعادل الحسابات aren't drawn since 1.108.0: nothing read them.)
+ * Default: + Health, Closing and the extra tabs (EXT.views), the ones after Today only while the run has time (timeLeft_):
+ * Apps Script stops a run at 6 minutes, and a run stopped half way kept the next ones from drawing anything (1.111.0).
+ * opt.live (the 15-minute update, 1.112.0): not Meta Campaigns and Actions & Analysis, which have their own run
+ * (analysisTick, 39_analysis_tab.gs). opt.full: the whole Daily Log again (daily run, after a backfill, or when the Ad Map
+ * changed in this run), otherwise only its last 3 days. opt.slow: + the heavy period tab (توب 100), once a day and from the
+ * 📦 menu button. (Product Performance, Tests, المنتجات and تعادل الحسابات aren't drawn since 1.108.0: nothing read them.)
  */
 function rebuildViews_(opt) {
   if (!opt || typeof opt !== 'object') opt = { slow: !!opt };
@@ -1663,15 +1667,17 @@ function rebuildViews_(opt) {
   ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false;
   time_('Today', () => writeToday_());
   if (opt.quick) return;
-  // Apps Script stops a run at 6 minutes. Health first (light), then Closing and the extra tabs only while the run has
-  // time (timeLeft_): a run stopped half way kept the next ones from drawing anything after Today (1.111.0).
   VIEWS_LEFT_ = [];
   writeHealth_();
   if (timeLeft_()) writeClosing_(); else VIEWS_LEFT_.push('Closing');
-  if (opt.slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
   EXT.views.forEach((f, i) => {
-    if (!timeLeft_()) { VIEWS_LEFT_.push(VIEW_NAMES[i] || 'تاب'); return; }
-    try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); }
+    const name = VIEW_NAMES[i] || 'تاب';
+    if (opt.live && OWN_RUN_VIEWS.indexOf(name) >= 0) return;
+    if (!timeLeft_()) { VIEWS_LEFT_.push(name); return; }
+    try {
+      f(!!opt.slow);
+      if (i === 0 && opt.slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
+    } catch (e) { console.error('ext view: ' + errText_(e)); }
   });
 }
 /* The heavy period tabs: once a day, in the first update after 1 AM (after the daily sync re-read the orders), if time is left. */
@@ -1946,8 +1952,10 @@ function backfillStep() {
   } catch (e) { setStatus_('BACKFILL', '✗ ' + errText_(e) + ' — هيحاول تاني بعد دقيقة'); }
 }
 /*
- * Every 15 minutes, and from the 🔄 button (manual = true; a trigger passes an event object instead):
- * new orders, today's Meta spend and catalog split, the light extras, then the tabs read during the day.
+ * Every 15 minutes, and from the 🔄 button (manual = true; a trigger passes an event object instead). In the order of what
+ * matters most (1.112.0): new orders and today's Meta spend, then the light extras only while the run has time for Today
+ * after them (the ones left go first next time), then Daily Log and Today, then Health, Closing and the other tabs while it
+ * still has time. Meta Campaigns and Actions & Analysis have their own run (analysisTick).
  * A trigger run skips itself while another run is still going (LIVE_AT). The button waits for the tabs instead of giving up.
  */
 function liveTick(manual) {
@@ -1960,11 +1968,12 @@ function liveTick(manual) {
     step_(run, 'أوردرات', () => syncOrders_());
     const today = todayKey_();
     step_(run, 'Meta', () => syncAds_(today, today));
-    if (timeLeft_()) step_(run, 'إضافات', () => runLiveExt_());
-    const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_() }), manual ? 120000 : 5000));
+    const extLeft = step_(run, 'إضافات', () => runLiveExt_(LIVE_EXT_RESERVE_MS));
+    const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_(), live: true }), manual ? 120000 : 5000));
     if (!r.skipped) todayTopRead_(run.start);
-    const left = !r.skipped && VIEWS_LEFT_.length ? ' — الوقت خلص قبل: ' + VIEWS_LEFT_.join(' و ') + ' (في التحديث الجاي)' : '';
-    setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + left);
+    const left = (extLeft ? [extLeft + ' إضافة'] : []).concat(r.skipped ? [] : VIEWS_LEFT_);
+    const note = left.length ? ' — الوقت خلص قبل: ' + left.join(' و ') + ' (أول حاجة في التحديث الجاي)' : '';
+    setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + note);
     try { catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
     if (timeLeft_()) try { runSpendCheck_(manual); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
   } catch (e) { setStatus_('LIVE', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
@@ -1991,7 +2000,23 @@ function step_(run, label, fn) {
   return v;
 }
 function endRun_(run) { if (run.props.getProperty('LIVE_AT') === String(run.start)) run.props.deleteProperty('LIVE_AT'); }
-function runLiveExt_() { EXT.live.forEach(f => { try { f(); } catch (e) { console.error('ext live: ' + errText_(e)); } }); }
+/*
+ * EXT.live, one after the other. reserve (the 15-minute update): a new one starts only while the run has more than that left
+ * before its deadline, so Today, Health and Closing still get their turn after them; the first one left starts the next update (LIVE_EXT_NEXT),
+ * so none is always the one left out. Returns how many were left.
+ */
+const LIVE_EXT_RESERVE_MS = 90000;
+function runLiveExt_(reserve) {
+  const props = PropertiesService.getDocumentProperties(), n = EXT.live.length;
+  const first = reserve ? (Number(props.getProperty('LIVE_EXT_NEXT') || 0) % n) || 0 : 0;
+  for (let k = 0; k < n; k++) {
+    const i = (first + k) % n;
+    if (reserve && !timeFor_(reserve)) { props.setProperty('LIVE_EXT_NEXT', String(i)); return n - k; }
+    try { EXT.live[i](); } catch (e) { console.error('ext live: ' + errText_(e)); }
+  }
+  if (reserve) props.deleteProperty('LIVE_EXT_NEXT');
+  return 0;
+}
 
 /* 🔄 Full update now: everything the 15-minute update does. */
 function refreshNow() {
@@ -6946,6 +6971,7 @@ function todayCampaignWarning_(g, r) {
 const MC = {
   TAB: 'Meta Campaigns', RAW: 'Meta Campaigns Raw', EVERY_MS: 3 * 3600000, FRESH_MS: 30 * 60000, AT_KEY: 'MCAMP_AT', DAY_KEY: 'MCAMP_DAY',
   BUDGETS: 'MCAMP_BUDGETS', GROUPS: 'MCAMP_GROUPS', ACTIVE_ADS: 'ACTIVE_AD_IDS',
+  DRAWN_KEY: 'MCAMP_DRAWN_AT', TICK_MIN: 9, // its own run (analysisTick, every 5 minutes): read and drawn every 10 minutes
   DAYS: 7, MAX_DAYS: 14, // the decision's days (rules.decision_days): the window '3' (its key stays 3, whatever the days)
   LEVELS: ['campaign', 'adset', 'ad'],
   FIELDS: 'spend,impressions,reach,inline_link_clicks,actions',
@@ -10085,25 +10111,33 @@ function writeAnalysisTab_() {
 }
 
 /*
- * Trigger every 5 minutes: the 15-minute update draws Actions and Analysis last, and skips them when its run has no time
- * left, so they could stay hours old. This draws them in a run of their own when they're ANA.STALE_MIN minutes old or more
- * and no update is running (LIVE_AT; a 5-minute Today run is waited for), so they're never older than about 20 minutes.
- * Reads the sheet's tabs only.
+ * Trigger every 5 minutes: Meta Campaigns (what Meta says, then the tab) when it was drawn MC.TICK_MIN minutes ago or more,
+ * then Actions and Analysis when ANA.STALE_MIN minutes old or more, while the run has time. Since 1.112.0 the 15-minute update
+ * doesn't do either (it ran out of time before them), so this run doesn't wait for it: Meta is read outside the lock, and the
+ * tabs are drawn inside it (waiting up to 2 minutes for an update writing its tabs).
  */
 function analysisTick() {
   const props = PropertiesService.getDocumentProperties(), start = Date.now();
-  const fresh = () => Date.now() - Number(props.getProperty(ANA.AT_KEY) || 0) < ANA.STALE_MIN * 60000;
-  // A running update: skip, but wait for a 5-minute Today run (short; 45_today_fast.gs) instead of losing the turn to it.
-  if (props.getProperty('TRIGGERS_PAUSED') || fresh() || (liveBusy_(props) && (!liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props)))) return;
+  const due = (key, min) => Date.now() - Number(props.getProperty(key) || 0) >= min * 60000;
+  const mcDue = () => due(MC.DRAWN_KEY, MC.TICK_MIN), anaDue = () => due(ANA.AT_KEY, ANA.STALE_MIN);
+  if (props.getProperty('TRIGGERS_PAUSED') || (!mcDue() && !anaDue())) return;
+  DEADLINE_ = start + 4.5 * 60000;
+  resetCaches_();
+  const took = [], t0 = () => Date.now(), secs = t => Math.round((Date.now() - t) / 1000) + 'ث';
   try {
-    tryLock_(() => {
-      if (fresh()) return;
-      DEADLINE_ = start + 5 * 60000;
-      resetCaches_();
-      try { writeMetaCamps_(); } catch (e) { console.error('meta camps: ' + errText_(e)); }
-      writeAnalysisTab_();
-    }, 60000);
-  } catch (e) { console.error('analysisTick: ' + errText_(e)); }
+    if (mcDue()) { const t = t0(); try { refreshMetaCamps_(false); } catch (e) { setStatus_('MCAMP', '✗ ' + errText_(e)); } took.push('Meta ' + secs(t)); }
+    LOCK_UNTIL_ = Math.min(Date.now() + 120000, DEADLINE_ - 60000); // an update writing its tabs: wait, but leave time to draw
+    const w = tryLock_(() => {
+      if (mcDue() && timeLeft_()) {
+        const t = t0();
+        try { writeMetaCamps_(); props.setProperty(MC.DRAWN_KEY, String(start)); } catch (e) { console.error('meta camps: ' + errText_(e)); }
+        took.push(MC.TAB + ' ' + secs(t));
+      }
+      if (anaDue() && timeLeft_()) { const t = t0(); writeAnalysisTab_(); took.push('Actions و Analysis ' + secs(t)); }
+    }, lockWait_());
+    setStatus_('MC_TICK', (w.skipped ? 'اتأجل (تحديث تاني بيكتب)' : '✓ ' + secs(start)) + (took.length ? ' — ' + took.join('، ') : ''));
+  } catch (e) { setStatus_('MC_TICK', '✗ ' + errText_(e)); console.error('analysisTick: ' + errText_(e)); }
+  finally { LOCK_UNTIL_ = 0; }
 }
 
 /* What a task made from an action is called: what to do, then the campaign or product on its own line. */
@@ -12312,7 +12346,7 @@ function todayChecklist_(g, r) {
  */
 const TODAY_FAST = {
   AT_KEY: 'TODAY_TOP_AT', SHAPE_KEY: 'TODAY_TOP_SHAPE', FAST_KEY: 'LIVE_FAST',
-  EVERY: 5, FRESH_MS: 3 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
+  EVERY: 5, FRESH_MS: 3 * 60000, OFF_MS: 20 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
 };
 
 /* The time a running update started (LIVE_AT), or 0 when none is running (or it died more than BUSY_MS ago). */
@@ -12348,12 +12382,14 @@ function todayTopRead_(at) { PropertiesService.getDocumentProperties().setProper
 function todayTick() {
   const T = TODAY_FAST, props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (props.getProperty('TRIGGERS_PAUSED')) return;
-  if (todayFastOff_()) { // off hours: the 15-minute update draws Today's top; said once in Health
-    if (getStatus_('TODAY_FAST').indexOf('⏸') < 0) setStatus_('TODAY_FAST', '⏸ واقف من ' + cfgStr_('sync.fast_off_hours') + ' (الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي)');
+  // Off hours: the 15-minute update draws Today's top; this run only when that didn't happen for OFF_MS (said in Health).
+  const off = todayFastOff_(), fresh = off ? T.OFF_MS : T.FRESH_MS;
+  if (off && Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < fresh) {
+    if (getStatus_('TODAY_FAST').indexOf('⏸') < 0) setStatus_('TODAY_FAST', '⏸ واقف من ' + cfgStr_('sync.fast_off_hours') + ' (الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي، ولو ماتحدثوش 20 دقيقة التحديث ده بيحدثهم)');
     return;
   }
   if (!waitLive_(props, false)) return; // still running: the next turn
-  if (Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < T.FRESH_MS) return;
+  if (Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < fresh) return;
   const run = startRun_(false, true);
   if (!run) return;
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
@@ -12484,12 +12520,14 @@ function refreshProductsNow() {
  * menu: [label, functionName]. */
 /* EXT.views by name, in the same order (the LIVE status lists the ones an update left for the next one). */
 const VIEW_NAMES = ['توب 100', 'Shopify', 'Meta Campaigns', 'Actions و Analysis'];
+/* Drawn by a run of their own every few minutes (analysisTick), not by the 15-minute update (1.112.0). */
+const OWN_RUN_VIEWS = ['Meta Campaigns', 'Actions و Analysis'];
 const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
   live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
-    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
+    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
   today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
   menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]

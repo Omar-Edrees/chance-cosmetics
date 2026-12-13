@@ -287,25 +287,33 @@ function writeAnalysisTab_() {
 }
 
 /*
- * Trigger every 5 minutes: the 15-minute update draws Actions and Analysis last, and skips them when its run has no time
- * left, so they could stay hours old. This draws them in a run of their own when they're ANA.STALE_MIN minutes old or more
- * and no update is running (LIVE_AT; a 5-minute Today run is waited for), so they're never older than about 20 minutes.
- * Reads the sheet's tabs only.
+ * Trigger every 5 minutes: Meta Campaigns (what Meta says, then the tab) when it was drawn MC.TICK_MIN minutes ago or more,
+ * then Actions and Analysis when ANA.STALE_MIN minutes old or more, while the run has time. Since 1.112.0 the 15-minute update
+ * doesn't do either (it ran out of time before them), so this run doesn't wait for it: Meta is read outside the lock, and the
+ * tabs are drawn inside it (waiting up to 2 minutes for an update writing its tabs).
  */
 function analysisTick() {
   const props = PropertiesService.getDocumentProperties(), start = Date.now();
-  const fresh = () => Date.now() - Number(props.getProperty(ANA.AT_KEY) || 0) < ANA.STALE_MIN * 60000;
-  // A running update: skip, but wait for a 5-minute Today run (short; 45_today_fast.gs) instead of losing the turn to it.
-  if (props.getProperty('TRIGGERS_PAUSED') || fresh() || (liveBusy_(props) && (!liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props)))) return;
+  const due = (key, min) => Date.now() - Number(props.getProperty(key) || 0) >= min * 60000;
+  const mcDue = () => due(MC.DRAWN_KEY, MC.TICK_MIN), anaDue = () => due(ANA.AT_KEY, ANA.STALE_MIN);
+  if (props.getProperty('TRIGGERS_PAUSED') || (!mcDue() && !anaDue())) return;
+  DEADLINE_ = start + 4.5 * 60000;
+  resetCaches_();
+  const took = [], t0 = () => Date.now(), secs = t => Math.round((Date.now() - t) / 1000) + 'ث';
   try {
-    tryLock_(() => {
-      if (fresh()) return;
-      DEADLINE_ = start + 5 * 60000;
-      resetCaches_();
-      try { writeMetaCamps_(); } catch (e) { console.error('meta camps: ' + errText_(e)); }
-      writeAnalysisTab_();
-    }, 60000);
-  } catch (e) { console.error('analysisTick: ' + errText_(e)); }
+    if (mcDue()) { const t = t0(); try { refreshMetaCamps_(false); } catch (e) { setStatus_('MCAMP', '✗ ' + errText_(e)); } took.push('Meta ' + secs(t)); }
+    LOCK_UNTIL_ = Math.min(Date.now() + 120000, DEADLINE_ - 60000); // an update writing its tabs: wait, but leave time to draw
+    const w = tryLock_(() => {
+      if (mcDue() && timeLeft_()) {
+        const t = t0();
+        try { writeMetaCamps_(); props.setProperty(MC.DRAWN_KEY, String(start)); } catch (e) { console.error('meta camps: ' + errText_(e)); }
+        took.push(MC.TAB + ' ' + secs(t));
+      }
+      if (anaDue() && timeLeft_()) { const t = t0(); writeAnalysisTab_(); took.push('Actions و Analysis ' + secs(t)); }
+    }, lockWait_());
+    setStatus_('MC_TICK', (w.skipped ? 'اتأجل (تحديث تاني بيكتب)' : '✓ ' + secs(start)) + (took.length ? ' — ' + took.join('، ') : ''));
+  } catch (e) { setStatus_('MC_TICK', '✗ ' + errText_(e)); console.error('analysisTick: ' + errText_(e)); }
+  finally { LOCK_UNTIL_ = 0; }
 }
 
 /* What a task made from an action is called: what to do, then the campaign or product on its own line. */

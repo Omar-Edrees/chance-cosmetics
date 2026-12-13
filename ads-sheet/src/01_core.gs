@@ -6,6 +6,8 @@ let DEADLINE_ = 0;
 /* What rebuildViews_ left for the next update because the run was out of time (shown in the LIVE status). */
 let VIEWS_LEFT_ = [];
 function timeLeft_() { return !DEADLINE_ || Date.now() < DEADLINE_; }
+/* More than ms left before the run's deadline (none set: always). */
+function timeFor_(ms) { return !DEADLINE_ || DEADLINE_ - Date.now() > ms; }
 /*
  * A menu button's run sets LOCK_UNTIL_: its locks wait for an update that's writing the tabs until then (a 15-minute
  * update can hold the lock for 2-3 minutes), not a minute each and then an error after all the reading was done.

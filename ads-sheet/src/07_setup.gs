@@ -254,8 +254,10 @@ function backfillStep() {
   } catch (e) { setStatus_('BACKFILL', '✗ ' + errText_(e) + ' — هيحاول تاني بعد دقيقة'); }
 }
 /*
- * Every 15 minutes, and from the 🔄 button (manual = true; a trigger passes an event object instead):
- * new orders, today's Meta spend and catalog split, the light extras, then the tabs read during the day.
+ * Every 15 minutes, and from the 🔄 button (manual = true; a trigger passes an event object instead). In the order of what
+ * matters most (1.112.0): new orders and today's Meta spend, then the light extras only while the run has time for Today
+ * after them (the ones left go first next time), then Daily Log and Today, then Health, Closing and the other tabs while it
+ * still has time. Meta Campaigns and Actions & Analysis have their own run (analysisTick).
  * A trigger run skips itself while another run is still going (LIVE_AT). The button waits for the tabs instead of giving up.
  */
 function liveTick(manual) {
@@ -268,11 +270,12 @@ function liveTick(manual) {
     step_(run, 'أوردرات', () => syncOrders_());
     const today = todayKey_();
     step_(run, 'Meta', () => syncAds_(today, today));
-    if (timeLeft_()) step_(run, 'إضافات', () => runLiveExt_());
-    const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_() }), manual ? 120000 : 5000));
+    const extLeft = step_(run, 'إضافات', () => runLiveExt_(LIVE_EXT_RESERVE_MS));
+    const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_(), live: true }), manual ? 120000 : 5000));
     if (!r.skipped) todayTopRead_(run.start);
-    const left = !r.skipped && VIEWS_LEFT_.length ? ' — الوقت خلص قبل: ' + VIEWS_LEFT_.join(' و ') + ' (في التحديث الجاي)' : '';
-    setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + left);
+    const left = (extLeft ? [extLeft + ' إضافة'] : []).concat(r.skipped ? [] : VIEWS_LEFT_);
+    const note = left.length ? ' — الوقت خلص قبل: ' + left.join(' و ') + ' (أول حاجة في التحديث الجاي)' : '';
+    setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + note);
     try { catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
     if (timeLeft_()) try { runSpendCheck_(manual); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
   } catch (e) { setStatus_('LIVE', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
@@ -299,7 +302,23 @@ function step_(run, label, fn) {
   return v;
 }
 function endRun_(run) { if (run.props.getProperty('LIVE_AT') === String(run.start)) run.props.deleteProperty('LIVE_AT'); }
-function runLiveExt_() { EXT.live.forEach(f => { try { f(); } catch (e) { console.error('ext live: ' + errText_(e)); } }); }
+/*
+ * EXT.live, one after the other. reserve (the 15-minute update): a new one starts only while the run has more than that left
+ * before its deadline, so Today, Health and Closing still get their turn after them; the first one left starts the next update (LIVE_EXT_NEXT),
+ * so none is always the one left out. Returns how many were left.
+ */
+const LIVE_EXT_RESERVE_MS = 90000;
+function runLiveExt_(reserve) {
+  const props = PropertiesService.getDocumentProperties(), n = EXT.live.length;
+  const first = reserve ? (Number(props.getProperty('LIVE_EXT_NEXT') || 0) % n) || 0 : 0;
+  for (let k = 0; k < n; k++) {
+    const i = (first + k) % n;
+    if (reserve && !timeFor_(reserve)) { props.setProperty('LIVE_EXT_NEXT', String(i)); return n - k; }
+    try { EXT.live[i](); } catch (e) { console.error('ext live: ' + errText_(e)); }
+  }
+  if (reserve) props.deleteProperty('LIVE_EXT_NEXT');
+  return 0;
+}
 
 /* 🔄 Full update now: everything the 15-minute update does. */
 function refreshNow() {

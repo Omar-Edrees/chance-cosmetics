@@ -62,12 +62,14 @@ function refreshProductsNow() {
  * menu: [label, functionName]. */
 /* EXT.views by name, in the same order (the LIVE status lists the ones an update left for the next one). */
 const VIEW_NAMES = ['توب 100', 'Shopify', 'Meta Campaigns', 'Actions و Analysis'];
+/* Drawn by a run of their own every few minutes (analysisTick), not by the 15-minute update (1.112.0). */
+const OWN_RUN_VIEWS = ['Meta Campaigns', 'Actions و Analysis'];
 const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
   live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
-    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshMetaCamps_(false), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
+    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
   today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
   menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]

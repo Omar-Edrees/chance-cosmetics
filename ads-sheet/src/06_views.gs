@@ -189,7 +189,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['تاب Meta Campaigns و Actions (كل 10 دقايق)', getStatus_('MC_TICK')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
 }
 
@@ -226,10 +226,12 @@ function intraSlot_(v) {
 
 /*
  * opt.quick (the ⚡ button): Daily Log of the last 3 days + Today, nothing else.
- * Default (every 15 minutes): + Closing, Health and the catalog tab.
- * opt.full: the whole Daily Log again (daily run, after a backfill, or when the Ad Map changed in this run),
- * otherwise only its last 3 days. opt.slow: + the heavy period tab (توب 100), once a day and from the 📦 menu button.
- * (Product Performance, Tests, المنتجات and تعادل الحسابات aren't drawn since 1.108.0: nothing read them.)
+ * Default: + Health, Closing and the extra tabs (EXT.views), the ones after Today only while the run has time (timeLeft_):
+ * Apps Script stops a run at 6 minutes, and a run stopped half way kept the next ones from drawing anything (1.111.0).
+ * opt.live (the 15-minute update, 1.112.0): not Meta Campaigns and Actions & Analysis, which have their own run
+ * (analysisTick, 39_analysis_tab.gs). opt.full: the whole Daily Log again (daily run, after a backfill, or when the Ad Map
+ * changed in this run), otherwise only its last 3 days. opt.slow: + the heavy period tab (توب 100), once a day and from the
+ * 📦 menu button. (Product Performance, Tests, المنتجات and تعادل الحسابات aren't drawn since 1.108.0: nothing read them.)
  */
 function rebuildViews_(opt) {
   if (!opt || typeof opt !== 'object') opt = { slow: !!opt };
@@ -239,15 +241,17 @@ function rebuildViews_(opt) {
   ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false;
   time_('Today', () => writeToday_());
   if (opt.quick) return;
-  // Apps Script stops a run at 6 minutes. Health first (light), then Closing and the extra tabs only while the run has
-  // time (timeLeft_): a run stopped half way kept the next ones from drawing anything after Today (1.111.0).
   VIEWS_LEFT_ = [];
   writeHealth_();
   if (timeLeft_()) writeClosing_(); else VIEWS_LEFT_.push('Closing');
-  if (opt.slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
   EXT.views.forEach((f, i) => {
-    if (!timeLeft_()) { VIEWS_LEFT_.push(VIEW_NAMES[i] || 'تاب'); return; }
-    try { f(!!opt.slow); } catch (e) { console.error('ext view: ' + errText_(e)); }
+    const name = VIEW_NAMES[i] || 'تاب';
+    if (opt.live && OWN_RUN_VIEWS.indexOf(name) >= 0) return;
+    if (!timeLeft_()) { VIEWS_LEFT_.push(name); return; }
+    try {
+      f(!!opt.slow);
+      if (i === 0 && opt.slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
+    } catch (e) { console.error('ext view: ' + errText_(e)); }
   });
 }
 /* The heavy period tabs: once a day, in the first update after 1 AM (after the daily sync re-read the orders), if time is left. */

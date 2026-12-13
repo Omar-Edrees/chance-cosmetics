@@ -247,6 +247,13 @@ function todayRow(e, label, col) {
   return e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[(col || 1) - 1] === label);
 }
 /* خانة في Settings (بتتضاف لو مش موجودة) */
+/* The 15-minute update, then Meta Campaigns and Actions & Analysis' own run (analysisTick, every 5 minutes) right after it. */
+function liveAll(e, arg) {
+  e.c.liveTick(arg);
+  delete e.doc.MCAMP_DRAWN_AT; delete e.doc.ANA_AT;
+  e.c.analysisTick();
+}
+
 function setCfg(e, key, value) {
   const st = e.ss.getSheetByName('Settings'), i = st.getDataRange().getValues().findIndex(r => r[0] === key);
   if (i >= 0) st.getRange(i + 1, 2).setValue(value); else st.appendRow([key, value, '']);
@@ -878,17 +885,20 @@ test('تحديث الـ 5 دقايق بيستنى التحديث اللي شغا
   e.c.setStatus_('LIVE', '');
   e.c.liveTick({ triggerUid: '1' });
   assert.doesNotMatch(live(), /OK/);
-  // Actions و Analysis: نفس الكلام
-  let drew = 0;
-  const draw = e.c.writeAnalysisTab_;
+  // Meta Campaigns و Actions و Analysis (من 1.112.0): تحديثهم لوحده ومابيستناش اللي كل 15 دقيقة (التابات بتترسم جوه القفل)
+  let drew = 0, mc = 0;
+  const draw = e.c.writeAnalysisTab_, drawMc = e.c.writeMetaCamps_;
   e.c.writeAnalysisTab_ = () => { drew++; return draw(); };
-  e.doc.ANA_AT = '0';
+  e.c.writeMetaCamps_ = () => { mc++; return drawMc(); };
+  e.doc.ANA_AT = '0'; delete e.doc.MCAMP_DRAWN_AT;
   e.c.analysisTick();
-  assert.equal(drew, 0, 'تحديث تاني شغال: Actions مستنية');
-  e.doc.LIVE_FAST = e.doc.LIVE_AT;
-  e.c.Utilities.sleep = () => { delete e.doc.LIVE_AT; };
+  assert.deepEqual([mc, drew], [1, 1], 'تحديث تاني شغال: برضه اترسموا');
+  assert.match(e.c.getStatus_('MC_TICK'), /✓ \d+ث — Meta \d+ث، Meta Campaigns \d+ث، Actions و Analysis \d+ث/);
   e.c.analysisTick();
-  assert.equal(drew, 1, 'استنت تحديث الـ 5 دقايق واترسمت');
+  assert.deepEqual([mc, drew], [1, 1], 'لسه مترسمين: مفيش حاجة');
+  e.doc.MCAMP_DRAWN_AT = String(Date.now() - 9 * 60000);
+  e.c.analysisTick();
+  assert.deepEqual([mc, drew], [2, 1], 'Meta Campaigns كل 10 دقايق، و Actions لما تبقى أقدم من 14 دقيقة');
   // ⏸ بيوقفه، والتشغيل بيرجّعه
   e.c.pauseTriggers();
   assert.ok(!e.triggers.some(t => t.getHandlerFunction() === 'todayTick'));
@@ -909,12 +919,17 @@ test('من 3 الفجر لـ 3 العصر الكروت وجدول الحسابا
   // في الساعات دي التحديث بيقف، و Health بتقول كده
   const h = Number(c.Utilities.formatDate(new Date(), 'Africa/Cairo', 'H'));
   setCfg(e, 'sync.fast_off_hours', h + '-' + ((h + 1) % 24));
-  e.doc.TODAY_TOP_AT = '0';
+  e.doc.TODAY_TOP_AT = String(Date.now() - 16 * 60000); // اللي كل 15 دقيقة رسمهم من 16 دقيقة
   const n = e.requests.length;
   c.todayTick();
-  assert.match(c.getStatus_('TODAY_FAST'), /⏸ واقف من \d+-\d+ \(الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي\)/);
+  assert.match(c.getStatus_('TODAY_FAST'), /⏸ واقف من \d+-\d+ \(الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي/);
   assert.equal(e.requests.length, n, 'ماقراش حاجة');
   assert.equal(e.doc.LIVE_AT, undefined);
+  // اللي كل 15 دقيقة مارسمهمش من 20 دقيقة (وقع أو اتأجل): التحديث ده بيرسمهم حتى في الساعات دي
+  e.doc.TODAY_TOP_AT = String(Date.now() - 21 * 60000);
+  c.todayTick();
+  assert.match(c.getStatus_('TODAY_FAST'), /✓ \d+ث/, 'رسمهم بداله');
+  e.doc.TODAY_TOP_AT = '0';
   setCfg(e, 'sync.fast_off_hours', '0-0');
   c.todayTick();
   assert.match(c.getStatus_('TODAY_FAST'), /✓ \d+ث/, 'وبعد الساعات دي بيرجع يشتغل');
@@ -2339,7 +2354,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   st.getRange(keys.indexOf('be.roas') + 1, 2).setValue(2);
   st.getRange(keys.indexOf('be.min_roas') + 1, 2).setValue(0); // من غير أقل تعادل 4، عشان الأرقام الصغيرة دي
   st.getRange(keys.indexOf('rules.decision_days') + 1, 2).setValue(3); // الأرقام دي مبنية على قرار آخر 3 أيام (الافتراضي 7)
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   const sh = e.ss.getSheetByName('Meta Campaigns');
   assert.ok(sh, 'التاب اتعمل');
   assert.equal(e.ss.getSheetByName('Meta Campaigns Raw').hidden, true, 'تاب الأرقام الخام مخفي');
@@ -2414,7 +2429,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   assert.deepEqual([v()[rowOf('Camp C3') - 1][7], v()[rowOf('Camp C3') - 1][9], v()[rowOf('Camp C1') - 1][7]], [400, 3, 100], 'إمبارح: الواقفة لسه 14 يوم، والشغالة إمبارح');
   sh.getRange('B2').setValue('آخر 14 يوم');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
-  e.c.liveTick();
+  liveAll(e);
   C1 = v()[rowOf('Camp C1') - 1];
   assert.deepEqual([C1[23], C1[24]], [0.3, 2], 'Hook والفريكونسي من Meta للفترة');
   // تحت كل كامبين أد سيتسها وتحت كل أد سيت إعلاناته، مقفولين
@@ -2464,7 +2479,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   sh.getRowGroup(c2 + 1, 1).expand();
   ads[A1].push(ad(1, 'C6', 'S6', '1200000000611', 40)); active[A1].push('1200000000611'); // كامبين جديدة شغالة
   e.doc.MCAMP_AT = '0';
-  e.c.liveTick();
+  liveAll(e);
   const c2b = rowOf('Camp C2'), c1 = rowOf('Camp C1');
   assert.ok(rowOf('Camp C6') > 0);
   assert.equal(sh.getRowGroup(c2b + 1, 1).isCollapsed(), false, 'C2 لسه مفتوحة');
@@ -2473,7 +2488,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   // الجروبات اتكومت فوق بعض (8 مستويات من أول الجدول لآخره، وجروب فوق الجدول كمان): بتتعمل من الأول
   const h = head() + 1, n = v().length;
   for (let r = h - 3; r <= n + 30; r++) sh.depth[r] = 8;
-  e.c.liveTick();
+  liveAll(e);
   const c2c = rowOf('Camp C2');
   assert.equal(sh.getRowGroupDepth(head() - 1), 0, 'مفيش جروب فوق الجدول');
   assert.equal(sh.getRowGroupDepth(head() + 1), 0, 'الهيدر برا الجروبات');
@@ -2483,7 +2498,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   assert.equal(sh.getRowGroup(c2c + 1, 1).isCollapsed(), true, 'بعد التصليح كله مقفول');
   // وتحديث تاني من غير تغيير مابيلمسش الجروبات
   const before = sh.depth.slice();
-  e.c.liveTick();
+  liveAll(e);
   assert.deepEqual(sh.depth, before);
 });
 
@@ -2828,7 +2843,7 @@ test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة 
   e.user.TIKTOK_TOKEN = 'TTTOKEN';
   fakeTikTok(e, { rows: [{ day: today, ad: '9001', spend: 150, buys: 3 }] });
   e.c.setupAll();
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   assert.equal(e.ss.getSheetByName('Duplication'), null, 'تاب Duplication اتشال: أرقامه في Meta Campaigns');
   const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
   assert.deepEqual([v()[1][0], v()[1][1], v()[1][4]], ['الفترة', 'النهارده', today + ' (لحد دلوقتي)']);
@@ -2870,7 +2885,7 @@ test('Meta Campaigns: نفس زرار ON / OFF لكامبينات TikTok (بوب
     ads: [{ ad_id: '9001', campaign_id: 'TC1', operation_status: 'ENABLE' }] };
   fakeTikTok(e, o);
   e.c.setupAll();
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
   const ti = v().findIndex(r => /^TIKTOK — الكامبينات الشغالة/.test(String(r[0])));
   const tt = v().findIndex((r, i) => i > ti && String(r[4]).trim() === 'TT Camp') + 1;
@@ -3219,7 +3234,7 @@ test('حساب المسجات (Chance 26، accounts.messages_only): مش بيط�
   assert.deepEqual(Array.from(e.c.msgAccounts_()), [A1], 'Chance 26 من الأول');
   st.getRange(keys.indexOf('be.roas') + 1, 2).setValue(2);
   st.getRange(keys.indexOf('be.min_roas') + 1, 2).setValue(0); // من غير أقل تعادل 4، عشان الأرقام الصغيرة دي
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   e.c.refreshFunnelNow();
 
   // Meta Campaigns: 💬 مسجات بدل وقّفها، وكارت كل الحسابات من غيره
@@ -3305,7 +3320,7 @@ test('Today: 6 كروت مشاكل فوق (C2:F4، 2 في الصف): عدد ال
   const t0 = e.ss.getSheetByName('Today'), oldChart = { getChartId: () => 501 }, otherChart = { getChartId: () => 777 };
   t0.charts = [oldChart, otherChart];
   e.doc.TODAY_PROBLEM_CHARTS = JSON.stringify({ camps: 501 });
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   assert.deepEqual(t0.charts, [otherChart], 'الرسمة القديمة اتشالت، والباقي زي ما هو');
   assert.equal(e.doc.TODAY_PROBLEM_CHARTS, undefined);
 
@@ -3566,7 +3581,7 @@ test('Today: Chance 26 (حساب المسجات) لوحده تحت CONVERSIONS T
     activeAds: { [A2]: ['1200000000511', '1200000000512', '1200000000521', '1200000000523', '1200000000531', '1200000000532', '1200000000541', '1200000000551'] },
     orders: [flow(1, '1200000000511', 400), flow(2, '1200000000512', 600), flow(3, '1200000000531', 500), flow(4, '1200000000511', 300, old),
       flow(5, '1200000000511', 900, prev)] });
-  e.c.setupAll(); e.c.liveTick(); e.c.liveTick();
+  e.c.setupAll(); liveAll(e); liveAll(e);
   // Chance 26 (حساب المسجات) لوحده تحت CONVERSIONS TOTAL: صرفه والأوردرات المانيول (مفيش النهارده)، و META TOTAL الاتنين
   const tv = e.ss.getSheetByName('Today').getDataRange().getValues(), lab = tv.map(r => r[0]);
   const conv = lab.indexOf('CONVERSIONS TOTAL'), msgAt = lab.indexOf('MESSAGES'), metaAt = lab.indexOf('META TOTAL');
@@ -3666,7 +3681,7 @@ test('Today OFFERS & NEW TESTING: الأد سيت تتختار من نفس ال�
       ad('C2', 'Solo', 'SC', 'Solo Set', '1200000000603', 50)] },
     activeAds: { [A2]: ['1200000000601', '1200000000602', '1200000000603'] },
     orders: [flow(1, '1200000000602', 500)] });
-  e.c.setupAll(); e.c.liveTick(); e.c.liveTick();
+  e.c.setupAll(); liveAll(e); liveAll(e);
   const cells = () => JSON.parse(e.c.propGetBig_('TODAY_PICK_CELLS'));
   // الكامبين بالأكتر صرفًا، وتحتها الأد سيتس الشغالة بتاعتها بالأكتر صرفًا. الكامبين اللي فيها أد سيت واحدة: الكامبين بس
   assert.deepEqual(Object.keys(cells().labels), ['Old Campaign', 'Main Set (AD SET in Old Campaign)', 'Lip Oil Test (AD SET in Old Campaign)', 'Solo']);
@@ -3820,7 +3835,7 @@ test('التعادل بطريقة شيت الحدود: من أوردرات ال�
   // أرقام سهلة للحسبة: شحن بوسطة 80، ورسوم الرجوع 40 (كل اللي الأوردر اللي رجع بيخسره)، والتغليف 20 (الافتراضي 76.4 و 53.7 و 15.4)، ومن غير حد أدنى للرؤاس
   const setKey = (k, val) => { const S = e.ss.getSheetByName('Settings'); S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val); };
   setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
-  e.c.liveTick(); // الشيت شغال بإعلاناته قبل ما التاب يتلصق
+  liveAll(e); // الشيت شغال بإعلاناته قبل ما التاب يتلصق
   // تاب تكلفة المنتجات اتعمل فاضي ومكتوب فيه تلصق إيه
   const ct = e.ss.getSheetByName('تكلفة المنتجات');
   assert.match(String(ct.getRange(1, 1).getValue()), /الصق هنا تاب «تكلفة المنتجات»/);
@@ -3830,7 +3845,7 @@ test('التعادل بطريقة شيت الحدود: من أوردرات ال�
     ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر + متوسط تكلفة إدارة'],
     ['Bad Shampoo', 600, 933, -333, -0.55, 1, 1, -344, 'أوردرات نوفمبر + متوسط تكلفة إدارة']];
   ct.getRange(1, 1, paste.length, 9).setValues(paste);
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   assert.equal(ct.hidden, true, 'التاب بيستخبى أول ما يلاقي الأرقام');
   e.c.resetCaches_();
   const costs = e.c.econCosts_();
@@ -4037,12 +4052,12 @@ test('تعادل ROAS و تعادل CPP ثابتين: نفس الرقم مهما
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
   setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
-  e.c.liveTick(); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
+  liveAll(e); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
   const ct = e.ss.getSheetByName('تكلفة المنتجات');
   ct.getRange(1, 1, 2, 9).setValues([
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
     ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   const sh = e.ss.getSheetByName('Meta Campaigns');
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
@@ -4067,7 +4082,7 @@ test('تعادل ROAS و تعادل CPP ثابتين: نفس الرقم مهما
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
   // أقل تعادل 5 (be.min_roas): الرؤاس 4.67 تحته فأحمر، بس الأوردر لسه سايب فلوس (82): الكسبان برتقاني مش أخضر، والملاحظة بتقول ليه
-  setKey('be.min_roas', '5'); e.c.resetCaches_(); e.c.liveTick();
+  setKey('be.min_roas', '5'); e.c.resetCaches_(); liveAll(e);
   const v2 = sh.getDataRange().getValues(), r2 = v2.findIndex(x => String(x[4]).trim() === 'Lip Oil | K3');
   assert.deepEqual(v2[r2].slice(12, 18), [4.67, 5, 150, 80, 82, 82]);
   assert.equal(sh.attr(r2 + 1, 13).bg, '#f4cccc', 'الرؤاس أحمر');
@@ -4101,11 +4116,11 @@ test('بعد المصاريف الثابتة في Meta Campaigns: تعادل ROA
   const days = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5) + 1;
   const mEnd = new Date(Date.UTC(Number(W.M.from.slice(0, 4)), Number(W.M.from.slice(5, 7)), 0)).toISOString().slice(0, 10);
   setKey('costs.fixed_month', String(0.25 * 8000 * days(W.M.from, mEnd) / days(W.M.from, M))); e.c.resetCaches_();
-  e.c.liveTick();
+  liveAll(e);
   e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
     ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   const sh = e.ss.getSheetByName('Meta Campaigns');
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
@@ -4170,11 +4185,11 @@ test('الواقفة الكويسة (🔁) بتتراجع على أرقام آخ
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
   setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
-  e.c.liveTick(); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
+  liveAll(e); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
   e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
     ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   // التعادل الثابت من أوردرات K4 في الشهر اللي فات: (400 − 150 − 80 − 20) × 80% = 120 → 400 ÷ 120 = 3.33
   // القرار (آخر 21 يوم): صرف 1470 و 12 أوردر برؤاس 4.9 فوقه، وآخر أيام صرفتها (3.81) فوقه كمان: "كانت كويسة"
   const tree = e.c.mcTree_(), K4 = tree.camps.find(c => c.id === 'K4');
@@ -4205,7 +4220,7 @@ test('📊 تحديث Meta Campaigns: تحديث لوحده (التلقائي م
   delete e.doc.BACKFILL;
   e.c.startBackfill_(d(3), d(1));
   for (let i = 0; i < 20 && e.doc.BACKFILL; i++) e.c.backfillStep();
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   // الإعلانات اتقرت من صفحتين (Meta بتقسم الرد): التلاتة في الخام
   const raw = e.ss.getSheetByName('Meta Campaigns Raw').getDataRange().getValues().filter(r => r[1] === 'ad' && r[0] === '3');
   assert.deepEqual(raw.map(r => r[7]).sort(), ['1200000000811', '1200000000812', '1200000000911']);
@@ -4355,7 +4370,7 @@ test('المؤشر (القرار) على آخر 7 أيام كاملة قدام �
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
   assert.equal(S.getDataRange().getValues().find(r => r[0] === 'rules.decision_days')[1], '7', 'الافتراضي 7');
   setKey('be.roas', '2'); setKey('be.min_roas', '0'); e.c.resetCaches_();
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   const sh = e.ss.getSheetByName('Meta Campaigns'), v = () => sh.getDataRange().getValues();
   const win = k => { const r = e.ss.getSheetByName('Meta Campaigns Raw').getDataRange().getValues().slice(1).find(x => String(x[0]) === k && x[1] === 'campaign'); return [e.c.asKey_(r[14]), e.c.asKey_(r[15])]; };
   assert.deepEqual([win('3'), win('7'), win('14')], [[d(7), d(1)], [d(14), d(8)], [d(21), d(8)]], 'آخر 7 أيام، والـ 7 والـ 14 اللي قبلهم');
@@ -4369,7 +4384,7 @@ test('المؤشر (القرار) على آخر 7 أيام كاملة قدام �
   // rules.decision_days = 3: Meta بتتقري تاني على الأيام الجديدة، والقرار على آخر 3 أيام (من غير أوردرات بعد ما كانت كويسة: وقعت)
   const calls = e.requests.length;
   setKey('rules.decision_days', '3'); e.c.resetCaches_();
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   assert.ok(e.requests.slice(calls).some(u => /level=campaign/.test(u) && u.indexOf(encodeURIComponent(JSON.stringify({ since: d(3), until: d(1) }))) >= 0), 'اتقرت تاني');
   assert.deepEqual([win('3'), win('7'), win('14')], [[d(3), d(1)], [d(10), d(4)], [d(17), d(4)]]);
   assert.match(v()[0][0], /المؤشر \(اللون\) حكم آخر 3 أيام \(/);
@@ -4397,11 +4412,11 @@ test('كسبان / خسران فيه التقديري (أوردرات DIRECT ب�
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
   setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
-  e.c.liveTick(); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
+  liveAll(e); // الشيت شغال بإعلاناته قبل ما تاب التكلفة يتلصق
   e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
     ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
     ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
-  e.c.liveTick(); e.c.liveTick();
+  liveAll(e); liveAll(e);
   const sh = e.ss.getSheetByName('Meta Campaigns');
   sh.getRange('B2').setValue('إمبارح');
   e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
@@ -4557,7 +4572,7 @@ test('التحديث كل 15 دقيقة مابيقفش لو الوقت خلص: H
   e.c.liveTick({ triggerUid: '1' });
   assert.deepEqual(shown, { closing: 0, shop: 0 }, 'مفيش وقت: Closing وتاب Shopify مااترسموش');
   assert.match(String(e.ss.getSheetByName('Health').getRange(2, 2).getValue()), /^\d+\.\d+\.\d+$/, 'Health اتكتب قبلهم');
-  assert.match(e.c.getStatus_('LIVE'), /✓ OK .*الوقت خلص قبل: Closing و توب 100 و Shopify و Meta Campaigns و Actions و Analysis \(في التحديث الجاي\)/);
+  assert.match(e.c.getStatus_('LIVE'), /✓ OK .*الوقت خلص قبل: Closing و توب 100 و Shopify \(أول حاجة في التحديث الجاي\)/);
   out = false; e.c.writeToday_ = realToday; e.c.timeLeft_ = () => true;
   e.c.liveTick({ triggerUid: '1' });
   assert.deepEqual(shown, { closing: 1, shop: 1 }, 'التحديث اللي بعده فيه وقت: اترسموا');
@@ -4590,4 +4605,22 @@ test('أرشيف Closing بيتكتب تاني شهر شهر على قد الو�
   assert.deepEqual(Array.from(e.c.refreshArchives_(today)), [], 'نفس اليوم ونفس الأعمدة: مفيش حاجة');
   e.doc.CLOSING_ARCHIVE_DIRTY = '1';
   assert.deepEqual(Array.from(e.c.refreshArchives_(today)), [m1, m2], 'صرف اتسحب تاني: الاتنين من الأول');
+});
+
+test('الإضافات في التحديث كل 15 دقيقة على قد الوقت، واللي اتأجل بيبدأ بيه التحديث اللي بعده', () => {
+  const e = env();
+  e.c.setupAll();
+  let budget = 3;
+  e.c.timeFor_ = () => budget-- > 0;
+  const left = e.c.runLiveExt_(90000);
+  assert.ok(left > 0, 'الوقت كفى 3 بس');
+  assert.equal(e.doc.LIVE_EXT_NEXT, '3', 'الرابعة أول واحدة المرة الجاية');
+  budget = 1;
+  assert.equal(e.c.runLiveExt_(90000), left + 2, 'بدأ من الرابعة، والوقت كفى واحدة');
+  assert.equal(e.doc.LIVE_EXT_NEXT, '4');
+  budget = 1000;
+  assert.equal(e.c.runLiveExt_(90000), 0, 'فيه وقت: كلهم');
+  assert.equal(e.doc.LIVE_EXT_NEXT, undefined);
+  budget = 0;
+  assert.equal(e.c.runLiveExt_(), 0, 'من غير حد (التحديث اليومي والسحب): كلهم');
 });
