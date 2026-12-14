@@ -79,10 +79,12 @@ const CLOSING = {
       ['ROAS', t => ratioOrBlank_(t.metaSales + t.ttSales, t.metaSpend + t.ttSpend, 2), '0.00"x"']]],
     ['META (CONVERSION)', '#1d4ed8', [
       ['SPEND', t => round2_(t.metaSpend), '#,##0'], ['ORDERS', t => t.metaOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.metaSales, t.metaSpend, 2), '0.00"x"']]],
-    ['MESSAGES (MANUAL ORDERS)', '#7c3aed', [
-      ['SPEND', t => round2_(t.msgSpend), '#,##0'], ['ORDERS', t => t.msgOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.msgSales, t.msgSpend, 2), '0.00"x"']]],
+    // From 1.118.0: the messages account (accounts.messages_only, Chance 26) shows its spend only: no orders and no ROAS,
+    // until the chats' orders are tracked (like MESSAGES in Today). The MANUAL (draft) orders have a part of their own.
+    ['MESSAGES (SPEND ONLY)', '#7c3aed', [['SPEND', t => round2_(t.msgSpend), '#,##0']]],
     ['TIKTOK', '#111111', [
       ['SPEND', t => round2_(t.ttSpend), '#,##0'], ['ORDERS', t => t.ttOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.ttSales, t.ttSpend, 2), '0.00"x"']]],
+    ['MANUAL (DRAFT)', '#a16207', [['ORDERS', t => t.msgOrders, '#,##0']]],
     ['ORGANIC', '#15803d', [['ORDERS', t => t.orgOrders, '#,##0']]],
     // From 1.117.0: orders with no trace of an ad (DIRECT) apart, not in META.
     ['DIRECT (NO TRACE)', '#6b7280', [['ORDERS', t => t.dirOrders, '#,##0']]]
