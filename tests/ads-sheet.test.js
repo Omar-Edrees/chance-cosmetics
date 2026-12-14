@@ -2368,6 +2368,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads, orders,
     activeAds: active, budgets: { C1: { daily_budget: '50000' }, S4: { daily_budget: '20000' } },
     stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.mcGoodPeriod_ = () => 'آخر 14 يوم'; // الاختبار مكتوب بأيام قبل النهارده: الشهر ده بيتغير مع تاريخ التشغيل
   e.c.setupAll();
   const st = e.ss.getSheetByName('Settings'), keys = st.getDataRange().getValues().map(r => r[0]);
   st.getRange(keys.indexOf('be.roas') + 1, 2).setValue(2);
@@ -2415,7 +2416,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   assert.match(verdict('C9').reason, /أوردراتها قليلة يتحكم عليها .*ومحتاج 5 أوردرات\)$/);
   assert.equal(v()[rowOf('Camp C7') - 1][27], 'رجّعها بميزانية صغيرة وراقب يومين');
   // الواقفة أرقامها مجموع آخر 14 يوم مهما كانت الفترة في B2 (النهارده دلوقتي): C3 صرفت 100 في أيام 3 و 11 و 12 و 13 وجابت 3 أوردرات
-  assert.match(v()[stopBand][0], /أرقامها \(الصرف والأوردرات وكله\) مجموع آخر 14 يوم، مش الفترة اللي في B2$/);
+  assert.match(v()[stopBand][0], /أرقامها \(الصرف والأوردرات والرؤاس والتعادل وكسبان \/ خسران\) مجموع آخر 14 يوم كله، مش الفترة اللي في B2؛ واللي ماصرفتش الشهر ده أرقامها طول عمرها/);
   assert.deepEqual([v()[rowOf('Camp C3') - 1][7], v()[rowOf('Camp C3') - 1][9]], [400, 3]);
   assert.deepEqual([v()[rowOf('Camp C1') - 1][7], v()[rowOf('Camp C1') - 1][9]], [0, 0], 'الشغالة بأرقام الفترة (النهارده)');
   // أرقام الفترة: النهارده مفيش صرف، فـ آخر 14 يوم من B2
@@ -4232,6 +4233,7 @@ test('الواقفة الكويسة (🔁) بتتراجع على أرقام آخ
   const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders, activeAds: { [A1]: [] },
     stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
+  e.c.mcGoodPeriod_ = () => 'آخر 14 يوم'; // بأيام قبل النهارده: الشهر ده بيتغير مع تاريخ التشغيل
   e.c.setupAll();
   const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
   setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
@@ -4727,4 +4729,17 @@ test('مصدر الأوردر من علامات الفورم: الكامبين �
   assert.equal(e.c.fillOrderJourney_(), 5);
   assert.equal(tab.getRange(2, J + 1).getValue(), 'ua=FB');
   assert.equal(e.doc.ORDERS_SRC, undefined, 'Orders Raw هيتقري كله تاني');
+});
+
+test('الواقفة الكويسة (🔁) في Meta Campaigns بأرقام الشهر ده كله، واللي ماصرفتش الشهر ده بأرقام طول عمرها', () => {
+  const e = env(), c = e.c;
+  assert.equal(c.mcGoodPeriod_(), 'الشهر ده');
+  c.propSetBig_('MCAMP_LIFE', JSON.stringify({ L1: { name: 'Bold Liner | CBO', acc: A1, spend: 5000 }, L2: { name: 'Camp 2', acc: A1, spend: 900 } }));
+  c.mcLifeShop_ = () => ({ L1: { orders: 30, revenue: 21000 }, L2: { orders: 6, revenue: 4000 } });
+  const camp = (id, code, active) => ({ id, level: 'campaign', active: !!active, verdict: { code } });
+  const month = new Map([['META|campaign|L2', Object.assign(c.dupZero_(), { spend: 300, utm: 2, rev: 1500 })]]);
+  const life = c.mcLifeLook_([camp('L1', '🔁'), camp('L2', '🔁'), camp('L3', '🔁'), camp('L4', '🔴', true)], month);
+  assert.deepEqual(Array.from(life.keys()), ['META|campaign|L1'], 'L2 صرفت الشهر ده: بأرقام الشهر، و L3 مالهاش صرف من Meta');
+  const s = life.get('META|campaign|L1');
+  assert.deepEqual([s.spend, s.utm, s.rev], [5000, 30, 21000]);
 });

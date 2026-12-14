@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.118.0',
+  VERSION: '1.119.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -7847,7 +7847,7 @@ function mcShownTarget_(n, s) {
 }
 
 /*
- * The stopped good ones (🔁) show the numbers of MCP.GOOD_PERIOD (آخر 14 يوم): one whose numbers there are under the
+ * The stopped good ones (🔁) show the numbers of mcGoodPeriod_() (الشهر ده): one whose numbers there are under the
  * break-even the row shows there (mcShownTarget_: its own orders of those days, else its 21 days), with enough spent
  * there to say (MIN_ORDERS orders or one break-even order's cost), isn't shown as good (⏸, with the numbers), so what the
  * row says and its red / green never disagree.
@@ -7862,7 +7862,7 @@ function mcRecheckGood_(list, plat, look) {
     if (!T || s.rev / s.spend >= T) return;
     if (s.utm < MC.MIN_ORDERS && !(cpa > 0 && s.spend * tax >= cpa)) return; // too little spent there to say (one break-even order's cost)
     c.verdict = { code: '⏸', word: MC.WORDS.campaign['⏸'], metric: '',
-      reason: MCP.GOOD_PERIOD + ' تحت التعادل (صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend) + '، و' +
+      reason: mcGoodPeriod_() + ' تحت التعادل (صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend) + '، و' +
         (isFinite(T) ? mcPreText_(tg) : 'التعادل ∞: أوردراتها بتخسر حتى من غير إعلان') + ')' };
   });
   return list.filter(c => c.active || c.verdict.code === '🔁');
@@ -7881,8 +7881,9 @@ function mcBySpend_(a, b) { return (b.w[3].spend - a.w[3].spend) || (b.w[14].spe
 const MCP = {
   PERIODS: ['النهارده', 'إمبارح', 'آخر 3 أيام', 'آخر 7 أيام', 'آخر 14 يوم', 'الشهر ده'],
   DATA: 'MCAMP_PERIOD_DATA', LIFE: 'MCAMP_LIFE', LIFE_DAY: 'MCAMP_LIFE_DAY', LIFE_SHOP: 'MCAMP_LIFE_SHOP', KIND: 'MCAMP_CAT_KIND', KIND_DAY: 'MCAMP_CAT_KIND_DAY',
-  // The stopped campaigns that were good show the numbers of this period (آخر 14 يوم) whatever B2 says.
-  GOOD_PERIOD: 'آخر 14 يوم', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
+  // The stopped campaigns that were good show the numbers of this period (الشهر ده, from 1.119.0; آخر 14 يوم before) whatever
+  // B2 says; one that didn't spend this month shows its whole life (mcLifeLook_).
+  GOOD_PERIOD: 'الشهر ده', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000,
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من جوه التطبيق)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
@@ -8016,6 +8017,28 @@ function mcSavePeriods_(D, got) {
     mcHide_(sh);
   });
 }
+/* The period the stopped good ones (🔁) show (MCP.GOOD_PERIOD). */
+function mcGoodPeriod_() { return MCP.GOOD_PERIOD; }
+
+/*
+ * The stopped good Meta campaigns (🔁) that didn't spend in mcGoodPeriod_(): their whole life as a row's sums (spend since
+ * they started from Meta, their Shopify orders and sales from the sheet), so the row has numbers to judge by. Map like a
+ * period's look ('META|campaign|id' → sums); the rest of the sums 0.
+ */
+function mcLifeLook_(camps, look) {
+  const out = new Map();
+  let life = {};
+  try { life = JSON.parse(propGetBig_(MCP.LIFE) || '{}'); } catch (e) { life = {}; }
+  const need = camps.filter(c => !c.active && c.verdict && c.verdict.code === '🔁' && !((look.get('META|campaign|' + c.id) || {}).spend > 0) && life[c.id]);
+  if (!need.length) return out;
+  const shop = mcLifeShop_();
+  need.forEach(c => {
+    const L = life[c.id], S = shop[c.id] || { orders: 0, revenue: 0 };
+    if (L.spend > 0) out.set('META|campaign|' + c.id, Object.assign(dupZero_(), { spend: L.spend, utm: S.orders, rev: S.revenue }));
+  });
+  return out;
+}
+
 /* Every Meta campaign's spend since it started (once a day): {id: {name, acc, spend}}, for the stopped ones that were good. */
 function fetchMcLife_() { const L = mcLifeReqs_(); return mcLifeOf_(L, mcInsights_(L.reqs)); }
 function mcLifeReqs_() {
@@ -8237,7 +8260,7 @@ function writeMetaCamps_() {
     return look;
   });
   // The stopped good ones are shown with the numbers of آخر 14 يوم: under break-even there = not good (mcRecheckGood_).
-  const gi = MCP.PERIODS.indexOf(MCP.GOOD_PERIOD), lifeGood = hasMeta ? mcRecheckGood_(mcLifeGood_(tree.camps, prods), 'META', looks[gi]) : [];
+  const gi = MCP.PERIODS.indexOf(mcGoodPeriod_()), lifeGood = hasMeta ? mcRecheckGood_(mcLifeGood_(tree.camps, prods), 'META', looks[gi]) : [];
   mcRecheckGood_(tree.camps, 'META', looks[gi]); mcRecheckGood_(tt, 'TIKTOK', looks[gi]);
   const pall = mcPeriodData_(), pdataOf = pi => { const x = pall[pers[pi].label]; return x && x.from === pers[pi].from && x.to === pers[pi].to ? x : null; };
 
@@ -8361,7 +8384,7 @@ function writeMetaCamps_() {
     r++;
   };
   const D = mcDays_(), sortLook = looks[D >= 11 ? 4 : D >= 5 ? 3 : 2]; // the period of B2 nearest the decision's days
-  const table = (plat, label, camps, extra) => {
+  const table = (plat, label, camps, extra, life) => {
     const run = camps.filter(c => c.active), good = camps.filter(c => !c.active && c.verdict.code === '🔁').concat(extra || []);
     band(label + ' — الكامبينات الشغالة دلوقتي (' + run.length + ')', plat === 'META' ? '#1d4ed8' : '#111827');
     header();
@@ -8371,13 +8394,20 @@ function writeMetaCamps_() {
     run.sort((a, b) => (MC.ORDER[a.verdict.code] - MC.ORDER[b.verdict.code]) ||
       ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(c => draw(c));
     if (!run.length) { g.set(r, 1, 'مفيش كامبينات ' + label + ' شغالة دلوقتي', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
-    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر ' + dayWord_(mcSpan_()) + ' مع بعض ومن ' + mcGoodMin_() + ' أوردرات' + (plat === 'META' ? '، أو طول عمرها' : '') + '، ومش تحت التعادل في ' + MCP.GOOD_PERIOD + '): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات وكله) مجموع ' + MCP.GOOD_PERIOD +
-      '، مش الفترة اللي في B2', '#0e7490');
-    good.forEach(c => draw(c, MCP.PERIODS.indexOf(MCP.GOOD_PERIOD)));
+    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر ' + dayWord_(mcSpan_()) + ' مع بعض ومن ' + mcGoodMin_() + ' أوردرات' + (plat === 'META' ? '، أو طول عمرها' : '') + '، ومش تحت التعادل في ' + mcGoodPeriod_() + '): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات والرؤاس والتعادل وكسبان / خسران) مجموع ' + mcGoodPeriod_() +
+      ' كله، مش الفترة اللي في B2' + (plat === 'META' ? '؛ واللي ماصرفتش الشهر ده أرقامها طول عمرها (الصرف والأوردرات والمبيعات)' : ''), '#0e7490');
+    // One that spent this month: that month's numbers (with its ad sets and ads). One that didn't: its whole life, the
+    // campaign's row only (its ad sets' lives aren't read), and the reason says so.
+    good.forEach(c => {
+      if (life && life.has(plat + '|campaign|' + c.id)) {
+        if (!/^طول عمرها/.test(String(c.verdict.reason || ''))) c.verdict = Object.assign({}, c.verdict, { reason: 'طول عمرها، لأنها ماصرفتش ' + mcGoodPeriod_() + ': ' + c.verdict.reason });
+        line(c, 0, plat, c.name, life);
+      } else draw(c, MCP.PERIODS.indexOf(mcGoodPeriod_()));
+    });
     if (!good.length) { g.set(r, 1, 'مفيش', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
     g.set(r, 1, ''); ids.push(['#' + r, 0, 0]); r++;
   };
-  if (hasMeta) table('META', 'META', tree.camps, lifeGood);
+  if (hasMeta) table('META', 'META', tree.camps, lifeGood, mcLifeLook_(tree.camps.concat(lifeGood), looks[gi]));
   if (hasTT) table('TIKTOK', 'TIKTOK', tt);
 
   // Everything that changes with B2, for period pi: put(row, column, value, style). The dates (row 2), the note (row 3),
@@ -8478,7 +8508,8 @@ function writeMetaCamps_() {
     prows.forEach(x => {
       const k = typeof x.fixed === 'number' && x.fixed >= 0 ? x.fixed : pi;
       x.notes = {};
-      rowCells(x, looks[k], k === pi ? pd : pdataOf(k), put);
+      if (x.fixed instanceof Map) rowCells(x, x.fixed, null, put); // a stopped good one's whole life (mcLifeLook_)
+      else rowCells(x, looks[k], k === pi ? pd : pdataOf(k), put);
       if (note) note(x.r, noteCols.map(c => x.notes[c] || ''));
     });
   };
