@@ -359,7 +359,7 @@ test('Today: أداء المنتجات بالقطع والمبيعات و AOV ل
   assert.equal(titles.length, 2);
   const heads = values.filter(r => r[8] === 'PRODUCT');
   assert.equal(heads.length, 2);
-  heads.forEach(h => assert.deepEqual(h.slice(8, 17), ['PRODUCT', 'PIECES', 'ORDERS', 'REVENUE', 'SPEND', 'AOV', 'SHOPIFY ROAS', 'BOUGHT WITH (MOST)', 'BUNDLE']));
+  heads.forEach(h => assert.deepEqual(h.slice(8, 17), ['PRODUCT', 'PIECES', 'ALL ORDERS', 'REVENUE', 'SPEND', 'AOV', 'SHOPIFY ROAS', 'BOUGHT WITH (MOST)', 'BUNDLE']));
   // كل قطعة على منتجها، ومبيعات الأوردر 1001 (750) متقسمة بسعر Lip Oil (300) و Blush (250). أوردر TikTok داخل.
   // AOV المنتج = مبيعاته ÷ الأوردرات اللي فيها، مش الأوردر كله: Lip Oil 829.41 على أوردرين = 414.71.
   const i = values.findIndex(r => r[8] === 'PRODUCT');
@@ -463,6 +463,7 @@ test('Closing: المتأكد والمتسلم و REVENUE الفعلي والك�
     4: { code: 'C', revenue: null }, 6: { code: 'S', revenue: null } };
   e.c.orderStatus_ = id => st[String(id).split('/').pop()] || null;
   e.c.orderStatusDay_ = () => d1;
+  e.c.matureDays_ = () => 0; // ACTUAL ROAS و CPO على كل يوم ليه حالة (العادي 7 أيام بعد آخر قراية)
   e.c.setupAll();
   e.c.liveTick(); e.c.liveTick();
   const sh = e.ss.getSheetByName('Closing'), a = closingRow(sh, dayLabel(e.c, d1));
@@ -478,7 +479,11 @@ test('Closing: المتأكد والمتسلم و REVENUE الفعلي والك�
     const w = closingRow(sh, 'WEEK 1 TOTAL');
     assert.deepEqual([w['TOTAL SPEND'], w['ACTUAL ROAS'], w.CPO], [1500, 1.1, 500], 'ACTUAL ROAS و CPO للأسبوع على صرف الأيام اللي ليها حالة بس');
     assert.deepEqual([w['TOTAL ORDERS'], w['CONFIRMATION RATE'], w['OVERALL DELIVERY RATE']], [6, 0.8, 0.4], 'نسب الأسبوع على أوردرات الأيام اللي ليها حالة بس (5 مش 6)');
-  }
+  }  // العادي: 7 أيام بعد آخر قراية للحالة، فيوم 1 لسه ماعداش عليه 7 أيام: ACTUAL ROAS و CPO فاضيين، والمتسلم ظاهر
+  e.c.matureDays_ = () => 7;
+  e.c.writeClosing_();
+  const m = closingRow(sh, dayLabel(e.c, d1));
+  assert.deepEqual([m['DELIVERED ORDERS'], m['ACTUAL ROAS'], m.CPO], [2, '', ''], 'يوم لسه ماعداش عليه 7 أيام');
 });
 
 test('Closing: الشهر اللي خلص بيتنقل مرة واحدة لتاب أرشيف ثابت، بعد ما التحديث اليومي يسحب آخر يوم فيه', () => {
@@ -1239,6 +1244,7 @@ test('Actual ROAS: الإلغاء والتأكيد والمرتجع والمتس
     orderHead: FLOW_HEAD, orders: [['gid://shopify/Order/9', ' #9', ' N', '(blank)', 700, ' ' + today + 'T10:00:00+03:00', '(blank)', '(blank)', '(blank)', '(blank)', '(blank)', '', '', '', '', 'Lip Oil x1', '4655075']] });
   const st = { 1: { code: 'D', revenue: null }, 3: { code: 'R', revenue: null }, 5: { code: 'C', revenue: null }, 6: { code: 'D', revenue: 350 }, 7: { code: 'S', revenue: null } };
   e.c.orderStatus_ = id => st[String(id).split('/').pop()] || null;
+  e.doc.SHOPIFY_STATUS_DAY = e.c.shiftKey_(today, -1); // حالة الأوردرات مقرية لحد إمبارح، فالشهر اللي فات كله عدّى عليه 7 أيام
   e.c.setupAll();
   e.c.liveTick(); e.c.liveTick();
   e.c.refreshFunnelNow();

@@ -699,7 +699,7 @@ function todayProducts_(g, r, title, from, to, rows, orders, bundles) {
     o.items.forEach(i => add(i.name, i.qty, sum > 0 ? o.total * w(i) / sum : 0));
   });
   const along = boughtWith_(mine, bundles || new Map());
-  r = todayHead_(g, r, c, 9, title, ['PRODUCT', 'PIECES', 'ORDERS', 'REVENUE', 'SPEND', 'AOV', 'SHOPIFY ROAS', 'BOUGHT WITH (MOST)', 'BUNDLE']);
+  r = todayHead_(g, r, c, 9, title, ['PRODUCT', 'PIECES', 'ALL ORDERS', 'REVENUE', 'SPEND', 'AOV', 'SHOPIFY ROAS', 'BOUGHT WITH (MOST)', 'BUNDLE']);
   const money = v => Math.round(v * 100) / 100;
   const line = (name, t, style0) => {
     const style = Object.assign({ va: 'middle' }, style0); // a row can be several lines tall (BOUGHT WITH)

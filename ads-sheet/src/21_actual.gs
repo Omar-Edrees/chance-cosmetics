@@ -22,7 +22,8 @@ const ACTUAL = {
     ['RETURNED', 'returned', '0'], ['RETURN RATE', ['returned', 'confirmed'], '0.0%'], ['IN SHIPPING', 'shipping', '0'],
     ['DELIVERED', 'delivered', '0'], ['DELIVERY RATE', ['delivered', 'confirmed'], '0.0%'], ['OVERALL DELIVERY RATE', ['delivered', 'known'], '0.0%'],
     ['AOV', ['revenue', 'delivered'], '#,##0.00'], ['REVENUE', 'revenue', '#,##0.00'],
-    ['ROAS', ['revenue', 'spend'], '0.00"x"'], ['CPO', ['spend', 'delivered'], '#,##0.00']
+    // ROAS and CPO: the mature days only (matureDay_, 28_closing.gs), like Closing.
+    ['ROAS', ['mRevenue', 'mSpend'], '0.00"x"'], ['CPO', ['mSpend', 'mDelivered'], '#,##0.00']
   ]
 };
 
@@ -60,9 +61,16 @@ function actualSpend_(days, from, to, meta, cover) {
   if (!cover || from < cover) return num_(meta);
   return Object.keys(days || {}).reduce((s, d) => s + (d >= from && d <= to ? num_(days[d]) : 0), 0);
 }
-function actualSum_(days, from, to, spend) {
-  const t = { spend: spend || 0, orders: 0, known: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 };
-  Object.keys(days || {}).forEach(d => { if (d >= from && d <= to) Object.keys(days[d]).forEach(k => { if (k !== 'spend') t[k] += days[d][k]; }); });
+/* mSpend: the spend of the mature days in from–to (all of it when the whole range is mature; mSpendFn(from, to) for a part). */
+function actualSum_(days, from, to, spend, mSpendFn) {
+  const t = { spend: spend || 0, orders: 0, known: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0, mSpend: 0, mRevenue: 0, mDelivered: 0 };
+  const M = matureDay_();
+  Object.keys(days || {}).forEach(d => {
+    if (d < from || d > to) return;
+    Object.keys(days[d]).forEach(k => { if (k in t && k !== 'spend' && k.charAt(0) !== 'm') t[k] += days[d][k]; });
+    if (d <= M) { t.mRevenue += days[d].revenue || 0; t.mDelivered += days[d].delivered || 0; }
+  });
+  t.mSpend = to <= M ? t.spend : from > M ? 0 : (mSpendFn ? mSpendFn(from, M) : 0);
   return t;
 }
 
@@ -80,7 +88,7 @@ function writeActual_(data) {
     'CANCELLED = اتلغى قبل الشحن. CONFIRMED = اتشحن (RETURNED + IN SHIPPING + DELIVERED). RETURNED = اتشحن ورجع أو اتلغى بعد الشحن. ' +
     'IN SHIPPING = في الشحن ولسه ماتسلمش ولا رجع. DELIVERED = اتسلم واتحصّل. ' +
     'CANCEL RATE و CONFIRMATION RATE = من TOTAL ORDERS. RETURN RATE و DELIVERY RATE = من CONFIRMED. OVERALL DELIVERY RATE = DELIVERED ÷ TOTAL ORDERS. ' +
-    'النسب على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و AOV عليه. ROAS = REVENUE ÷ SPEND. CPO = SPEND ÷ DELIVERED. ' +
+    'النسب على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و AOV عليه. ROAS = REVENUE ÷ SPEND و CPO = SPEND ÷ DELIVERED، والاتنين على الأيام اللي عدّى عليها ' + matureDays_() + ' أيام بس (لحد ' + matureDay_() + ')، عشان الأيام اللي أوردراتها لسه في الشحن ماتنزلش الرقم. ' +
     'البيزنس كله = نفس أرقام Closing والأرشيف بالظبط (SPEND = Meta + TikTok). SPEND من الشيت من ' + (cover || '—') +
     '، وقبل كده من Meta. صرف الشيت بيتقارن بصرف Meta كل 3 ساعات (Health ← مطابقة الصرف مع Meta). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأوردر الأحدث محسوب في TOTAL ORDERS بس.', { al: 'left' });
@@ -104,14 +112,15 @@ function writeActual_(data) {
     r++;
     if (error) return;
     const monthSpend = (ym, i) => actualSpend_(spendDays, ym + '-01', i ? monthEnd(ym) : today, (months[ym] || {}).spend, cover);
+    const part = (f, t) => actualSpend_(spendDays, f, t, 0, cover); // the mature days of a month still going (the sheet's spend by day)
     data.months.forEach((ym, i) => line(funnelMonthName_(ym) + (i ? '' : ' (لحد النهارده)'),
-      actualSum_(shopDays, ym + '-01', i ? monthEnd(ym) : today, monthSpend(ym, i)), { bg: A.MONTH_BG, b: 'bold' }));
+      actualSum_(shopDays, ym + '-01', i ? monthEnd(ym) : today, monthSpend(ym, i), part), { bg: A.MONTH_BG, b: 'bold' }));
     line('آخر 3 شهور (' + range3 + ')', actualSum_(shopDays, past[past.length - 1] + '-01', monthEnd(past[0]),
       past.reduce((s, ym) => s + monthSpend(ym, 1), 0)), { bg: A.AVG3_BG, b: 'bold' });
     days.forEach(d => {
       const p = d.date.split('-').map(Number);
       line(Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'EEE dd-MMM'),
-        actualSum_(shopDays, d.date, d.date, actualSpend_(spendDays, d.date, d.date, d.raw.spend, cover)), {});
+        actualSum_(shopDays, d.date, d.date, actualSpend_(spendDays, d.date, d.date, d.raw.spend, cover), part), {});
     });
   };
   const ok = data.accounts.filter(a => !a.error), allMonths = {}, allDays = {};

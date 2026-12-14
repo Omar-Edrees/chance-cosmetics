@@ -245,7 +245,7 @@ function writeFunnel_(data) {
   g.set(2, 3, '🟢 أحسن من البنشمارك أو زيه   🟡 أسوأ لحد ' + pct + '   🔴 أسوأ بأكتر من ' + pct +
     ' — البنشمارك = آخر 3 شهور (' + range3 + ') مع بعض للبيزنس كله: كل عمود من مجموع التلات شهور (CPP = صرفهم ÷ أوردراتهم، AOV = مبيعاتهم ÷ أوردراتهم، ROAS = مبيعاتهم ÷ صرفهم)، مش أحسن شهر ولا متوسط الشهور؛ والأوردرات مجموع التلات شهور' +
     '. SHOPIFY ORDERS = أوردرات المتجر من إعلانات الحساب (UTM)، وأوردرات DIRECT على الحساب اللي بيصرف على المنتج اللي اتشرى، والمانيول على attribution.manual_account في Settings (إلا لو هو حساب المسجات: مفيش أوردرات عليه لحد ما التراكنج يشتغل)؛ وفي البيزنس كله: كل أوردرات شوبيفاي من أي مصدر ماعدا الأكاونت اللي مش معانا. وعليها CPP و AOV و SHOPIFY ROAS (في البيزنس كله على صرف Meta + TikTok زي Closing و Actual ROAS، فالرؤاس هو هو في التلات تابات). META ORDERS = مشتريات البيكسل.' +
-    ' صفوف الشهور: الصرف والأوردرات مجموع الشهر، والنسب من مجموع الأرقام.' +
+    ' صفوف الشهور: الصرف والأوردرات مجموع الشهر، والنسب من مجموع الأرقام. SPEND في البيزنس كله = Meta + TikTok (نفس الصرف اللي CPP و SHOPIFY ROAS بيتقسموا عليه)، و CPM و CPC من صرف Meta بس.' +
     ' نسبة خطوة فوق 100% (زي Pur/Chk) رمادي من غير لون: الخطوة اللي قبلها مش بتتسجل كلها (فورم الكاش مابيبعتش Checkout).');
   g.merge(2, 3, 1, W - 2);
   ['DATE', 'SPEND'].concat(F.METRICS.map(m => m[0])).forEach((h, i) => g.set(3, 1 + i, h, { bg: '#fff200', b: 'bold', al: 'center' }));
@@ -254,9 +254,10 @@ function writeFunnel_(data) {
   F.METRICS.forEach((m, i) => g.set(F.BENCH_ROW, 3 + i, bench[i], { nf: m[4], bg: F.BENCH_BG, b: 'bold', al: 'center' }));
 
   let r = F.BENCH_ROW + 1;
-  const line = (label, raw, style, plain) => {
+  // SPEND: the business's is Meta + TikTok (the spend its CPP and SHOPIFY ROAS divide by, shopSpend), an account's its own.
+  const line = (label, raw, style, plain, biz) => {
     g.set(r, 1, label, Object.assign({ al: 'center' }, style));
-    g.set(r, 2, Math.round((raw.spend || 0) * 100) / 100, Object.assign({ nf: '#,##0.00', al: 'center' }, style));
+    g.set(r, 2, Math.round(((biz && 'shopSpend' in raw ? raw.shopSpend : raw.spend) || 0) * 100) / 100, Object.assign({ nf: '#,##0.00', al: 'center' }, style));
     F.METRICS.forEach((m, i) => {
       const v = m[2] === 'one' ? (m[1] in raw ? raw[m[1]] : '') : funnelValue_(raw, m), odd = m[7] && typeof v === 'number' && v > 1;
       const color = m[6] || odd || plain ? null : funnelColor_(v, bench[i], m[5], yellow);
@@ -274,16 +275,16 @@ function writeFunnel_(data) {
     if (error) return;
     data.months.forEach((ym, i) => line(funnelMonthName_(ym) + (i ? '' : ' (لحد النهارده)'),
       add(funnelShopAdd_(Object.assign({}, months[ym] || {}), shopDays, spendDays, shop, ym + '-01', i ? monthEnd(ym) : today, true), ym + '-01', i ? monthEnd(ym) : today),
-      { bg: F.AVG_BG, b: 'bold' }, msg));
+      { bg: F.AVG_BG, b: 'bold' }, msg, biz));
     line('آخر 3 شهور (' + range3 + ')', add(funnelShopAdd_(funnelSum_(past.map(ym => months[ym] || {})), shopDays, spendDays, shop, pastFrom, pastTo, true), pastFrom, pastTo),
-      { bg: F.AVG3_BG, b: 'bold' }, msg);
+      { bg: F.AVG3_BG, b: 'bold' }, msg, biz);
     days.forEach(d => {
       const p = d.date.split('-').map(Number), raw = Object.assign({}, d.raw);
       if (shop.first && d.date >= shop.first) {
         const s = (shopDays || {})[d.date] || { orders: 0, revenue: 0 };
         raw.shopOrders = s.orders; raw.shopRevenue = s.revenue; raw.shopSpend = biz && cover && d.date >= cover ? bizSpend[d.date] || 0 : d.raw.spend;
       }
-      line(Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'EEE dd-MMM'), raw, {}, msg);
+      line(Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'EEE dd-MMM'), raw, {}, msg, biz);
     });
   };
   const ok = data.accounts.filter(a => !a.error), allMonths = {}, allDays = {};

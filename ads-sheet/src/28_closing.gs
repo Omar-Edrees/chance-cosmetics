@@ -48,7 +48,8 @@ const CLOSING = {
     ['TOTAL SPEND', t => round2_(t.spend), '#,##0', false],
     ['TOTAL ORDERS', t => t.orders, '#,##0', false],
     ['ROAS', t => ratioOrBlank_(t.sales, t.spend, 2), '0.00"x"', false],
-    ['ACTUAL ROAS', t => (t.known ? ratioOrBlank_(t.revenue, t.knownSpend, 2) : ''), '0.00"x"', true],
+    // ACTUAL ROAS and CPO: the mature days only (closing.mature_days or more ago, matureDay_), so days still shipping don't pull them down.
+    ['ACTUAL ROAS', t => (t.matureSpend > 0 ? ratioOrBlank_(t.matureRevenue, t.matureSpend, 2) : ''), '0.00"x"', true],
     ['AOV', t => (t.netN > 0 ? ratioOrBlank_(t.net, t.netN, 0) : ''), '#,##0', false], // products after discounts and the order's edits ÷ the orders that have it
     // Every order of the day has it (read from Shopify), else empty rather than too small.
     ['GROSS SALES', t => (t.orders > 0 && t.grossN === t.orders ? round2_(t.gross) : ''), '#,##0', false],
@@ -66,7 +67,7 @@ const CLOSING = {
     ['DELIVERED ORDERS', t => (t.known ? t.delivered : ''), '#,##0', true],
     ['OVERALL DELIVERY RATE', t => (t.known ? ratioOrBlank_(t.delivered, t.knownOrders, 4) : ''), '0.0%', true], // of all the orders
     ['CPL', t => ratioOrBlank_(t.spend, t.orders, 0), '#,##0', false],
-    ['CPO', t => (t.known ? ratioOrBlank_(t.knownSpend, t.delivered, 0) : ''), '#,##0', true],
+    ['CPO', t => (t.matureSpend > 0 ? ratioOrBlank_(t.matureSpend, t.matureDelivered, 0) : ''), '#,##0', true],
     ['CROSS-SELL REVENUE', t => (t.known ? round2_(t.cross) : ''), '#,##0', true]
   ],
   /* ROAS BREAKDOWN, next to the table: [part, its color, [[header, value(t), number format]]] */
@@ -85,6 +86,10 @@ const CLOSING = {
     ['ORGANIC', '#15803d', [['ORDERS', t => t.orgOrders, '#,##0']]]
   ]
 };
+/* The days old enough for ACTUAL ROAS and CPO (closing.mature_days, 7 by default), and the newest such day (never after the statuses). */
+function matureDays_() { const n = cfgNum_('closing.mature_days'); return n === null || n < 0 ? 7 : Math.round(n); }
+/* The last mature day: its status was read N days or more after it (orderStatusDay_ = the last day the read covers). */
+function matureDay_() { return shiftKey_(orderStatusDay_(), -matureDays_()); }
 /* The side table's columns, one after the other: [header, value(t), number format, part's name]. */
 function closingSideCols_() { return [].concat.apply([], CLOSING.SIDE.map(s => s[2].map(c => [c[0], c[1], c[2], s[0]]))); }
 /* The whole page's width: the table, an empty column, ROAS BREAKDOWN. */
@@ -104,7 +109,7 @@ function closingMonthName_(month) {
 function closingArchiveName_(month) { return closingMonthName_(month) + CLOSING.ARCHIVE_SUFFIX; }
 function closingZero_() {
   return { spend: 0, knownSpend: 0, orders: 0, knownOrders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
-    shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false,
+    shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false, matureSpend: 0, matureRevenue: 0, matureDelivered: 0,
     metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0,
     profit: 0, profitN: 0, fixed: 0 };
 }
@@ -155,6 +160,8 @@ function bizDays_(from, to, withProfit) {
     if (st.code === 'D') { t.delivered++; t.revenue += st.revenue === null || st.revenue === undefined ? num_(o[7]) : st.revenue; t.cross += st.cross || 0; }
   });
   Object.keys(days).forEach(k => { if (k <= orderStatusDay_()) { days[k].known = true; days[k].knownSpend = days[k].spend; days[k].knownOrders = days[k].orders; } });
+  const mature = matureDay_();
+  Object.keys(days).forEach(k => { if (k <= mature) { const x = days[k]; x.matureSpend = x.spend; x.matureRevenue = x.revenue; x.matureDelivered = x.delivered; } });
   if (econ) Object.keys(days).forEach(k => { days[k].profit -= days[k].spend * (1 + taxRate_()); days[k].profitN = 1; });
   return days;
 }
@@ -188,10 +195,10 @@ function closingGrid_(month, title, note, today, updated) {
     'NET SALES = Total sales بتاع شوبيفاي (زي الكارت في Today) من غير الشحن: كل أوردرات المتجر، ومتشال منها المرتجعات والإلغاء اللي اتسجلوا في اليوم ده. ' +
     'CANCEL RATE = اللي اتلغى قبل الشحن ÷ TOTAL ORDERS. CONFIRMATION RATE = اللي اتشحن ÷ TOTAL ORDERS. IN SHIPPING = اتشحن ولسه في الشحن (مااتسلمش ومارجعش). ' +
     'DELIVERY RATE = المتسلم ÷ اللي اتشحن (بتعلى لما الشحنات توصل). DELIVERED = اتسلم واتحصّل. OVERALL DELIVERY RATE = المتسلم ÷ TOTAL ORDERS. ' +
-    'نسب الأسبوع والشهر على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف. ' +
+    'نسب الأسبوع والشهر على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف، و CPO = الصرف ÷ المتسلم، والاتنين على الأيام اللي عدّى عليها ' + matureDays_() + ' أيام بس (لحد ' + matureDay_() + ')، عشان الأيام اللي أوردراتها لسه في الشحن ماتنزلش الرقم. ' +
     'NET PROFIT = صافي الربح بعد كل حاجة: اللي سابته الأوردرات (المتسلم بعد البضاعة والشحن والتغليف، والمرتجع بيخسر رسوم رجوعه، والملغي صفر، واللي لسه مفتوح على نسب تسليم المتجر) ' +
     '− الصرف − نصيب اليوم من المصاريف الثابتة (costs.fixed_month ÷ أيام الشهر). أخضر = كسبان، أحمر = خسران. ' +
-    'UPO = القطع ÷ الأوردرات. CPL = الصرف ÷ كل الأوردرات. CPO = الصرف ÷ المتسلم. CROSS-SELL REVENUE = اللي اتزود على الأوردرات المتسلمة بعد ما اتعملت (جوه REVENUE). ' +
+    'UPO = القطع ÷ الأوردرات. CPL = الصرف ÷ كل الأوردرات. CROSS-SELL REVENUE = اللي اتزود على الأوردرات المتسلمة بعد ما اتعملت (جوه REVENUE). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأيام اللي بعدها أعمدة الحالة فيها فاضية لحد التحديث الجاي.', { fc: C.SOFT });
   g.merge(3, 1, 1, W);
   g.set(1, SC, C.SIDE_TITLE, { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });

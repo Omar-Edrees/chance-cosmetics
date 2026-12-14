@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.115.0',
+  VERSION: '1.116.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -98,6 +98,7 @@ const SETTINGS_SPEC = [
   ['rules.kill_spend_x_be', '2', 'إيقاف لو صرف كذا ضعف نقطة التعادل من غير أوردر'],
   ['rules.over_x_be', '1.2', 'فوق نقطة التعادل بالنسبة دي = Over'],
   ['rules.winner_min_orders', '5', 'أقل عدد أوردرات عشان Winner'],
+  ['closing.mature_days', '7', 'ACTUAL ROAS و CPO في Closing و Actual ROAS بيتحسبوا على الأيام اللي عدّى عليها الأيام دي بس (أوردراتها خلصت شحن تقريبًا)، عشان الأيام اللي لسه في الشحن ماتنزلش الرقم'],
   ['rules.decision_days', '7', 'المؤشر (القرار) في تاب Meta Campaigns بيتحسب على آخر كام يوم كامل (من 2 لـ 14)، قدام الـ 7 والـ 14 يوم اللي قبلهم'],
   ['rules.frequency_warn', '2.5', 'تحذير تشبع'],
   ['bench.min_volume', '100', 'بعد كام أوردر المقارنة تبقى بأرقامك بدل السوق'],
@@ -2899,7 +2900,7 @@ function writeFunnel_(data) {
   g.set(2, 3, '🟢 أحسن من البنشمارك أو زيه   🟡 أسوأ لحد ' + pct + '   🔴 أسوأ بأكتر من ' + pct +
     ' — البنشمارك = آخر 3 شهور (' + range3 + ') مع بعض للبيزنس كله: كل عمود من مجموع التلات شهور (CPP = صرفهم ÷ أوردراتهم، AOV = مبيعاتهم ÷ أوردراتهم، ROAS = مبيعاتهم ÷ صرفهم)، مش أحسن شهر ولا متوسط الشهور؛ والأوردرات مجموع التلات شهور' +
     '. SHOPIFY ORDERS = أوردرات المتجر من إعلانات الحساب (UTM)، وأوردرات DIRECT على الحساب اللي بيصرف على المنتج اللي اتشرى، والمانيول على attribution.manual_account في Settings (إلا لو هو حساب المسجات: مفيش أوردرات عليه لحد ما التراكنج يشتغل)؛ وفي البيزنس كله: كل أوردرات شوبيفاي من أي مصدر ماعدا الأكاونت اللي مش معانا. وعليها CPP و AOV و SHOPIFY ROAS (في البيزنس كله على صرف Meta + TikTok زي Closing و Actual ROAS، فالرؤاس هو هو في التلات تابات). META ORDERS = مشتريات البيكسل.' +
-    ' صفوف الشهور: الصرف والأوردرات مجموع الشهر، والنسب من مجموع الأرقام.' +
+    ' صفوف الشهور: الصرف والأوردرات مجموع الشهر، والنسب من مجموع الأرقام. SPEND في البيزنس كله = Meta + TikTok (نفس الصرف اللي CPP و SHOPIFY ROAS بيتقسموا عليه)، و CPM و CPC من صرف Meta بس.' +
     ' نسبة خطوة فوق 100% (زي Pur/Chk) رمادي من غير لون: الخطوة اللي قبلها مش بتتسجل كلها (فورم الكاش مابيبعتش Checkout).');
   g.merge(2, 3, 1, W - 2);
   ['DATE', 'SPEND'].concat(F.METRICS.map(m => m[0])).forEach((h, i) => g.set(3, 1 + i, h, { bg: '#fff200', b: 'bold', al: 'center' }));
@@ -2908,9 +2909,10 @@ function writeFunnel_(data) {
   F.METRICS.forEach((m, i) => g.set(F.BENCH_ROW, 3 + i, bench[i], { nf: m[4], bg: F.BENCH_BG, b: 'bold', al: 'center' }));
 
   let r = F.BENCH_ROW + 1;
-  const line = (label, raw, style, plain) => {
+  // SPEND: the business's is Meta + TikTok (the spend its CPP and SHOPIFY ROAS divide by, shopSpend), an account's its own.
+  const line = (label, raw, style, plain, biz) => {
     g.set(r, 1, label, Object.assign({ al: 'center' }, style));
-    g.set(r, 2, Math.round((raw.spend || 0) * 100) / 100, Object.assign({ nf: '#,##0.00', al: 'center' }, style));
+    g.set(r, 2, Math.round(((biz && 'shopSpend' in raw ? raw.shopSpend : raw.spend) || 0) * 100) / 100, Object.assign({ nf: '#,##0.00', al: 'center' }, style));
     F.METRICS.forEach((m, i) => {
       const v = m[2] === 'one' ? (m[1] in raw ? raw[m[1]] : '') : funnelValue_(raw, m), odd = m[7] && typeof v === 'number' && v > 1;
       const color = m[6] || odd || plain ? null : funnelColor_(v, bench[i], m[5], yellow);
@@ -2928,16 +2930,16 @@ function writeFunnel_(data) {
     if (error) return;
     data.months.forEach((ym, i) => line(funnelMonthName_(ym) + (i ? '' : ' (لحد النهارده)'),
       add(funnelShopAdd_(Object.assign({}, months[ym] || {}), shopDays, spendDays, shop, ym + '-01', i ? monthEnd(ym) : today, true), ym + '-01', i ? monthEnd(ym) : today),
-      { bg: F.AVG_BG, b: 'bold' }, msg));
+      { bg: F.AVG_BG, b: 'bold' }, msg, biz));
     line('آخر 3 شهور (' + range3 + ')', add(funnelShopAdd_(funnelSum_(past.map(ym => months[ym] || {})), shopDays, spendDays, shop, pastFrom, pastTo, true), pastFrom, pastTo),
-      { bg: F.AVG3_BG, b: 'bold' }, msg);
+      { bg: F.AVG3_BG, b: 'bold' }, msg, biz);
     days.forEach(d => {
       const p = d.date.split('-').map(Number), raw = Object.assign({}, d.raw);
       if (shop.first && d.date >= shop.first) {
         const s = (shopDays || {})[d.date] || { orders: 0, revenue: 0 };
         raw.shopOrders = s.orders; raw.shopRevenue = s.revenue; raw.shopSpend = biz && cover && d.date >= cover ? bizSpend[d.date] || 0 : d.raw.spend;
       }
-      line(Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'EEE dd-MMM'), raw, {}, msg);
+      line(Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'EEE dd-MMM'), raw, {}, msg, biz);
     });
   };
   const ok = data.accounts.filter(a => !a.error), allMonths = {}, allDays = {};
@@ -3764,7 +3766,7 @@ function todayProducts_(g, r, title, from, to, rows, orders, bundles) {
     o.items.forEach(i => add(i.name, i.qty, sum > 0 ? o.total * w(i) / sum : 0));
   });
   const along = boughtWith_(mine, bundles || new Map());
-  r = todayHead_(g, r, c, 9, title, ['PRODUCT', 'PIECES', 'ORDERS', 'REVENUE', 'SPEND', 'AOV', 'SHOPIFY ROAS', 'BOUGHT WITH (MOST)', 'BUNDLE']);
+  r = todayHead_(g, r, c, 9, title, ['PRODUCT', 'PIECES', 'ALL ORDERS', 'REVENUE', 'SPEND', 'AOV', 'SHOPIFY ROAS', 'BOUGHT WITH (MOST)', 'BUNDLE']);
   const money = v => Math.round(v * 100) / 100;
   const line = (name, t, style0) => {
     const style = Object.assign({ va: 'middle' }, style0); // a row can be several lines tall (BOUGHT WITH)
@@ -3892,7 +3894,8 @@ const ACTUAL = {
     ['RETURNED', 'returned', '0'], ['RETURN RATE', ['returned', 'confirmed'], '0.0%'], ['IN SHIPPING', 'shipping', '0'],
     ['DELIVERED', 'delivered', '0'], ['DELIVERY RATE', ['delivered', 'confirmed'], '0.0%'], ['OVERALL DELIVERY RATE', ['delivered', 'known'], '0.0%'],
     ['AOV', ['revenue', 'delivered'], '#,##0.00'], ['REVENUE', 'revenue', '#,##0.00'],
-    ['ROAS', ['revenue', 'spend'], '0.00"x"'], ['CPO', ['spend', 'delivered'], '#,##0.00']
+    // ROAS and CPO: the mature days only (matureDay_, 28_closing.gs), like Closing.
+    ['ROAS', ['mRevenue', 'mSpend'], '0.00"x"'], ['CPO', ['mSpend', 'mDelivered'], '#,##0.00']
   ]
 };
 
@@ -3930,9 +3933,16 @@ function actualSpend_(days, from, to, meta, cover) {
   if (!cover || from < cover) return num_(meta);
   return Object.keys(days || {}).reduce((s, d) => s + (d >= from && d <= to ? num_(days[d]) : 0), 0);
 }
-function actualSum_(days, from, to, spend) {
-  const t = { spend: spend || 0, orders: 0, known: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0 };
-  Object.keys(days || {}).forEach(d => { if (d >= from && d <= to) Object.keys(days[d]).forEach(k => { if (k !== 'spend') t[k] += days[d][k]; }); });
+/* mSpend: the spend of the mature days in from–to (all of it when the whole range is mature; mSpendFn(from, to) for a part). */
+function actualSum_(days, from, to, spend, mSpendFn) {
+  const t = { spend: spend || 0, orders: 0, known: 0, cancelled: 0, confirmed: 0, returned: 0, shipping: 0, delivered: 0, revenue: 0, mSpend: 0, mRevenue: 0, mDelivered: 0 };
+  const M = matureDay_();
+  Object.keys(days || {}).forEach(d => {
+    if (d < from || d > to) return;
+    Object.keys(days[d]).forEach(k => { if (k in t && k !== 'spend' && k.charAt(0) !== 'm') t[k] += days[d][k]; });
+    if (d <= M) { t.mRevenue += days[d].revenue || 0; t.mDelivered += days[d].delivered || 0; }
+  });
+  t.mSpend = to <= M ? t.spend : from > M ? 0 : (mSpendFn ? mSpendFn(from, M) : 0);
   return t;
 }
 
@@ -3950,7 +3960,7 @@ function writeActual_(data) {
     'CANCELLED = اتلغى قبل الشحن. CONFIRMED = اتشحن (RETURNED + IN SHIPPING + DELIVERED). RETURNED = اتشحن ورجع أو اتلغى بعد الشحن. ' +
     'IN SHIPPING = في الشحن ولسه ماتسلمش ولا رجع. DELIVERED = اتسلم واتحصّل. ' +
     'CANCEL RATE و CONFIRMATION RATE = من TOTAL ORDERS. RETURN RATE و DELIVERY RATE = من CONFIRMED. OVERALL DELIVERY RATE = DELIVERED ÷ TOTAL ORDERS. ' +
-    'النسب على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و AOV عليه. ROAS = REVENUE ÷ SPEND. CPO = SPEND ÷ DELIVERED. ' +
+    'النسب على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و AOV عليه. ROAS = REVENUE ÷ SPEND و CPO = SPEND ÷ DELIVERED، والاتنين على الأيام اللي عدّى عليها ' + matureDays_() + ' أيام بس (لحد ' + matureDay_() + ')، عشان الأيام اللي أوردراتها لسه في الشحن ماتنزلش الرقم. ' +
     'البيزنس كله = نفس أرقام Closing والأرشيف بالظبط (SPEND = Meta + TikTok). SPEND من الشيت من ' + (cover || '—') +
     '، وقبل كده من Meta. صرف الشيت بيتقارن بصرف Meta كل 3 ساعات (Health ← مطابقة الصرف مع Meta). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأوردر الأحدث محسوب في TOTAL ORDERS بس.', { al: 'left' });
@@ -3974,14 +3984,15 @@ function writeActual_(data) {
     r++;
     if (error) return;
     const monthSpend = (ym, i) => actualSpend_(spendDays, ym + '-01', i ? monthEnd(ym) : today, (months[ym] || {}).spend, cover);
+    const part = (f, t) => actualSpend_(spendDays, f, t, 0, cover); // the mature days of a month still going (the sheet's spend by day)
     data.months.forEach((ym, i) => line(funnelMonthName_(ym) + (i ? '' : ' (لحد النهارده)'),
-      actualSum_(shopDays, ym + '-01', i ? monthEnd(ym) : today, monthSpend(ym, i)), { bg: A.MONTH_BG, b: 'bold' }));
+      actualSum_(shopDays, ym + '-01', i ? monthEnd(ym) : today, monthSpend(ym, i), part), { bg: A.MONTH_BG, b: 'bold' }));
     line('آخر 3 شهور (' + range3 + ')', actualSum_(shopDays, past[past.length - 1] + '-01', monthEnd(past[0]),
       past.reduce((s, ym) => s + monthSpend(ym, 1), 0)), { bg: A.AVG3_BG, b: 'bold' });
     days.forEach(d => {
       const p = d.date.split('-').map(Number);
       line(Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'EEE dd-MMM'),
-        actualSum_(shopDays, d.date, d.date, actualSpend_(spendDays, d.date, d.date, d.raw.spend, cover)), {});
+        actualSum_(shopDays, d.date, d.date, actualSpend_(spendDays, d.date, d.date, d.raw.spend, cover), part), {});
     });
   };
   const ok = data.accounts.filter(a => !a.error), allMonths = {}, allDays = {};
@@ -4076,13 +4087,13 @@ function writeTopTab_() {
   sh.getRange('C2:D2').setValues([['الستوك', stock0.status]]);
   const at = writeSideBlocks_(sh, 5, [
     { title: '1) الأكثر مبيعًا' + period + ' — قطع اتباعت في أوردرات مااتلغتش ولا رجعت', rows: best,
-      headers: ['#', 'المنتج', 'قطع اتباعت', 'أوردرات فيها المنتج', 'الستوك', 'الستوك يكفي كام يوم', 'إعلانات Meta شغالة'] },
+      headers: ['#', 'المنتج', 'قطع اتباعت', 'أوردرات فيها المنتج (من غير الملغي والمرتجع)', 'الستوك', 'الستوك يكفي كام يوم', 'إعلانات Meta شغالة'] },
     { title: '2) الأعلى Shopify ROAS' + period + ' — مبيعات أوردرات إعلانات المنتج (و DIRECT) ÷ الصرف عليه، للي اتصرف عليه ' + TOP.MIN_SPEND + ' أو أكتر', rows: roas,
-      headers: ['#', 'المنتج', 'الصرف', 'الأوردرات', 'المبيعات', 'Shopify ROAS', 'CPP', 'الستوك'] },
+      headers: ['#', 'المنتج', 'الصرف', 'أوردرات الإعلانات بس', 'مبيعات الإعلانات', 'Shopify ROAS', 'CPP', 'الستوك'] },
     { title: '3) أعلى ستوك — الستوك دلوقتي، والمبيعات في الفترة', rows: most,
       headers: ['#', 'المنتج', 'الستوك', 'قطع اتباعت', 'الستوك يكفي كام يوم', 'آخر مرة اتباع'] },
     { title: '4) بيتباع من غير إعلانات' + period + ' — مفيش صرف على إعلانات المنتج ولا ظهر في إعلانات الكتالوج في الفترة', rows: noAds,
-      headers: ['#', 'المنتج', 'قطع اتباعت', 'أوردرات فيها المنتج', 'الستوك', 'آخر مرة اتباع'] },
+      headers: ['#', 'المنتج', 'قطع اتباعت', 'أوردرات فيها المنتج (من غير الملغي والمرتجع)', 'الستوك', 'آخر مرة اتباع'] },
     { title: '5) الرواكد' + period + ' — عنده ستوك، والأقل مبيعًا الأول (وبعدين الأكتر ستوك)', rows: dead,
       headers: ['#', 'المنتج', 'الستوك', 'قطع اتباعت', 'آخر مرة اتباع', 'الستوك يكفي كام يوم'] }
   ]);
@@ -4551,7 +4562,8 @@ const CLOSING = {
     ['TOTAL SPEND', t => round2_(t.spend), '#,##0', false],
     ['TOTAL ORDERS', t => t.orders, '#,##0', false],
     ['ROAS', t => ratioOrBlank_(t.sales, t.spend, 2), '0.00"x"', false],
-    ['ACTUAL ROAS', t => (t.known ? ratioOrBlank_(t.revenue, t.knownSpend, 2) : ''), '0.00"x"', true],
+    // ACTUAL ROAS and CPO: the mature days only (closing.mature_days or more ago, matureDay_), so days still shipping don't pull them down.
+    ['ACTUAL ROAS', t => (t.matureSpend > 0 ? ratioOrBlank_(t.matureRevenue, t.matureSpend, 2) : ''), '0.00"x"', true],
     ['AOV', t => (t.netN > 0 ? ratioOrBlank_(t.net, t.netN, 0) : ''), '#,##0', false], // products after discounts and the order's edits ÷ the orders that have it
     // Every order of the day has it (read from Shopify), else empty rather than too small.
     ['GROSS SALES', t => (t.orders > 0 && t.grossN === t.orders ? round2_(t.gross) : ''), '#,##0', false],
@@ -4569,7 +4581,7 @@ const CLOSING = {
     ['DELIVERED ORDERS', t => (t.known ? t.delivered : ''), '#,##0', true],
     ['OVERALL DELIVERY RATE', t => (t.known ? ratioOrBlank_(t.delivered, t.knownOrders, 4) : ''), '0.0%', true], // of all the orders
     ['CPL', t => ratioOrBlank_(t.spend, t.orders, 0), '#,##0', false],
-    ['CPO', t => (t.known ? ratioOrBlank_(t.knownSpend, t.delivered, 0) : ''), '#,##0', true],
+    ['CPO', t => (t.matureSpend > 0 ? ratioOrBlank_(t.matureSpend, t.matureDelivered, 0) : ''), '#,##0', true],
     ['CROSS-SELL REVENUE', t => (t.known ? round2_(t.cross) : ''), '#,##0', true]
   ],
   /* ROAS BREAKDOWN, next to the table: [part, its color, [[header, value(t), number format]]] */
@@ -4588,6 +4600,10 @@ const CLOSING = {
     ['ORGANIC', '#15803d', [['ORDERS', t => t.orgOrders, '#,##0']]]
   ]
 };
+/* The days old enough for ACTUAL ROAS and CPO (closing.mature_days, 7 by default), and the newest such day (never after the statuses). */
+function matureDays_() { const n = cfgNum_('closing.mature_days'); return n === null || n < 0 ? 7 : Math.round(n); }
+/* The last mature day: its status was read N days or more after it (orderStatusDay_ = the last day the read covers). */
+function matureDay_() { return shiftKey_(orderStatusDay_(), -matureDays_()); }
 /* The side table's columns, one after the other: [header, value(t), number format, part's name]. */
 function closingSideCols_() { return [].concat.apply([], CLOSING.SIDE.map(s => s[2].map(c => [c[0], c[1], c[2], s[0]]))); }
 /* The whole page's width: the table, an empty column, ROAS BREAKDOWN. */
@@ -4607,7 +4623,7 @@ function closingMonthName_(month) {
 function closingArchiveName_(month) { return closingMonthName_(month) + CLOSING.ARCHIVE_SUFFIX; }
 function closingZero_() {
   return { spend: 0, knownSpend: 0, orders: 0, knownOrders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
-    shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false,
+    shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false, matureSpend: 0, matureRevenue: 0, matureDelivered: 0,
     metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0,
     profit: 0, profitN: 0, fixed: 0 };
 }
@@ -4658,6 +4674,8 @@ function bizDays_(from, to, withProfit) {
     if (st.code === 'D') { t.delivered++; t.revenue += st.revenue === null || st.revenue === undefined ? num_(o[7]) : st.revenue; t.cross += st.cross || 0; }
   });
   Object.keys(days).forEach(k => { if (k <= orderStatusDay_()) { days[k].known = true; days[k].knownSpend = days[k].spend; days[k].knownOrders = days[k].orders; } });
+  const mature = matureDay_();
+  Object.keys(days).forEach(k => { if (k <= mature) { const x = days[k]; x.matureSpend = x.spend; x.matureRevenue = x.revenue; x.matureDelivered = x.delivered; } });
   if (econ) Object.keys(days).forEach(k => { days[k].profit -= days[k].spend * (1 + taxRate_()); days[k].profitN = 1; });
   return days;
 }
@@ -4691,10 +4709,10 @@ function closingGrid_(month, title, note, today, updated) {
     'NET SALES = Total sales بتاع شوبيفاي (زي الكارت في Today) من غير الشحن: كل أوردرات المتجر، ومتشال منها المرتجعات والإلغاء اللي اتسجلوا في اليوم ده. ' +
     'CANCEL RATE = اللي اتلغى قبل الشحن ÷ TOTAL ORDERS. CONFIRMATION RATE = اللي اتشحن ÷ TOTAL ORDERS. IN SHIPPING = اتشحن ولسه في الشحن (مااتسلمش ومارجعش). ' +
     'DELIVERY RATE = المتسلم ÷ اللي اتشحن (بتعلى لما الشحنات توصل). DELIVERED = اتسلم واتحصّل. OVERALL DELIVERY RATE = المتسلم ÷ TOTAL ORDERS. ' +
-    'نسب الأسبوع والشهر على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف. ' +
+    'نسب الأسبوع والشهر على أوردرات الأيام اللي ليها حالة بس. REVENUE = مبيعات المتسلم بس، و ACTUAL ROAS = REVENUE ÷ الصرف، و CPO = الصرف ÷ المتسلم، والاتنين على الأيام اللي عدّى عليها ' + matureDays_() + ' أيام بس (لحد ' + matureDay_() + ')، عشان الأيام اللي أوردراتها لسه في الشحن ماتنزلش الرقم. ' +
     'NET PROFIT = صافي الربح بعد كل حاجة: اللي سابته الأوردرات (المتسلم بعد البضاعة والشحن والتغليف، والمرتجع بيخسر رسوم رجوعه، والملغي صفر، واللي لسه مفتوح على نسب تسليم المتجر) ' +
     '− الصرف − نصيب اليوم من المصاريف الثابتة (costs.fixed_month ÷ أيام الشهر). أخضر = كسبان، أحمر = خسران. ' +
-    'UPO = القطع ÷ الأوردرات. CPL = الصرف ÷ كل الأوردرات. CPO = الصرف ÷ المتسلم. CROSS-SELL REVENUE = اللي اتزود على الأوردرات المتسلمة بعد ما اتعملت (جوه REVENUE). ' +
+    'UPO = القطع ÷ الأوردرات. CPL = الصرف ÷ كل الأوردرات. CROSS-SELL REVENUE = اللي اتزود على الأوردرات المتسلمة بعد ما اتعملت (جوه REVENUE). ' +
     'حالة الأوردرات من شوبيفاي لحد ' + orderStatusAt_() + '، والأيام اللي بعدها أعمدة الحالة فيها فاضية لحد التحديث الجاي.', { fc: C.SOFT });
   g.merge(3, 1, 1, W);
   g.set(1, SC, C.SIDE_TITLE, { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
