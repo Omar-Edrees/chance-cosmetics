@@ -1,16 +1,18 @@
 /*
  * Duplication: the orders each platform says it brought (Meta pixel purchases, TikTok complete payments: Ads Raw)
  * against the store orders Shopify has for it, in a period (drawn in Meta Campaigns since 1.85; the tab of its own is gone).
- *  - Shopify for Meta = META TOTAL in Today: our Meta ads' orders by UTM + DIRECT (orders with no source, most likely ads).
- *    MANUAL (draft), BIO (link in bio) and GOOGLE (Google search), both sure organic, and the outside account's orders aren't in it. TikTok = TIKTOK TOTAL.
+ *  - Shopify for Meta = META TOTAL in Today: our Meta ads' orders by UTM, and the ones with a trace of a Meta ad in the COD
+ *    form (journeyPlatform_). DIRECT (no trace of an ad, from 1.117.0), MANUAL (draft), BIO (link in bio) and GOOGLE (Google /
+ *    ChatGPT), and the outside account's orders aren't in it. TikTok = TIKTOK TOTAL.
  *  - One table per platform: a summary line, then the campaigns running now (Meta: an ACTIVE ad now; TikTok: spent today
  *    or yesterday) with a + to open their ad sets and a + on each ad set to open its ads (like Meta Campaigns), then the
  *    stopped campaigns that had spend or orders in the period under one + of their own.
  *  - A row: spend, the platform's orders, Shopify orders by UTM (exact: the order's ad, else its ad set (utm_term), else
- *    its campaign (utm_id, else the campaign's name in the UTM)), DIRECT orders shared out (an estimate), the Shopify total,
+ *    its campaign (utm_id or the journey's campaign ID, else the campaign's name in the UTM)), the orders with a trace and no
+ *    ad / ad set / campaign of ours known shared out (an estimate: ordered inside the Facebook / Instagram app), the Shopify total,
  *    the gap (platform − Shopify) and the duplication = gap ÷ the platform's orders (dupRate_). The order's ad is Orders Raw's Ad ID, else an ad ID
  *    in utm_content.
- *  - DIRECT, estimate: each order goes to the Meta ads that spent on its product that day, by their spend; when none did,
+ *  - The estimate: each such order goes to the Meta ads that spent on its product that day, by their spend; when none did,
  *    to every Meta ad that spent that day; when no Meta ad spent that day, it stays in a row of its own.
  * What's open stays open when the tab is drawn again. Everything is read from the sheet's own tabs: nothing from Meta here.
  */
@@ -88,11 +90,12 @@ function dupData_(from, to) {
     recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
       const d = asKey_(o[2]), p = o[3];
       if (!d || d < from || d > to) return;
-      if (p === APP.DIRECT) { directs.push({ d: d, product: String(o[5] || ''), x: eok ? econOrder_(o) : null }); return; }
       if (!P[p] || (p === 'META' && outsideMeta_(o, known))) return;
       const k = p + '|', u = String(o[13] || '').trim(), a = String(o[14] || '') || (adRow.has(k + u) ? u : ''), s = String(o[17] || ''), c = String(o[16] || '');
       const byName = P[p].byName.get(norm_(o[12])) || P[p].byName.get(norm_(o[11]));
       const n = a && adRow.has(k + a) ? ad(p, a) : s && setRow.has(k + s) ? set(p, s) : c && campRow.has(k + c) ? camp(p, c) : byName ? camp(p, byName) : null;
+      // A trace of a Meta ad in the COD form with no ad of ours known (ordered inside the app): the estimate.
+      if (!n && p === 'META' && metaTrace_(o)) { directs.push({ d: d, product: String(o[5] || ''), x: eok ? econOrder_(o) : null }); return; }
       if (!n) { P[p].utmLost++; return; }
       n.t.utm++; n.t.rev += num_(o[7]);
       const x = eok ? econOrder_(o) : null;

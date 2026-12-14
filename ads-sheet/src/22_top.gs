@@ -31,13 +31,13 @@ function writeTopTab_() {
       if (!seen.has(n)) { ordersWith[n] = (ordersWith[n] || 0) + 1; seen.add(n); }
     });
   });
-  // Spend (every platform) and ad orders (Meta, TikTok and DIRECT, like the product table in Today) per product.
+  // Spend (every platform) and ad orders (Meta and TikTok, with the COD form's traces; DIRECT isn't an ad) per product.
   const ad = {};
   dailyRows_().forEach(r => {
     if (r[0] < p.from || r[0] > p.to) return;
     const t = ad[r[2]] = ad[r[2]] || { spend: 0, orders: 0, revenue: 0 };
     if (r[1] === 'META' || r[1] === 'TIKTOK') t.spend += num_(r[3]);
-    if (r[1] === 'META' || r[1] === 'TIKTOK' || r[1] === APP.DIRECT) { t.orders += num_(r[8]); t.revenue += num_(r[10]); }
+    if (r[1] === 'META' || r[1] === 'TIKTOK') { t.orders += num_(r[8]); t.revenue += num_(r[10]); }
   });
   // The product's share of catalog ads (الكتالوج tab): not in its ROAS, but a product shown there isn't "without ads".
   const cat = {};
@@ -72,7 +72,7 @@ function writeTopTab_() {
   const at = writeSideBlocks_(sh, 5, [
     { title: '1) الأكثر مبيعًا' + period + ' — قطع اتباعت في أوردرات مااتلغتش ولا رجعت', rows: best,
       headers: ['#', 'المنتج', 'قطع اتباعت', 'أوردرات فيها المنتج (من غير الملغي والمرتجع)', 'الستوك', 'الستوك يكفي كام يوم', 'إعلانات Meta شغالة'] },
-    { title: '2) الأعلى Shopify ROAS' + period + ' — مبيعات أوردرات إعلانات المنتج (و DIRECT) ÷ الصرف عليه، للي اتصرف عليه ' + TOP.MIN_SPEND + ' أو أكتر', rows: roas,
+    { title: '2) الأعلى Shopify ROAS' + period + ' — مبيعات أوردرات إعلانات المنتج ÷ الصرف عليه، للي اتصرف عليه ' + TOP.MIN_SPEND + ' أو أكتر', rows: roas,
       headers: ['#', 'المنتج', 'الصرف', 'أوردرات الإعلانات بس', 'مبيعات الإعلانات', 'Shopify ROAS', 'CPP', 'الستوك'] },
     { title: '3) أعلى ستوك — الستوك دلوقتي، والمبيعات في الفترة', rows: most,
       headers: ['#', 'المنتج', 'الستوك', 'قطع اتباعت', 'الستوك يكفي كام يوم', 'آخر مرة اتباع'] },

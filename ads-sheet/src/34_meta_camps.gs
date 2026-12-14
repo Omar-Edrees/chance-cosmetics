@@ -787,7 +787,7 @@ const MCP = {
   GOOD_PERIOD: 'آخر 14 يوم', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000,
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
-    '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
+    '+ تقديري (من جوه التطبيق)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
   BE_BG: '#ea9999', // تعادل ROAS و تعادل CPP: أحمر في كل صفوف الجدول
   TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, METRIC_COL: 26, TASK_COL: 29, ID_COL: 30,
@@ -1102,7 +1102,7 @@ function mcLifeGood_(camps, prods) {
  * 3 days against the 7 and the 14. Then Meta: the campaigns running now, the worst first, each with its ad sets and ads under
  * a +; under them the stopped ones that were good (the last 7 or 14 days, or their whole life), to bring back. Then TikTok
  * the same way. Every number of a row is for the period: spend, the platform's orders, Shopify's by UTM and the estimate
- * from DIRECT, the duplication, Shopify ROAS, AOV, conversion (Shopify orders ÷ link clicks), cost per content view, CPM,
+ * (orders with a trace of a Meta ad and no ad known: ordered inside the app), the duplication, Shopify ROAS, AOV, conversion (Shopify orders ÷ link clicks), cost per content view, CPM,
  * CTR, Hook rate and frequency (cost per content view, Hook rate and frequency read from Meta for every period, mcRefreshPeriods_).
  * المؤشر (a small colored circle), the metric that dropped, the reason and what to do are the decision of the 3 days
  * against the 7 and 14 before them (mcJudge_). Every period's numbers go to a hidden cache tab too, for B2 (mcApplyPeriod_).
@@ -1310,7 +1310,7 @@ function writeMetaCamps_() {
     else num(12, '', '@');
     // The break-even (mcShownTarget_), after the fixed costs (13 to 16; the notes on 14 and 16: the same before them and
     // how, short), and what the period left after the ads: كسبان / خسران before the fixed costs (17), after them (18).
-    // كسبان = what the period's orders leave − the spend (with the tax, if any): the UTM ones and the estimate (DIRECT, its
+    // كسبان = what the period's orders leave − the spend (with the tax, if any): the UTM ones and the estimate (ordered inside the app, its
     // share), each order by where it stands now (econLeft_: delivered, returned, cancelled, open at the row's rates), its own
     // value and goods (an order without them: the row's break-even); after the fixed costs, − their share of them
     // (econFixLeft_). A break-even with no order value to go by (be.roas typed by hand, no orders) has no تعادل CPP and no
@@ -1331,7 +1331,7 @@ function writeMetaCamps_() {
     const lines = [];
     if (pf && N > 0) lines.push('كسبان / خسران = كل أوردر بحالته دلوقتي − الصرف' + (econFixPct_() > 0 ? '، قبل المصاريف الثابتة' : ''), N + ' أوردر UTM: ' + s.stD + ' اتسلّم، ' + s.stR + ' رجع، ' +
       s.stC + ' اتلغى، ' + s.stO + ' لسه مفتوح');
-    if (pf && pf.dirAll >= 0.05) lines.push('فيه التقديري: ' + Math.round(pf.dirAll * 10) / 10 + ' أوردر من غير مصدر بيسيبوا ' + econF_(pf.dirPre) + ' (بنصيب الصف منهم)',
+    if (pf && pf.dirAll >= 0.05) lines.push('فيه التقديري: ' + Math.round(pf.dirAll * 10) / 10 + ' أوردر من جوه التطبيق من غير إعلان معروف بيسيبوا ' + econF_(pf.dirPre) + ' (بنصيب الصف منهم)',
       'من غير التقديري: ' + econF_(profit - pf.dirPre));
     // In profit only thanks to the estimate (its UTM orders alone lose): orange, and the note says so. On the be.min_roas
     // floor the row can leave money and still be under the ROAS you want: orange too.
@@ -1364,7 +1364,7 @@ function writeMetaCamps_() {
   const paint = (pi, put, note) => {
     const per = pers[pi], pd = pdataOf(pi), ew = econWindows_(), fixPct = econFixPct_();
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
-    put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
+    put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = الأوردرات اللي اتطلبت من جوه تطبيق فيسبوك أو إنستجرام ومن غير إعلان معروف، متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. أوردرات DIRECT اللي مالهاش أي أثر لإعلان مش داخلة هنا خالص. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
       'تعادل ROAS و تعادل CPP ثابتين: مابيتغيروش مع الفترة اللي في B2، بيتحسبوا مرة في اليوم بطريقة شيت الحدود من أوردرات الشهر اللي فات اللي حالتها بانت (' + econSpan_(ew.M.from, ew.M.to) + '): أوردرات الكامبين نفسها لو ' + ECON.REF_MIN + ' أو أكتر، وإلا أوردرات حساب الإعلان، وإلا المتجر كله، والأد سيتس والإعلانات زي الكامبين بتاعتهم. ' +
       'التعادل للمتسلّم = متوسط الأوردر المتسلّم − البضاعة − شحن بوسطة − التغليف (' + packPiece_() + ' للأوردر المتسلّم) − نصيبه من المرتجع (اللي رجع ÷ اللي اتسلّم × رسوم الرجوع)' +

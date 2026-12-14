@@ -20,7 +20,10 @@ const SHOP_ORDERS = {
   SINCE: 'SHOP_ORDERS_SINCE', READY: 'SHOP_ORDERS_READY', AT: 'SHOP_ORDERS_AT', NO_ADDR: 'SHOP_ORDERS_NO_ADDR',
   HEADERS: ['Order ID', 'Created At', 'Total Price', 'Products', 'UTM Source', 'UTM Campaign', 'UTM Content', 'UTM ID', 'UTM Term',
     'Attr UTM Source', 'Attr UTM Campaign', 'Attr UTM Content', 'Attr UTM ID', 'Attr UTM Term', 'Order Referrer', 'Source Name', 'City', 'Gross Sales', 'Net Sales',
-    'Variants', 'Bundles'],
+    'Variants', 'Bundles', 'Journey'],
+  // Journey (shopJourneyText_): the COD form's visit signals, for the order's source (platformOf_). Orders read before the
+  // column: their attributes are read again (fillOrderJourney_), the last 59 days (older: "-").
+  JOURNEY_QUERY: 'query($ids:[ID!]!){nodes(ids:$ids){... on Order{id customAttributes{key value}}}}',
   // Gross sales of an order as it stands after its edits: its products at their price before any discount, no shipping, from
   // the order's sales agreements of reason ORDER (as it was made) and ORDER_EDIT (a piece added counts, a piece taken off or
   // swapped comes off). Refunds, returns and cancellations (reason REFUND / RETURN) don't change it: they are in the status
@@ -55,8 +58,7 @@ function appOrdersReady_() {
 
 /* A row of the tab from one Shopify order. province = the shipping address's governorate (else the COD form's). */
 function shopOrderRow_(o, province) {
-  const attr = {};
-  (o.customAttributes || []).forEach(a => { attr[String(a.key || '').trim().toLowerCase()] = String(a.value === null || a.value === undefined ? '' : a.value).trim(); });
+  const attr = shopAttrs_(o.customAttributes);
   const visit = (o.customerJourneySummary || {}).lastVisit || {}, u = visit.utmParameters || {};
   const gov = Object.keys(attr).find(k => /محافظ|province|governorate/.test(k));
   const lines = shopOrderItems_(o), items = shopOrderItemsText_(o, lines);
@@ -64,7 +66,32 @@ function shopOrderRow_(o, province) {
     u.source || '', u.campaign || '', u.content || '', '', u.term || '',
     attr.utm_source || '', attr.utm_campaign || '', attr.utm_content || '', attr.utm_id || '', attr.utm_term || '',
     attr['order referrer'] || visit.referrerUrl || '', o.sourceName || '', province || (gov ? attr[gov] : ''), '', '', shopOrderVariantsText_(o, lines),
-    shopOrderBundlesText_(o, lines)];
+    shopOrderBundlesText_(o, lines), shopJourneyText_(attr)];
+}
+function shopAttrs_(list) {
+  const attr = {};
+  (list || []).forEach(a => { attr[String(a.key || '').trim().toLowerCase()] = String(a.value === null || a.value === undefined ? '' : a.value).trim(); });
+  return attr;
+}
+
+/*
+ * The COD form's visit signals (order attributes), short, with no customer data: "ua=FB;fbc=1;src=www.google.com;camp=120…".
+ *  - ua: where the order was placed: FB / IG (inside the Facebook or Instagram app), TT (inside TikTok), GSA (the Google
+ *    app), web (a normal browser). From user_agent.
+ *  - fbc: the visitor came from a Facebook link before (the _fbc cookie), at any time.
+ *  - src: journey_first_source and journey_last_source (a site, or a campaign's name / ID); camp: journey_first_campaign
+ *    and journey_internal. "-" = no signal at all (read: not asked again).
+ */
+function shopJourneyText_(attr) {
+  const clean = v => String(v || '').replace(/[;=\n\r]+/g, ' ').trim().slice(0, 120), out = [];
+  const ua = String(attr.user_agent || attr['user agent'] || '');
+  const app = /FBAN|FBAV|FB_IAB|FBIOS|FB4A|FBSV/i.test(ua) ? 'FB' : /Instagram/i.test(ua) ? 'IG'
+    : /Bytedance|musical_ly|TikTok|ultralite|trill/i.test(ua) ? 'TT' : /\bGSA\//.test(ua) ? 'GSA' : ua ? 'web' : '';
+  if (app) out.push('ua=' + app);
+  if (attr.fbc || attr._fbc) out.push('fbc=1');
+  ['journey_first_source', 'journey_last_source'].forEach(k => { if (clean(attr[k])) out.push('src=' + clean(attr[k])); });
+  ['journey_first_campaign', 'journey_internal'].forEach(k => { if (clean(attr[k])) out.push('camp=' + clean(attr[k])); });
+  return out.length ? out.join(';') : '-';
 }
 
 /*
@@ -513,5 +540,41 @@ function fillOrderBundles_() {
     } catch (e) { setStatus_('SHOP_BUNDLES', '✗ لينك الباندل: ' + errText_(e)); }
   }
   if (n) setStatus_('SHOP_BUNDLES', '✓ ' + n + ' أوردر' + (need.length > n ? '، والباقي في التحديث الجاي' : ''));
+  return n;
+}
+
+/*
+ * EXT.live: the Journey column of orders read before it (empty), newest first, up to 500 a run, 50 a call. Shopify shows
+ * the last 59 days only: older orders get "-". Once some are written, Orders Raw is read again in full (their source may change).
+ */
+function fillOrderJourney_() {
+  const sh = ss_().getSheetByName(SHOP_ORDERS.TAB);
+  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !sh || sh.getLastRow() < 2) return 0;
+  const J = SHOP_ORDERS.HEADERS.indexOf('Journey') + 1, L = sh.getLastRow();
+  if (sh.getMaxColumns() < J) sh.insertColumnsAfter(sh.getMaxColumns(), J - sh.getMaxColumns());
+  if (String(sh.getRange(1, J).getValue()) !== 'Journey') sh.getRange(1, J).setValue('Journey');
+  const cut = new Date(Date.now() - 59 * 86400000).toISOString();
+  const ids = sh.getRange(2, 1, L - 1, 2).getValues(), col = sh.getRange(2, J, L - 1, 1).getValues(), need = [], got = {};
+  for (let i = ids.length - 1; i >= 0 && need.length < 500; i--) {
+    if (col[i][0] !== '' || !ids[i][0]) continue;
+    if (String(ids[i][1]) < cut) got[String(ids[i][0])] = '-'; else need.push(String(ids[i][0]));
+  }
+  try {
+    for (let i = 0; i < need.length && timeLeft_(); i += 50) {
+      const chunk = need.slice(i, i + 50), nodes = shopifyGql_(SHOP_ORDERS.JOURNEY_QUERY, { ids: chunk }).nodes || [];
+      chunk.forEach((id, n) => { const o = nodes[n]; got[id] = o ? shopJourneyText_(shopAttrs_(o.customAttributes)) : '-'; });
+    }
+  } catch (e) { setStatus_('SHOP_JOURNEY', '✗ ' + errText_(e)); }
+  const n = Object.keys(got).length;
+  if (!n) return 0;
+  withLock_(() => {
+    const now = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues(), out = sh.getRange(2, J, now.length, 1).getValues();
+    now.forEach((r, i) => { const t = got[String(r[0])]; if (t !== undefined && out[i][0] === '') out[i][0] = t; });
+    sh.getRange(2, J, out.length, 1).setNumberFormat('@').setValues(out);
+    dropRaw_(SHOP_ORDERS.TAB);
+    PropertiesService.getDocumentProperties().deleteProperty('ORDERS_SRC'); // Orders Raw read again in full: the new sources
+  });
+  const left = col.filter(r => r[0] === '').length - n;
+  setStatus_('SHOP_JOURNEY', '✓ مصدر ' + n + ' أوردر من الفورم' + (left > 0 ? '، والباقي (' + left + ') في التحديث الجاي' : ''));
   return n;
 }

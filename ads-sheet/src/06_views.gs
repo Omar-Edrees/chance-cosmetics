@@ -57,8 +57,13 @@ function rebuildDaily_(since) {
 function orderAdProduct_(o, idx, catAds) {
   if (o[3] !== 'META') return o[5];
   const id = String(o[14] || ''), m = id ? idx.get(adKey_('META', id, '', '', '')) : null;
-  return id && catAds.has('META|' + id) ? APP.CATALOG : m ? m.product : APP.META_NO_AD;
+  if (id && catAds.has('META|' + id)) return APP.CATALOG;
+  if (m) return m.product;
+  // A trace of a Meta ad in the COD form with no ad known (ordered inside the app, a campaign in the journey): what it bought.
+  return metaTrace_(o) ? o[5] : APP.META_NO_AD;
 }
+/* A Meta order known from the COD form's journey only (journeyPlatform_), with no ad in its UTMs. */
+function metaTrace_(o) { return o[3] === 'META' && !o[14] && (o[4] === 'in_app' || o[4] === 'journey_campaign'); }
 
 /* Every campaign / ad set / ad ID in Ads Raw (rows given, or the last 60 days). */
 function metaIdsOf_(ads) {

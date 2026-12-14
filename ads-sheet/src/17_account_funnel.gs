@@ -128,7 +128,7 @@ function funnelShop_(from, each) {
     // MANUAL (draft) orders: on attribution.manual_account, but not while it's a messages-only account (accounts.messages_only):
     // the chats' orders aren't tracked yet, and not every draft order comes from them.
     if (!acc && o[3] === APP.MANUAL && !msg.has(cfgStr_('attribution.manual_account'))) acc = cfgStr_('attribution.manual_account');
-    if (!acc && (o[3] === 'META' || o[3] === APP.DIRECT) && arch !== 'OUT') acc = byProduct(o, d);
+    if (!acc && o[3] === 'META' && arch !== 'OUT') acc = byProduct(o, d); // DIRECT (no trace of an ad): the business only
     if (acc) add(out.acc[acc] = out.acc[acc] || {}, d, num_(o[7]));
     if (each) each(o, d, acc);
   });

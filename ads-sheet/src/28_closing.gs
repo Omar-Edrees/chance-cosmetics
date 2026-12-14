@@ -83,7 +83,9 @@ const CLOSING = {
       ['SPEND', t => round2_(t.msgSpend), '#,##0'], ['ORDERS', t => t.msgOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.msgSales, t.msgSpend, 2), '0.00"x"']]],
     ['TIKTOK', '#111111', [
       ['SPEND', t => round2_(t.ttSpend), '#,##0'], ['ORDERS', t => t.ttOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.ttSales, t.ttSpend, 2), '0.00"x"']]],
-    ['ORGANIC', '#15803d', [['ORDERS', t => t.orgOrders, '#,##0']]]
+    ['ORGANIC', '#15803d', [['ORDERS', t => t.orgOrders, '#,##0']]],
+    // From 1.117.0: orders with no trace of an ad (DIRECT) apart, not in META.
+    ['DIRECT (NO TRACE)', '#6b7280', [['ORDERS', t => t.dirOrders, '#,##0']]]
   ]
 };
 /* The days old enough for ACTUAL ROAS and CPO (closing.mature_days, 7 by default), and the newest such day (never after the statuses). */
@@ -96,7 +98,7 @@ function closingSideCols_() { return [].concat.apply([], CLOSING.SIDE.map(s => s
 function closingWidth_() { return 1 + CLOSING.COLS.length + 1 + closingSideCols_().length; }
 /* Where a store order counts in ROAS BREAKDOWN. */
 function closingChannel_(platform) {
-  return platform === 'META' || platform === APP.DIRECT ? 'meta' : platform === 'TIKTOK' ? 'tt' : platform === APP.MANUAL ? 'msg' : 'org';
+  return platform === 'META' ? 'meta' : platform === 'TIKTOK' ? 'tt' : platform === APP.MANUAL ? 'msg' : platform === APP.DIRECT ? 'dir' : 'org';
 }
 
 function closingDays_(month) { const p = month.split('-').map(Number); return new Date(Date.UTC(p[0], p[1], 0)).getUTCDate(); }
@@ -110,7 +112,7 @@ function closingArchiveName_(month) { return closingMonthName_(month) + CLOSING.
 function closingZero_() {
   return { spend: 0, knownSpend: 0, orders: 0, knownOrders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
     shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false, matureSpend: 0, matureRevenue: 0, matureDelivered: 0,
-    metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0,
+    metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0, dirOrders: 0, dirSales: 0,
     profit: 0, profitN: 0, fixed: 0 };
 }
 function closingAdd_(into, x) { Object.keys(into).forEach(k => { if (k === 'known') into.known = into.known || x.known; else into[k] += x[k]; }); return into; }

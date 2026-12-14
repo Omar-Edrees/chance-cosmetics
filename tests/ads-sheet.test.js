@@ -293,7 +293,7 @@ test('Today: صف لكل حساب بأرقام المنصة، والإجمالي
     'التوتال من Net Sales ÷ الأوردرات، والحساب لسه من Meta');
 });
 
-test('Today: لقطات الـ 3 ساعات من تاب Intraday، مع CPP و Shopify ROAS، وأوردرات DIRECT مع Meta', () => {
+test('Today: لقطات الـ 3 ساعات من تاب Intraday، مع CPP و Shopify ROAS، وأوردرات DIRECT (مالهاش أثر) مش مع Meta', () => {
   const e = scenario();
   // اللقطات بتتاخد من الساعة الحقيقية: التاب يبقى بلقطة 3 بس، عشان الاختبار مايتأثرش بساعة تشغيله
   const intra = e.ss.getSheetByName('Intraday');
@@ -305,9 +305,9 @@ test('Today: لقطات الـ 3 ساعات من تاب Intraday، مع CPP و S
   e.c.writeToday_();
   const values = e.ss.getSheetByName('Today').getDataRange().getValues();
   const head = values.find(r => r[8] === 'TIME');
-  assert.deepEqual(head.slice(8, 17), ['TIME', 'META SPEND', 'ORDERS (META + DIRECT)', 'CPP (META + DIRECT)', 'SHOPIFY ROAS (META + DIRECT)', 'TIKTOK SPEND', 'TIKTOK ORDERS', 'TIKTOK CPP', 'SHOPIFY ROAS (TIKTOK)']);
+  assert.deepEqual(head.slice(8, 17), ['TIME', 'META SPEND', 'ORDERS (META)', 'CPP (META)', 'SHOPIFY ROAS (META)', 'TIKTOK SPEND', 'TIKTOK ORDERS', 'TIKTOK CPP', 'SHOPIFY ROAS (TIKTOK)']);
   assert.deepEqual(values.filter(r => /^\d+:00 [AP]M$/.test(r[8])).map(r => r[8]), ['3:00 AM', '6:00 AM', '9:00 AM', '12:00 PM', '3:00 PM', '6:00 PM', '9:00 PM', '12:00 AM'], 'كل 3 ساعات على مدار اليوم');
-  assert.deepEqual(todayRow(e, '3:00 PM', 9).slice(8, 17), ['3:00 PM', 500, 3, 166.67, 2.5, 0, 0, '', '']);
+  assert.deepEqual(todayRow(e, '3:00 PM', 9).slice(8, 17), ['3:00 PM', 500, 2, 250, 2, 0, 0, '', '']);
   assert.deepEqual(todayRow(e, '6:00 PM', 9).slice(9, 17), ['', '', '', '', '', '', '', '']);
   // صفوف قديمة: الشيت كان بيحوّل "18:00" لوقت (تاريخ 1899)، وبتتقري برضه
   e.ss.getSheetByName('Intraday').appendRow([e.today, e.c.makeDate('1899-12-30T18:00:00+02:00'), 'META', 800, 4, 200, 2400]);
@@ -404,7 +404,7 @@ function dayLabel(c, key) {
 
 test('Closing: يوم بيوم والأسبوع والشهر من نفس الأرقام، والشهر ده بس', () => {
   const e = scenario(), sh = e.ss.getSheetByName('Closing'), v = sh.getDataRange().getValues();
-  assert.equal(sh.getLastColumn(), 36, 'الجدول (22) وعمود فاضي و ROAS BREAKDOWN (13)، ومفيش أعمدة زيادة');
+  assert.equal(sh.getLastColumn(), 37, 'الجدول (22) وعمود فاضي و ROAS BREAKDOWN (14)، ومفيش أعمدة زيادة');
   const day = closingRow(sh, dayLabel(e.c, e.today)), month = closingRow(sh, 'MONTH TOTAL');
   assert.equal(day['TOTAL SPEND'], 1100);
   assert.equal(day['TOTAL ORDERS'], 3);
@@ -425,9 +425,9 @@ test('Closing: يوم بيوم والأسبوع والشهر من نفس الأ�
 
 test('Closing: الأعمدة اللي على يمين الجدول من الشكل القديم بتتمسح', () => {
   const e = scenario(), sh = e.ss.getSheetByName('Closing');
-  sh.getRange(10, 37, 1, 2).setValues([['AOV قديم', 1313.4]]);
+  sh.getRange(10, 38, 1, 2).setValues([['AOV قديم', 1313.4]]);
   e.c.liveTick();
-  assert.equal(sh.getLastColumn(), 36);
+  assert.equal(sh.getLastColumn(), 37);
 });
 
 test('Closing: ROAS BREAKDOWN جنب الجدول: الإعلانات من غير المسجات، وبعدين Meta كونفرجن والمسجات و TikTok كل واحد بصرفه وأوردراته ورؤاسه، والأورجانيك أوردرات بس', () => {
@@ -437,21 +437,21 @@ test('Closing: ROAS BREAKDOWN جنب الجدول: الإعلانات من غي�
   const v = sh.getDataRange().getValues();
   assert.equal(v[0][23], 'ROAS BREAKDOWN', 'عنوان الجدول التاني في نفس صف عنوان الجدول الأساسي، بعد عمود فاضي');
   const head = v.findIndex(r => r[0] === 'DATE');
-  assert.deepEqual(v[head - 1].slice(23, 36), ['ADS TOTAL (META + TIKTOK, NO MESSAGES)', '', '', 'META (CONVERSION)', '', '', 'MESSAGES (MANUAL ORDERS)', '', '',
-    'TIKTOK', '', '', 'ORGANIC'], 'اسم كل جزء في صف الأسبوع فوق أعمدته');
-  assert.deepEqual(v[head].slice(22, 36), ['', 'TOTAL SPEND', 'TOTAL ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'ORDERS']);
-  const row = label => v.find(r => r[0] === label).slice(23, 36);
+  assert.deepEqual(v[head - 1].slice(23, 37), ['ADS TOTAL (META + TIKTOK, NO MESSAGES)', '', '', 'META (CONVERSION)', '', '', 'MESSAGES (MANUAL ORDERS)', '', '',
+    'TIKTOK', '', '', 'ORGANIC', 'DIRECT (NO TRACE)'], 'اسم كل جزء في صف الأسبوع فوق أعمدته');
+  assert.deepEqual(v[head].slice(22, 37), ['', 'TOTAL SPEND', 'TOTAL ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'SPEND', 'ORDERS', 'ROAS', 'ORDERS', 'ORDERS']);
+  const row = label => v.find(r => r[0] === label).slice(23, 37);
   // النهارده: A1 حساب المسجات (1000)، A2 حساب Meta (100). #1001 (750) و #1002 (300) من Meta، #1003 (250) من TikTok
   // ADS TOTAL = Meta (100، أوردرين بـ 1050) + TikTok (أوردر بـ 250)، من غير صرف المسجات (1000)
-  assert.deepEqual(row(dayLabel(e.c, e.today)), [100, 3, 13, 100, 2, 10.5, 1000, 0, 0, 0, 1, '', 0]);
+  assert.deepEqual(row(dayLabel(e.c, e.today)), [100, 3, 13, 100, 2, 10.5, 1000, 0, 0, 0, 1, '', 0, 0]);
   const day = closingRow(sh, dayLabel(e.c, e.today)), d = row(dayLabel(e.c, e.today));
   assert.equal(d[0] + d[6], day['TOTAL SPEND'], 'صرف الإعلانات + صرف المسجات = TOTAL SPEND');
   const m = row('MONTH TOTAL'), month = closingRow(sh, 'MONTH TOTAL');
   assert.equal(m[0] + m[6], month['TOTAL SPEND']);
   assert.equal(m[0], m[3] + m[9], 'صرف الإعلانات = Meta (من غير المسجات) + TikTok');
-  assert.equal(m[1] + m[7] + m[12], month['TOTAL ORDERS'], 'أوردرات الإعلانات + المانيول + الأورجانيك = TOTAL ORDERS');
+  assert.equal(m[1] + m[7] + m[12] + m[13], month['TOTAL ORDERS'], 'أوردرات الإعلانات + المانيول + الأورجانيك + DIRECT = TOTAL ORDERS');
   const next = e.c.shiftKey_(e.today, 1);
-  if (next.slice(0, 7) === e.today.slice(0, 7)) assert.deepEqual(row(dayLabel(e.c, next)), Array(13).fill(''), 'الأيام اللي لسه ماجتش فاضية');
+  if (next.slice(0, 7) === e.today.slice(0, 7)) assert.deepEqual(row(dayLabel(e.c, next)), Array(14).fill(''), 'الأيام اللي لسه ماجتش فاضية');
 });
 
 test('Closing: المتأكد والمتسلم و REVENUE الفعلي والكروس سيل من حالة شوبيفاي، والأيام بعد آخر قراية فاضية', () => {
@@ -632,12 +632,11 @@ test('أوردرات Flow: "(blank)" فاضي، والمصدر من بيانات
   assert.equal(by(1)[14], AD);
   assert.equal(by(2)[5], 'Lip Oil');
   const meta = todayRow(e, 'META TOTAL'), grand = todayRow(e, 'GRAND TOTAL');
-  assert.deepEqual(meta.slice(2, 6), [600, 3, 200, 4.76], 'META TOTAL فيه أوردر DIRECT كمان');
-  assert.match(meta[1], /DIRECT.*: 1$/);
-  assert.deepEqual(['MANUAL (DRAFT)', 'NO SOURCE'].map(l => todayRow(e, l)[3]), [1, 1]);
+  assert.deepEqual(meta.slice(2, 6), [600, 2, 300, 2.24], 'META TOTAL من غير أوردر DIRECT (مالوش أثر لإعلان)');
+  assert.deepEqual(['MANUAL (DRAFT)', 'DIRECT (مالهاش أثر)', 'NO SOURCE'].map(l => todayRow(e, l)[3]), [1, 1, 1]);
   const labels = e.ss.getSheetByName('Today').getDataRange().getValues().map(r => r[0]);
   assert.deepEqual(labels.slice(labels.indexOf('TIKTOK TOTAL'), labels.indexOf('GRAND TOTAL') + 1),
-    ['TIKTOK TOTAL', 'MANUAL (DRAFT)', 'ORGANIC (BIO)', 'ORGANIC (GOOGLE)', 'NO SOURCE', 'GRAND TOTAL'], 'مفيش صف DIRECT لوحده، والبايو تحت المانيول، وجوجل تحت البايو');
+    ['TIKTOK TOTAL', 'MANUAL (DRAFT)', 'ORGANIC (BIO)', 'ORGANIC (GOOGLE / ChatGPT)', 'DIRECT (مالهاش أثر)', 'NO SOURCE', 'GRAND TOTAL'], 'البايو تحت المانيول، وجوجل تحته، و DIRECT صف لوحده تحت جوجل');
   assert.equal(todayRow(e, 'ORGANIC (BIO)')[3], 0);
   assert.equal(grand[3], 5);
 });
@@ -1020,7 +1019,7 @@ test('أوردرات قبل تعديل Flow: المصدر والمنتجات م�
   assert.ok(!v.some(r => r[0] === 'NO SOURCE'));
 });
 
-test('لينك البايو أورجانيك أكيد (BIO) تحت المانيول ومش في META TOTAL، و ChatGPT مش إعلان: DIRECT', () => {
+test('لينك البايو أورجانيك أكيد (BIO) تحت المانيول ومش في META TOTAL، و ChatGPT أورجانيك (مع جوجل)', () => {
   const probe = env(), today = probe.c.todayKey_(), at = ' ' + today + 'T10:00:00+03:00', B = '(blank)';
   const row = (id, a, src) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, 500, at, B, B, B, B, B].concat(a, ['Lip Oil x1', src || '4655075']);
   const e = env({ orderHead: FLOW_HEAD, orders: [
@@ -1033,12 +1032,12 @@ test('لينك البايو أورجانيك أكيد (BIO) تحت الماني�
   e.c.liveTick();
   const raw = e.ss.getSheetByName('Orders Raw').getDataRange().getValues().slice(1), p = id => raw.find(r => r[0] === 'gid://shopify/Order/' + id).slice(3, 5);
   assert.deepEqual(p(1), ['BIO', 'link_in_bio']);
-  assert.deepEqual(p(2), ['DIRECT', 'referrer']);
+  assert.deepEqual(p(2), ['GOOGLE', 'search_ai'], 'utm_source = chatgpt.com: أورجانيك زي جوجل');
   assert.deepEqual(p(3), ['META', 'utm']);
   assert.deepEqual(p(4), ['BIO', 'link_in_bio'], 'البايو قبل الـ Draft');
   const meta = todayRow(e, 'META TOTAL'), bio = todayRow(e, 'ORGANIC (BIO)'), manual = todayRow(e, 'MANUAL (DRAFT)');
-  assert.equal(meta[3], 2, 'META TOTAL = أوردر Meta + DIRECT، من غير البايو');
-  assert.match(meta[1], /DIRECT \(مباشر\): 1$/);
+  assert.equal(meta[3], 1, 'META TOTAL = أوردر Meta بس، من غير البايو و ChatGPT');
+  assert.equal(todayRow(e, 'ORGANIC (GOOGLE / ChatGPT)')[3], 1);
   assert.equal(bio[3], 2);
   assert.equal(manual[3], 0);
   assert.equal(todayRow(e, 'GRAND TOTAL')[3], 4, 'البايو داخل في GRAND TOTAL');
@@ -1068,13 +1067,14 @@ test('جوجل أورجانيك أكيد (GOOGLE) تحت البايو ومش ف�
   assert.deepEqual(p(5), ['BIO', 'link_in_bio']);
   assert.deepEqual(p(6), ['DIRECT', 'referrer']);
   assert.deepEqual(p(7), ['DIRECT', 'no_utm'], 'doubleclick مش جوجل سيرش');
-  const meta = todayRow(e, 'META TOTAL'), google = todayRow(e, 'ORGANIC (GOOGLE)');
-  assert.equal(meta[3], 3, 'META TOTAL = أوردر Meta + 2 DIRECT، من غير جوجل والبايو');
+  const meta = todayRow(e, 'META TOTAL'), google = todayRow(e, 'ORGANIC (GOOGLE / ChatGPT)');
+  assert.equal(meta[3], 1, 'META TOTAL = أوردر Meta بس، من غير جوجل والبايو و DIRECT');
   assert.equal(google[3], 3);
-  assert.equal(google[1], 'جوجل: أورجانيك أكيد');
+  assert.equal(google[1], 'جوجل و ChatGPT: أورجانيك أكيد');
+  assert.equal(todayRow(e, 'DIRECT (مالهاش أثر)')[3], 2);
   assert.equal(todayRow(e, 'GRAND TOTAL')[3], 7, 'جوجل داخل في GRAND TOTAL');
   const labels = e.ss.getSheetByName('Today').getDataRange().getValues().map(r => r[0]);
-  assert.equal(labels.indexOf('ORGANIC (GOOGLE)'), labels.indexOf('ORGANIC (BIO)') + 1, 'صف جوجل تحت البايو على طول');
+  assert.equal(labels.indexOf('ORGANIC (GOOGLE / ChatGPT)'), labels.indexOf('ORGANIC (BIO)') + 1, 'صف جوجل تحت البايو على طول');
 });
 
 test('كامبين اسمها اتغير: الأوردر بيتربط بالإعلان من رقم الـ Ad set (utm_term)', () => {
@@ -1131,17 +1131,18 @@ test('Daily Account Funnel: الشهور مجموع، والبيزنس كله ا
   assert.match(e.c.getStatus_('FUNNEL'), /✓/);
 });
 
-test('Daily Account Funnel: المانيول على Chance 26، و DIRECT على الأكاونت اللي بيصرف على المنتج، و Meta من غير إعلان بآخر 4 أرقام', () => {
+test('Daily Account Funnel: المانيول على Chance 26، واللي اتطلب من جوه تطبيق فيسبوك على الأكاونت اللي بيصرف على المنتج، و DIRECT في البيزنس بس، و Meta من غير إعلان بآخر 4 أرقام', () => {
   const probe = env(), today = probe.c.todayKey_(), at = ' ' + today + 'T10:00:00+03:00', B = '(blank)', OLD = '120250000000000297';
-  const flow = (id, total, a, products, src) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, at, B, B, B, B, B].concat(a, [products, src || '4655075']);
-  const e = env({ orderHead: FLOW_HEAD.slice(0, 17),
+  const flow = (id, total, a, products, src, j) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, at, B, B, B, B, B].concat(a, [products, src || '4655075', j || '-']);
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17).concat(['Journey']),
     ads: { [A1]: [adRow(today, '111', 300)], [A2]: [adRow(today, '222', 100)], [A3]: [adRow(today, OLD, 50)] },
     creatives: { 111: 'https://chance-cosmetics.com/products/lip-oil', 222: 'https://chance-cosmetics.com/products/blush' },
     stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300], ['P2', 'V2', 'Blush', 'Default Title', 'BL', 'blush', 40, 250],
       ['P3', 'V3', 'Mask', 'Default Title', 'MA', 'mask', 40, 200]],
-    orders: [flow(1, 200, [B, B, B, 'Direct(Chancestoreegy)'], 'Blush x1'), // إعلانات Blush على Golden Era
-      flow(2, 300, [B, B, B, 'Direct(Chancestoreegy)'], 'Mask x2 | Lip Oil x1'), // Mask مالوش صرف: Lip Oil على Chance 26
-      flow(3, 400, [B, B, B, 'Direct(Chancestoreegy)'], 'Serum x1'), // محدش بيصرف على Serum: البيزنس كله بس
+    orders: [flow(1, 200, [B, B, B, 'Direct(Chancestoreegy)'], 'Blush x1', '', 'ua=FB;fbc=1'), // إعلانات Blush على Golden Era
+      flow(2, 300, [B, B, B, 'Direct(Chancestoreegy)'], 'Mask x2 | Lip Oil x1', '', 'ua=IG'), // Mask مالوش صرف: Lip Oil على Chance 26
+      flow(3, 400, [B, B, B, 'Direct(Chancestoreegy)'], 'Serum x1', '', 'ua=FB'), // محدش بيصرف على Serum: البيزنس كله بس
+      flow(6, 700, [B, B, B, 'Direct(Chancestoreegy)'], 'Blush x1', '', 'ua=web;fbc=1'), // DIRECT (فيسبوك قديم ومن متصفح): البيزنس كله بس
       flow(4, 500, [B, B, B, B], 'Mask x1', 'shopify_draft_order'), // مانيول (مسيجات): Chance 26
       flow(5, 600, ['facebook', '120250999999990297', '120250999999990297', 'Facebook'], 'Mask x1')] }); // كامبين قديمة آخرها 0297: egy3
   e.c.setupAll();
@@ -1149,8 +1150,8 @@ test('Daily Account Funnel: المانيول على Chance 26، و DIRECT على
   e.c.refreshFunnelNow();
   const v = e.ss.getSheetByName('Daily Account Funnel').getDataRange().getValues();
   const month = re => v[v.findIndex(r => re.test(String(r[0]))) + 1].slice(1, 6).map(x => Math.round(x * 100) / 100);
-  assert.deepEqual(month(/^كل الحسابات/), [450, 5, 90, 400, 4.44]);
-  assert.deepEqual(month(/Chance 26/), [300, 2, 150, 400, 2.67], 'Lip Oil من DIRECT + المانيول');
+  assert.deepEqual(month(/^كل الحسابات/), [450, 6, 75, 450, 6]);
+  assert.deepEqual(month(/Chance 26/), [300, 2, 150, 400, 2.67], 'Lip Oil من جوه إنستجرام + المانيول');
   assert.deepEqual(month(/Golden Era/), [100, 1, 100, 200, 2]);
   assert.deepEqual(month(/egy3/), [50, 1, 50, 600, 12]);
 });
@@ -1225,11 +1226,11 @@ test('PRODUCT PERFORMANCE: أوردرات DIRECT والمانيول (Draft) دا
     'أوردر Meta + أوردر DIRECT لنفس المنتج، وأوردر Draft داخل');
   const cl = closingRow(e.ss.getSheetByName('Closing'), dayLabel(e.c, today));
   assert.deepEqual([cl['TOTAL SPEND'], cl['TOTAL ORDERS'], cl.ROAS, cl['TOTAL UNITS']], [600, 4, 3.33, 5], 'Closing: كل الأوردرات (Meta و DIRECT والمانيول)، و ROAS عليها');
-  const side = () => e.ss.getSheetByName('Closing').getDataRange().getValues().find(r => r[0] === dayLabel(e.c, today)).slice(23, 36);
-  assert.deepEqual(side(), [600, 3, 2.5, 600, 3, 2.5, 0, 1, '', 0, 0, '', 0], 'ROAS BREAKDOWN: Meta + DIRECT في META، والمانيول (Draft) في MESSAGES وبره ADS TOTAL');
+  const side = () => e.ss.getSheetByName('Closing').getDataRange().getValues().find(r => r[0] === dayLabel(e.c, today)).slice(23, 37);
+  assert.deepEqual(side(), [600, 1, 0.83, 600, 1, 0.83, 0, 1, '', 0, 0, '', 0, 2], 'ROAS BREAKDOWN: Meta في META، و DIRECT (مالوش أثر) لوحده، والمانيول (Draft) في MESSAGES وبره ADS TOTAL');
   e.c.msgAccounts_ = () => new Set([A1]);
   e.c.writeClosing_();
-  assert.deepEqual(side(), [0, 3, '', 0, 3, '', 600, 1, 0.83, 0, 0, '', 0], 'لو A1 حساب المسجات: صرفه في MESSAGES مش في META ولا ADS TOTAL');
+  assert.deepEqual(side(), [0, 1, '', 0, 1, '', 600, 1, 0.83, 0, 0, '', 0, 2], 'لو A1 حساب المسجات: صرفه في MESSAGES مش في META ولا ADS TOTAL');
 });
 
 test('Actual ROAS: الإلغاء والتأكيد والمرتجع والمتسلم والمبيعات الفعلية، بنفس تقسيمة الفانل', () => {
@@ -1541,6 +1542,9 @@ function fakeShopify(e, orders, opt) {
       }
       if (/graphql\.json$/.test(url) && /onlineStoreUrl/.test(JSON.parse(p.payload).query)) { // صفحة الباندل
         return json(200, { data: { nodes: JSON.parse(p.payload).variables.ids.map(id => (o.productUrls || {})[id] || null) } });
+      }
+      if (/graphql\.json$/.test(url) && /nodes\(ids/.test(JSON.parse(p.payload).query) && /customAttributes/.test(JSON.parse(p.payload).query)) { // علامات الفورم للأوردرات القديمة
+        return json(200, { data: { nodes: JSON.parse(p.payload).variables.ids.map(id => { const x = (o.created || []).find(c => c.id === id); return x ? { id, customAttributes: x.customAttributes || [] } : null; }) } });
       }
       if (/graphql\.json$/.test(url) && /nodes\(ids/.test(JSON.parse(p.payload).query)) { // عنوان الشحن (المحافظة بس)
         if (o.addrError) return json(403, { errors: 'not approved to access the ShippingAddress' });
@@ -2379,7 +2383,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   const sig = name => v()[rowOf(name) - 1][1];
   // الترتيب: الحساب، المؤشر (دايرة صغيرة بلون القرار بس)، الحالة، ON / OFF، الكامبين، المنتج، الميزانية اليومية، الصرف، أوردرات المنصة وشوبيفاي والتقديري والدوبليكيشن، الرؤاس ...، والآخر المترك والسبب والقرار و ➕
   assert.deepEqual(v()[head()].slice(0, 29), ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة',
-    'أوردرات شوبيفاي (UTM)', '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR',
+    'أوردرات شوبيفاي (UTM)', '+ تقديري (من جوه التطبيق)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR',
     'Hook rate', 'الفريكونسي', 'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك']);
   assert.equal(v()[head() - 1][0], 'META — الكامبينات الشغالة دلوقتي (4)');
   // الشغالة بس، اللي محتاجة قرار الأول، والمؤشر دايرة بلون القرار من غير كلام ومن غير ما الخانة تتلون
@@ -2863,7 +2867,7 @@ test('رصيد TikTok في Today تحت Meta: الرصيد المتاح ويكف
   assert.match(String(row()[1]), /^✗ TikTok code 40001: No permission/);
 });
 
-test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة قدام شوبيفاي بالـ UTM و DIRECT متوزعة تقديري، لكل كامبين وأد سيت وإعلان، و TikTok تحت Meta، وتاب Duplication القديم اتشال', () => {
+test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة قدام شوبيفاي بالـ UTM واللي اتطلب من جوه التطبيق متوزع تقديري (و DIRECT مالوش أثر بره)، لكل كامبين وأد سيت وإعلان، و TikTok تحت Meta، وتاب Duplication القديم اتشال', () => {
   const probe = env(), today = probe.c.todayKey_(), yest = probe.c.shiftKey_(today, -1), B = '(blank)';
   const flow = (id, day, products, x) => {
     const r = ['gid://shopify/Order/' + id, ' #' + id, ' N', B, 500, ' ' + day + 'T10:00:00+03:00', B, B, B, B, B, B, B, B, B, products, '4655075', B, B];
@@ -2872,12 +2876,13 @@ test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة 
   };
   const fb = (camp, content) => ({ 6: 'facebook', 8: camp, 9: content || B });
   const c2 = row => Object.assign(row, { campaign_id: 'C2', campaign_name: 'Camp 2', adset_id: 'S2', adset_name: 'Set 2' });
-  const e = env({ orderHead: FLOW_HEAD, activeAds: { [A1]: ['111'] },
+  const e = env({ orderHead: FLOW_HEAD.concat(['Journey']), activeAds: { [A1]: ['111'] },
     ads: { [A1]: [adRow(today, '111', 600), adRow(today, '222', 400), c2(adRow(today, '333', 100)), adRow(yest, '111', 300)] },
     creatives: { 111: 'https://chance-cosmetics.com/products/lip-oil', 222: 'https://chance-cosmetics.com/products/lip-oil', 333: 'https://chance-cosmetics.com/products/blush' },
     stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300], ['P2', 'V2', 'Blush', 'Default Title', 'BL', 'blush', 40, 250]],
     orders: [flow(1, today, 'Lip Oil x1', fb('Camp', '111')), flow(2, today, 'Lip Oil x1', fb('Camp', '222')), flow(3, today, 'Blush x1', fb('Camp 2')),
-      flow(4, today, 'Lip Oil x1', { 14: 'Direct(Chancestoreegy)' }), flow(5, today, 'Mask x1', { 14: 'Direct(Chancestoreegy)' }),
+      flow(4, today, 'Lip Oil x1', { 14: 'Direct(Chancestoreegy)', 19: 'ua=FB' }), flow(5, today, 'Mask x1', { 14: 'Direct(Chancestoreegy)', 19: 'ua=IG;fbc=1' }),
+      flow(10, today, 'Lip Oil x1', { 14: 'Direct(Chancestoreegy)', 19: 'ua=web;fbc=1' }), // DIRECT: فيسبوك قديم ومن متصفح، مش في Meta
       flow(6, today, 'Blush x1', { 16: 'shopify_draft_order' }), flow(7, today, 'Blush x1', { 6: 'instagram', 9: 'link_in_bio' }),
       flow(8, yest, 'Lip Oil x1', fb('Camp', '111')), flow(9, today, 'Blush x1', { 6: 'tiktok', 8: 'TT Camp' })] });
   e.user.TIKTOK_TOKEN = 'TTTOKEN';
@@ -2890,8 +2895,8 @@ test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة 
   const mi = v().findIndex(r => /^META — الكامبينات الشغالة/.test(String(r[0]))), ti = v().findIndex(r => /^TIKTOK — الكامبينات الشغالة/.test(String(r[0])));
   assert.ok(mi > 0 && ti > mi, 'TikTok تحت Meta');
   const at = (from, name) => v().findIndex((r, i) => i > from && String(r[4]).trim() === name);
-  assert.equal(e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[0] === 'META TOTAL')[3], 5, 'META TOTAL: 3 بالـ UTM + 2 DIRECT');
-  // الكامبين الشغالة: DIRECT بتاع Lip Oil على 111 و 222 بالصرف (0.6 و 0.4)، و Mask مفيش إعلان عليه فعلى كل اللي صرفوا النهارده (1000 من 1100)
+  assert.equal(e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[0] === 'META TOTAL')[3], 5, 'META TOTAL: 3 بالـ UTM + 2 من جوه التطبيق، من غير DIRECT');
+  // الكامبين الشغالة: أوردر Lip Oil اللي من جوه فيسبوك على 111 و 222 بالصرف (0.6 و 0.4)، و Mask مفيش إعلان عليه فعلى كل اللي صرفوا النهارده (1000 من 1100)
   // الصرف، أوردرات المنصة، شوبيفاي بالـ UTM، التقديري، الدوبليكيشن = (4 − 3.9) ÷ 4 (من أوردرات المنصة)
   const c1 = at(mi, 'Camp');
   assert.deepEqual(v()[c1].slice(7, 12), [1000, 4, 2, 1.9, 0.023]);
@@ -2902,7 +2907,7 @@ test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة 
   const tt = at(ti, 'TT Camp');
   assert.deepEqual(v()[tt].slice(7, 12), [150, 3, 1, '', 0.667], 'الدوبليكيشن = (3 − 1) ÷ 3');
   assert.equal(sh.attr(tt + 1, 12).bg, '#f4cccc', 'المنصة بتعد أكتر بـ 20%');
-  // الكارت اللي فوق: Meta وتحته TikTok، والدوبليكيشن في أوله: Meta 6 من المنصة (الكامبينتين) قدام 3 بالـ UTM و 2 DIRECT (زي META TOTAL)
+  // الكارت اللي فوق: Meta وتحته TikTok، والدوبليكيشن في أوله: Meta 6 من المنصة (الكامبينتين) قدام 3 بالـ UTM و 2 من جوه التطبيق (زي META TOTAL)
   const hm = v().findIndex(r => r[0] === 'حسابات Meta'), ht = v().findIndex(r => r[0] === 'حسابات TikTok');
   assert.ok(hm > 0 && ht > hm && ht < mi, 'كارت TikTok تحت كارت Meta وفوق الجداول');
   assert.deepEqual(v()[hm + 1].slice(0, 7), ['Chance 26', '', '', '', 6, 5, 0.167], 'الدوبليكيشن = (6 − 5) ÷ 6');
@@ -2990,7 +2995,7 @@ test('Actions و Analysis: المهم بس في Actions بالأولوية، و�
     variant(21, 'blush', 'Blush', 'Default Title', 50)];
   const line = (title, qty, v) => ({ title, quantity: qty, currentQuantity: qty, variant: { id: 'gid://shopify/ProductVariant/' + v } });
   const order = (id, day, lines, x) => Object.assign({ id: 'gid://shopify/Order/' + id, createdAt: day + 'T10:00:00Z', sourceName: 'web',
-    originalTotalPriceSet: { shopMoney: { amount: '500.0' } }, customAttributes: [], lineItems: { nodes: lines }, customerJourneySummary: { lastVisit: null } }, x || {});
+    originalTotalPriceSet: { shopMoney: { amount: '500.0' } }, customAttributes: [{ key: 'user_agent', value: 'Mozilla/5.0 [FBAN/FBIOS;FBAV/450.0]' }], /* من جوه تطبيق فيسبوك: Meta */ lineItems: { nodes: lines }, customerJourneySummary: { lastVisit: null } }, x || {});
   const created = [];
   let id = 1;
   for (let n = 1; n <= 12; n++) created.push(order(id++, d(n), [line('Lip Oil', 1, 11), line('Lip Oil', 1, 13)]), order(id++, d(n), [line('Blush', 1, 21)]));
@@ -4435,14 +4440,14 @@ test('المؤشر (القرار) على آخر 7 أيام كاملة قدام �
   assert.equal(C1()[1], '🟠');
 });
 
-test('كسبان / خسران فيه التقديري (أوردرات DIRECT بنصيب الصف): كل أوردر بحالته، وبرتقاني لو كسبان بالتقديري بس', () => {
+test('كسبان / خسران فيه التقديري (أوردرات من جوه التطبيق بنصيب الصف): كل أوردر بحالته، وبرتقاني لو كسبان بالتقديري بس', () => {
   const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)', M = probe.c.econWindows_(today).M.to;
   const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Lip Oil | ' + camp,
     adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
   const flow = (id, day, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + day + 'T10:00:00+03:00',
-    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075', '-'];
   const direct = (id, day, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + day + 'T11:00:00+03:00',
-    B, B, B, B, B, B, B, B, 'Direct(Chancestoreegy)', items, '4655075'];
+    B, B, B, B, B, B, B, B, 'Direct(Chancestoreegy)', items, '4655075', 'ua=FB']; // من جوه تطبيق فيسبوك ومن غير إعلان
   const rows = [], orders = [], st = {};
   let oid = 1;
   // K6 إمبارح: صرف 300، أوردر UTM بـ 700 (قطعتين)، وأوردرين DIRECT بـ 400 (قطعة) والإعلان ده لوحده اللي صرف إمبارح: التقديري كله ليه
@@ -4450,7 +4455,7 @@ test('كسبان / خسران فيه التقديري (أوردرات DIRECT ب�
   orders.push(flow(oid++, d(1), '1200000000611', 'Lip Oil x2', 700), direct(oid++, d(1), 'Lip Oil x1', 400), direct(oid++, d(1), 'Lip Oil x1', 400));
   // الشهر اللي فات: 25 أوردر لـ K6 بـ 400: 20 اتسلّموا و 5 رجعوا (هما كمان أوردرات المتجر كله)
   for (let i = 0; i < 25; i++) { const id = oid++; orders.push(flow(id, M, '1200000000611', 'Lip Oil x1', 400)); st[id] = i < 20 ? 'D' : 'R'; }
-  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17).concat(['Journey']), ads: { [A1]: rows }, orders,
     activeAds: { [A1]: ['1200000000611'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
   e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
   e.c.setupAll();
@@ -4473,7 +4478,7 @@ test('كسبان / خسران فيه التقديري (أوردرات DIRECT ب�
   assert.equal(sh.attr(r + 1, 13).bg, '#f4cccc', 'الرؤاس أحمر');
   assert.deepEqual([sh.attr(r + 1, 17).fc, sh.attr(r + 1, 18).fc], ['#b45f06', '#b45f06'], 'كسبان بالتقديري بس: برتقاني');
   assert.equal(sh.attr(r + 1, 17).note, rtl(['كسبان / خسران = كل أوردر بحالته دلوقتي − الصرف', '1 أوردر UTM: 0 اتسلّم، 0 رجع، 0 اتلغى، 1 لسه مفتوح',
-    'فيه التقديري: 2 أوردر من غير مصدر بيسيبوا 224 (بنصيب الصف منهم)', 'من غير التقديري: -68', 'كسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة 68']));
+    'فيه التقديري: 2 أوردر من جوه التطبيق من غير إعلان معروف بيسيبوا 224 (بنصيب الصف منهم)', 'من غير التقديري: -68', 'كسبان بالتقديري بس: أوردرات الـ UTM لوحدها خسرانة 68']));
   assert.match(String(v[2][0]), /كسبان \/ خسران = اللي أوردرات شوبيفاي بتاعة الفترة بتسيبه قبل الإعلان، كل أوردر بحالته دلوقتي/);
 });
 
@@ -4667,4 +4672,58 @@ test('الإضافات في التحديث كل 15 دقيقة على قد الو
   assert.equal(e.doc.LIVE_EXT_NEXT, undefined);
   budget = 0;
   assert.equal(e.c.runLiveExt_(), 0, 'من غير حد (التحديث اليومي والسحب): كلهم');
+});
+
+test('مصدر الأوردر من علامات الفورم: الكامبين في الرحلة و من جوه التطبيق إعلانات، وجوجل و ChatGPT أورجانيك، وفيسبوك القديم ومن غير أثر DIRECT لوحده', () => {
+  const probe = env(), c = probe.c;
+  // علامات الفورم في عمود Journey، من غير أي بيانات عميل
+  assert.equal(c.shopJourneyText_({ user_agent: 'Mozilla/5.0 [FBAN/FBIOS;FBAV/450.0]', fbc: 'fb.1.123.abc' }), 'ua=FB;fbc=1');
+  assert.equal(c.shopJourneyText_({ user_agent: 'Mozilla/5.0 Instagram 300.0' }), 'ua=IG');
+  assert.equal(c.shopJourneyText_({ user_agent: 'Mozilla/5.0 musical_ly_2023 BytedanceWebview' }), 'ua=TT');
+  assert.equal(c.shopJourneyText_({ user_agent: 'Mozilla/5.0 GSA/300.0 Mobile' }), 'ua=GSA');
+  assert.equal(c.shopJourneyText_({ user_agent: 'Mozilla/5.0 Chrome/120', journey_first_source: 'chatgpt.com', journey_internal: 'paid_social/120256366878570102' }),
+    'ua=web;src=chatgpt.com;camp=paid_social/120256366878570102');
+  assert.equal(c.shopJourneyText_({}), '-');
+  const pl = (j, utm0, ref) => JSON.parse(JSON.stringify(c.platformOf_([utm0 || '', '', ''], ref || 'Direct(Chancestoreegy)', 'web', j)));
+  assert.deepEqual(pl('ua=web;camp=paid_social/120256366878570102'), { p: 'META', s: 'journey_campaign', camp: '120256366878570102' }, 'رقم كامبين في الرحلة');
+  assert.deepEqual(pl('ua=web;src=Scaling | Lip Oil | CBO | 2/6').p, 'META', 'اسم كامبين في الرحلة');
+  assert.deepEqual(pl('ua=FB;fbc=1'), { p: 'META', s: 'in_app' }, 'طلبت من جوه فيسبوك');
+  assert.deepEqual(pl('ua=IG'), { p: 'META', s: 'in_app' });
+  assert.deepEqual(pl('ua=TT'), { p: 'TIKTOK', s: 'in_app' });
+  assert.deepEqual(pl('ua=web;src=www.google.com'), { p: 'GOOGLE', s: 'search_ai' });
+  assert.deepEqual(pl('ua=GSA'), { p: 'GOOGLE', s: 'search_ai' }, 'من جوه أبليكيشن جوجل');
+  assert.deepEqual(pl('ua=web', 'chatgpt.com'), { p: 'GOOGLE', s: 'search_ai' }, 'utm_source = chatgpt.com');
+  assert.deepEqual(pl('ua=web;fbc=1'), { p: 'DIRECT', s: 'fb_before' }, 'دخل من فيسبوك قبل كده وطلب من متصفح: DIRECT');
+  assert.deepEqual(pl('ua=web;src=m.facebook.com'), { p: 'DIRECT', s: 'fb_before' });
+  assert.deepEqual(pl('-'), { p: 'DIRECT', s: 'referrer' }, 'من غير أي أثر');
+  assert.deepEqual(pl('ua=FB', '', 'https://www.tiktok.com/'), { p: 'TIKTOK', s: 'referrer' }, 'الريفرر قبل الفورم');
+
+  // من أبليكيشن شوبيفاي: عمود Journey بيتكتب مع الأوردر، والأوردرات اللي اتقرت قبله بتتقري تاني
+  const today = c.todayKey_(), AD = '120256366885940102';
+  const order = (id, attrs) => ({ id: 'gid://shopify/Order/' + id, createdAt: today + 'T08:00:00Z', sourceName: 'web', originalTotalPriceSet: { shopMoney: { amount: '500.0' } },
+    customAttributes: [{ key: 'Order Referrer', value: 'Direct(Chancestoreegy)' }].concat(Object.keys(attrs).map(k => ({ key: k, value: attrs[k] }))),
+    lineItems: { nodes: [{ title: 'Lip Oil', quantity: 1, currentQuantity: 1, variant: { id: 'gid://shopify/ProductVariant/1' } }] }, customerJourneySummary: { lastVisit: null } });
+  const created = [order(1, { user_agent: 'FBAN/FBIOS;FBAV/450.0' }), order(2, { user_agent: 'Chrome', journey_internal: 'paid_social/120256366878570102' }),
+    order(3, { user_agent: 'Chrome', utm_source: 'chatgpt.com' }), order(4, { user_agent: 'Chrome', fbc: 'fb.1.2.x' }), order(5, { user_agent: 'Chrome' })];
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), orders: [], ads: { [A1]: [adRow(today, AD, 600)] },
+    creatives: { [AD]: 'https://chance-cosmetics.com/products/lip-oil' } });
+  fakeShopify(e, [], { created });
+  Object.assign(e.user, { SHOPIFY_TOKEN: 'TOKEN1', SHOPIFY_TOKEN_EXP: String(Date.now() + 3600000) });
+  e.c.setupAll(); e.c.liveTick(); e.c.liveTick();
+  const tab = e.ss.getSheetByName('Shopify Orders'), J = tab.getDataRange().getValues()[0].indexOf('Journey');
+  assert.ok(J > 0);
+  assert.deepEqual(tab.getDataRange().getValues().slice(1).map(r => r[J]), ['ua=FB', 'ua=web;camp=paid_social/120256366878570102', 'ua=web', 'ua=web;fbc=1', 'ua=web']);
+  const raw = () => e.ss.getSheetByName('Orders Raw').getDataRange().getValues().slice(1), by = id => raw().find(r => r[0] === 'gid://shopify/Order/' + id);
+  assert.deepEqual([1, 2, 3, 4, 5].map(id => by(id).slice(3, 5)), [['META', 'in_app'], ['META', 'journey_campaign'], ['GOOGLE', 'search_ai'], ['DIRECT', 'fb_before'], ['DIRECT', 'referrer']]);
+  assert.equal(by(2)[16], '120256366878570102', 'رقم الكامبين من الرحلة في عمود الكامبين');
+  assert.equal(by(1)[5], 'Lip Oil');
+  assert.equal(todayRow(e, 'META TOTAL')[3], 2, 'من جوه التطبيق + كامبين الرحلة');
+  assert.equal(todayRow(e, 'ORGANIC (GOOGLE / ChatGPT)')[3], 1);
+  assert.equal(todayRow(e, 'DIRECT (مالهاش أثر)')[3], 2, 'فيسبوك القديم ومن غير أثر: صف لوحده بره META TOTAL');
+  // أوردرات اتقرت قبل العمود: بتتقري تاني في التحديث، ومصدرها بيتغير
+  const all = tab.getDataRange().getValues();
+  tab.getRange(2, J + 1, all.length - 1, 1).setValues(all.slice(1).map(() => ['']));
+  assert.equal(e.c.fillOrderJourney_(), 5);
+  assert.equal(tab.getRange(2, J + 1).getValue(), 'ua=FB');
+  assert.equal(e.doc.ORDERS_SRC, undefined, 'Orders Raw هيتقري كله تاني');
 });

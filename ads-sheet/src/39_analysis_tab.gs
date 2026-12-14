@@ -616,7 +616,7 @@ function anaDrawAnalysis_(sh, F, P, M, ctx, errors) {
   if (biz) { lineR('الإلغاء (7 أيام)', biz.ca, biz.cb, false, ANA.PCT); lineR('المرتجع (7 أيام)', biz.ra, biz.rb, false, ANA.PCT); }
   if (mon) { lineR('الإلغاء (الشهر قدام اللي فات)', mon.ca, mon.cb, false, ANA.PCT); lineR('المرتجع (الشهر قدام اللي فات)', mon.ra, mon.rb, false, ANA.PCT); }
   // 5) Today's 3-hour windows.
-  b = box(r, 7, 'الـ 3 ساعات النهارده (Meta + DIRECT)', ['الوقت', 'الصرف', 'ROAS', 'المعتاد']);
+  b = box(r, 7, 'الـ 3 ساعات النهارده (Meta)', ['الوقت', 'الصرف', 'ROAS', 'المعتاد']);
   const wins = (P.win && P.win.rows || []).filter(x => !x.n);
   if (!wins.length) { g.set(b, 7, 'لسه مفيش لقطات النهارده', { fc: ANA.GREY }); g.merge(b, 7, 1, 4); b++; }
   wins.forEach(x => {
@@ -855,7 +855,7 @@ function anaDrawRoas_(g, r, F, part, ctx) {
 
 function anaDrawWindows_(g, r, F, part) {
   const R = ANA.R;
-  r = anaHead_(g, r, '⏱ كل 3 ساعات (النهارده وإمبارح)', ['الوقت', 'صرف Meta', 'أوردرات (Meta + DIRECT)', 'Shopify ROAS', 'المعتاد (7 أيام)', 'أكتر كامبينات صرفت في الوقت ده', 'صرف TikTok', 'أوردرات TikTok', 'ROAS TikTok'],
+  r = anaHead_(g, r, '⏱ كل 3 ساعات (النهارده وإمبارح)', ['الوقت', 'صرف Meta', 'أوردرات Meta', 'Shopify ROAS', 'المعتاد (7 أيام)', 'أكتر كامبينات صرفت في الوقت ده', 'صرف TikTok', 'أوردرات TikTok', 'ROAS TikTok'],
     'كل 3 ساعات لوحدها (مش من أول اليوم)، قدام نفس الوقت في الـ 7 أيام اللي قبل إمبارح، والكامبينات اللي صرفت أكتر فيها.');
   const rows = part && part.rows || [];
   if (!rows.length) return anaEmpty_(g, r, 'مفيش لقطات لسه (بتتاخد كل 3 ساعات في Today)');

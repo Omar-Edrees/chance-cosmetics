@@ -244,39 +244,42 @@ function todayClosing_(g, today, sum, rows, gap) {
     g.cell(r, 7).v = netAov(keys);
     r++;
   };
-  // Orders with no ad (DIRECT) count with Meta's spend.
-  const direct = of([APP.DIRECT]).orders, dirNote = direct ? 'شامل DIRECT (مباشر): ' + direct : '';
+  // Meta's orders: by UTM, plus the orders with a trace of a Meta ad in the COD form (a campaign in the journey, or ordered
+  // inside the Facebook / Instagram app: journeyPlatform_). DIRECT (no trace of an ad) has a row of its own, under GOOGLE.
+  const dirNote = '';
   const metaSpend = (sum.byPlatform.META || {}).spend || 0, isMsg = a => !!a.id && isMsgAccount_(a.id);
   const msgAccs = accs.META.filter(isMsg), metaStyle = { bg: S.META_TOTAL, b: 'bold', fc: '#1d4ed8' };
   if (msgAccs.length) {
     // The messages account (accounts.messages_only, Chance 26) apart: the conversion accounts and CONVERSIONS TOTAL (their
-    // spend, the orders of Meta ads and DIRECT), then MESSAGES with its spend only (no orders, CPP, ROAS or AOV, until the
+    // spend, the orders of Meta ads), then MESSAGES with its spend only (no orders, CPP, ROAS or AOV, until the
     // chats' orders are tracked), then META TOTAL = the two accounts' spend with the orders of CONVERSIONS TOTAL.
     // The MANUAL (draft) orders keep their own row, above ORGANIC (BIO).
     const msgSpend = msgAccs.reduce((s, a) => s + a.spend, 0);
     block('META', S.META, accs.META.filter(a => !isMsg(a)), 'META');
-    total('CONVERSIONS TOTAL', { bg: S.CONV_TOTAL, b: 'bold', fc: '#1d4ed8' }, metaSpend - msgSpend, ['META', APP.DIRECT], dirNote);
+    total('CONVERSIONS TOTAL', { bg: S.CONV_TOTAL, b: 'bold', fc: '#1d4ed8' }, metaSpend - msgSpend, ['META'], dirNote);
     g.set(r, 1, 'MESSAGES', { bg: S.MSG, fc: '#ffffff', b: 'bold', al: 'center' });
     line(r, msgAccs.map(a => a.name).join(' + ') + ' (صرف بس)', msgSpend, 0, 0, { b: 'bold' }, false);
     [4, 5, 6, 7].forEach(c => { g.cell(r, c).v = ''; });
     r++;
-    total('META TOTAL', metaStyle, metaSpend, ['META', APP.DIRECT], 'الكونفرجن + صرف المسجات');
+    total('META TOTAL', metaStyle, metaSpend, ['META'], 'الكونفرجن + صرف المسجات');
   } else {
     block('META', S.META, accs.META, 'META');
-    total('META TOTAL', metaStyle, metaSpend, ['META', APP.DIRECT], dirNote);
+    total('META TOTAL', metaStyle, metaSpend, ['META'], dirNote);
   }
   block('TIKTOK', S.TIKTOK, accs.TIKTOK, 'TIKTOK');
   total('TIKTOK TOTAL', { bg: S.TT_TOTAL, b: 'bold' }, (sum.byPlatform.TIKTOK || {}).spend || 0, ['TIKTOK'], '');
-  // Store orders with no ad source but DIRECT: no spend, so orders only. NO SOURCE shows only when some orders carry no data at all.
+  // Store orders with no ad source: no spend, so orders only. NO SOURCE shows only when some orders carry no data at all.
   // BIO (link in bio) is sure organic: its own row under MANUAL, not in META TOTAL. GOOGLE (Google search) the same, under BIO.
   // META OUT: orders from a Meta ad account that isn't in the sheet (no spend here), named by what they bought.
   const out = {};
   rows.forEach(x => { if (x[0] === today && x[1] === APP.META_OUT) out[x[2]] = (out[x[2]] || 0) + num_(x[8]); });
   const outNames = Object.keys(out).sort((a, b) => out[b] - out[a]).slice(0, 2).join(' / ');
-  // DIRECT has no row of its own: it is in META TOTAL (and in CONVERSIONS TOTAL).
+  // DIRECT (from 1.117.0): orders with no trace of an ad (or that came from Facebook before and ordered later from a browser):
+  // a row of its own, not in META TOTAL.
   [[APP.META_OUT, 'META (حساب مش معانا)', 'مش داخل في التوتال: ' + outNames],
     [APP.MANUAL, 'MANUAL (DRAFT)', 'أوردرات يدوي'], [APP.BIO, 'ORGANIC (BIO)', 'لينك البايو: أورجانيك أكيد'],
-    [APP.GOOGLE, 'ORGANIC (GOOGLE)', 'جوجل: أورجانيك أكيد'],
+    [APP.GOOGLE, 'ORGANIC (GOOGLE / ChatGPT)', 'جوجل و ChatGPT: أورجانيك أكيد'],
+    [APP.DIRECT, 'DIRECT (مالهاش أثر)', 'مفيش أي أثر لإعلان'],
     [APP.UNKNOWN_PLATFORM, 'NO SOURCE', 'من غير بيانات مصدر']].forEach(x => {
     const t = sum.byPlatform[x[0]] || { orders: 0, revenue: 0 };
     if ((x[0] === APP.UNKNOWN_PLATFORM || x[0] === APP.META_OUT) && !t.orders) return;
@@ -583,11 +586,11 @@ function todayNetSales_(day) {
   return out;
 }
 
-/* 3-hour snapshots: spend and store orders of the day so far at each hour in intraday.hours. Meta's include DIRECT. */
+/* 3-hour snapshots: spend and store orders of the day so far at each hour in intraday.hours. Meta's: UTM and the form's trace (from 1.117.0 without DIRECT). */
 function todaySlots_(g, r, today) {
   const S = TODAY, c = S.RIGHT_COL;
-  r = todayHead_(g, r, c, 9, '3-HOUR PERFORMANCE CHECK — DAY TO DATE', ['TIME', 'META SPEND', 'ORDERS (META + DIRECT)', 'CPP (META + DIRECT)',
-    'SHOPIFY ROAS (META + DIRECT)', 'TIKTOK SPEND', 'TIKTOK ORDERS', 'TIKTOK CPP', 'SHOPIFY ROAS (TIKTOK)']);
+  r = todayHead_(g, r, c, 9, '3-HOUR PERFORMANCE CHECK — DAY TO DATE', ['TIME', 'META SPEND', 'ORDERS (META)', 'CPP (META)',
+    'SHOPIFY ROAS (META)', 'TIKTOK SPEND', 'TIKTOK ORDERS', 'TIKTOK CPP', 'SHOPIFY ROAS (TIKTOK)']);
   const snaps = {}, intra = ss_().getSheetByName(APP.T.INTRA);
   if (intra) readRows_(intra, INTRA_HEADERS.length).forEach(x => {
     if (asKey_(x[0]) === today) snaps[intraSlot_(x[1]) + '|' + x[2]] = { spend: num_(x[3]), orders: num_(x[4]), revenue: x[6] === '' ? null : num_(x[6]) };
@@ -597,9 +600,8 @@ function todaySlots_(g, r, today) {
     g.set(r, c, label, { b: 'bold', al: 'center' });
     ['META', 'TIKTOK'].forEach((p, i) => {
       let s = snaps[slot + '|' + p] || (snaps[slot + '|الإجمالي'] ? { spend: 0, orders: 0, revenue: 0 } : null);
-      const d = p === 'META' && snaps[slot + '|' + APP.DIRECT], at = c + 1 + i * 4;
+      const at = c + 1 + i * 4;
       if (!s) return;
-      if (d) s = { spend: s.spend, orders: s.orders + d.orders, revenue: s.revenue === null || d.revenue === null ? null : s.revenue + d.revenue };
       g.set(r, at, Math.round(s.spend * 100) / 100, { nf: S.MONEY, al: 'right' });
       g.set(r, at + 1, s.orders, { nf: S.COUNT, al: 'right' });
       g.set(r, at + 2, ratioOrBlank_(s.spend, s.orders, 2), { nf: S.MONEY, al: 'right' });

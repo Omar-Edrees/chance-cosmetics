@@ -201,7 +201,7 @@ function anaFacts_(today, since) {
     if (d >= d30) { const g = govOf_(o) || GOV.UNKNOWN, t = F.gov[g] = F.gov[g] || anaZero_(); t.orders++; status(t, st); }
     if (d >= d8) {
       const hm = String(sortKey_(o[1])).match(/(\d{1,2}):(\d{2})/);
-      if (hm) F.times.push({ d: d, h: Number(hm[1]) + Number(hm[2]) / 60, plat: o[3] === 'TIKTOK' ? 'TIKTOK' : o[3] === 'META' || o[3] === APP.DIRECT ? 'META' : '',
+      if (hm) F.times.push({ d: d, h: Number(hm[1]) + Number(hm[2]) / 60, plat: o[3] === 'TIKTOK' ? 'TIKTOK' : o[3] === 'META' ? 'META' : '',
         camp: camp, total: total });
     }
     if (d >= d14 && o[14] && catAds.has(o[3] + '|' + String(o[14]))) {
@@ -337,7 +337,7 @@ function anaCampSnaps_(from) {
 /*
  * Each window of a day: {from, to, META: {spend, orders, revenue}, TIKTOK: …} or null when a snapshot is missing. Spend =
  * the platform's spend at the window's end − at its start (midnight = 0); orders and sales = the store orders made in it
- * (Meta = Meta ads + DIRECT, like Today's 3-hour check).
+ * (Meta = Meta ads and the COD form's traces, like Today's 3-hour check; DIRECT isn't in it).
  */
 function anaWindows_(F, S, d) {
   const list = [], byDay = S.snaps[d] || {};

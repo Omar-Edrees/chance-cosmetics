@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.116.0',
+  VERSION: '1.117.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -1158,8 +1158,10 @@ function refreshAdMapNow() {
  * shopify_app (the app only), csv_tab (a tab in this file), none.
  * An API source (e.g. TakeTheme) is a separate adapter written per business: it must
  * return the same row shape as readOrderSource_().
- * Platform: BIO (link in bio, sure organic) > UTM evidence > referrer (Facebook / Instagram / TikTok) > GOOGLE (Google referrer,
- * sure organic) > DIRECT (referrer "Direct", or a store order with neither)
+ * Platform: BIO (link in bio, sure organic) > UTM evidence > referrer (Facebook / Instagram / TikTok) > the COD form's journey
+ * (a campaign in it, or ordered inside the Facebook / Instagram / TikTok app: journeyPlatform_) > GOOGLE (Google or ChatGPT,
+ * sure organic) > DIRECT (no trace of an ad: referrer "Direct", or a store order with neither; came from Facebook before but
+ * ordered later from a browser counts here too)
  * > MANUAL (draft order typed in the admin) > UNKNOWN (no source data at all). Never guessed.
  */
 const ORDERS_HEADERS = ['Order ID', 'Created at', 'Date', 'Platform', 'Signal', 'Product', 'Products raw', 'Total',
@@ -1180,7 +1182,8 @@ const COL_ALTS = {
   source_name: ['Source Name'],
   // utm_id = campaign ID, utm_term = ad set ID: they stay the same when a campaign or ad is renamed (names in UTMs don't).
   utm_id: ['UTM ID', 'utm_id'], utm_term: ['UTM Term', 'utm_term'], attr_utm_id: ['Attr UTM ID'], attr_utm_term: ['Attr UTM Term'],
-  metadata: ['Order Metadata'], status: ['Status', 'Financial Status', 'Cancelled At']
+  metadata: ['Order Metadata'], status: ['Status', 'Financial Status', 'Cancelled At'],
+  journey: ['Journey'] // the COD form's visit signals (32_shopify_orders.gs, shopJourneyText_)
 };
 
 /* Shopify Flow writes "(blank)" for an empty value. */
@@ -1269,7 +1272,7 @@ function parseOrderDate_(v, fmt, tz) {
  * and no Meta / TikTok word (utm_source=chatgpt.com) says nothing about an ad, so the referrer and source decide.
  * A Google referrer (www.google.com, the form's word "Google") with no ad UTM is a search visit: GOOGLE, sure organic.
  */
-function platformOf_(utms, referrer, sourceName) {
+function platformOf_(utms, referrer, sourceName, journey) {
   if (utms.some(u => /link.?in.?bio/i.test(String(u || '')))) return { p: APP.BIO, s: 'link_in_bio' };
   const text = norm_(utms.filter(Boolean).join(' ')), tk = cfgList_('attribution.tiktok_markers').map(norm_),
     me = cfgList_('attribution.meta_markers').map(norm_);
@@ -1282,12 +1285,42 @@ function platformOf_(utms, referrer, sourceName) {
   if (isMe) return { p: 'META', s: 'utm' };
   if (text && String(utms[1] || '').trim()) return { p: cfgStr_('attribution.other_utm_platform') === 'UNKNOWN' ? APP.UNKNOWN_PLATFORM : 'META', s: 'utm_convention' };
   if (refP) return { p: refP, s: 'referrer' };
+  const j = journeyPlatform_(journey, tk);
+  if (j.p) return j.camp ? { p: j.p, s: j.s, camp: j.camp } : { p: j.p, s: j.s };
   if (/\bgoogle\b/.test(ref) || /^google$/i.test(String(utms[0] || '').trim())) return { p: APP.GOOGLE, s: 'google' };
+  if (j.search || /chatgpt|openai|perplexity|gemini\.google/i.test(String(utms[0] || ''))) return { p: APP.GOOGLE, s: 'search_ai' };
   const source = String(sourceName || '').toLowerCase();
-  if (/^direct/.test(ref)) return { p: APP.DIRECT, s: 'referrer' };
+  if (/^direct/.test(ref)) return { p: APP.DIRECT, s: j.fb ? 'fb_before' : 'referrer' };
   if (/draft/.test(source)) return { p: APP.MANUAL, s: 'draft_order' };
-  if (source) return { p: APP.DIRECT, s: 'no_utm' };
+  if (source) return { p: APP.DIRECT, s: j.fb ? 'fb_before' : 'no_utm' };
   return { p: APP.UNKNOWN_PLATFORM, s: 'none' };
+}
+
+/*
+ * The COD form's journey ("ua=FB;fbc=1;src=…;camp=…", shopJourneyText_) → an ad source, or what it says otherwise:
+ *  - A campaign in it (journey_first_campaign / journey_internal, or a source that is a campaign's name or ID, not a site):
+ *    the ad (META, or TIKTOK when the campaign has a TikTok word), s journey_campaign; camp = its campaign ID when it is one.
+ *  - Ordered inside the Facebook / Instagram app (ua FB / IG): META, s in_app; inside TikTok: TIKTOK, s in_app.
+ *  - search: came from Google or ChatGPT (or ordered inside the Google app): organic. fb: came from a Facebook link before
+ *    (the _fbc cookie, or a Facebook site in the journey) but ordered later from a browser: weak, stays DIRECT.
+ */
+function journeyPlatform_(journey, tkMarkers) {
+  const out = { p: '', s: '', search: false, fb: false }, j = String(journey || '');
+  if (!j || j === '-') return out;
+  const vals = k => j.split(';').filter(x => x.indexOf(k + '=') === 0).map(x => x.slice(k.length + 1).trim()).filter(Boolean);
+  const ua = vals('ua')[0] || '', srcs = vals('src'), camps = vals('camp');
+  const site = v => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v) || /^(facebook|instagram|fbclid|google|chatgpt|direct|whatsapp|tiktok)$/i.test(v);
+  const campaign = camps.concat(srcs.filter(v => !site(v)));
+  if (campaign.length) {
+    const text = norm_(campaign.join(' ')), isTk = (tkMarkers || []).some(t => hasToken_(text, t)) || /tiktok/i.test(campaign.join(' '));
+    const id = (campaign.join(' ').match(/\d{15,}/) || [])[0] || '';
+    return Object.assign(out, { p: isTk ? 'TIKTOK' : 'META', s: 'journey_campaign', camp: isTk ? '' : id });
+  }
+  if (ua === 'FB' || ua === 'IG') return Object.assign(out, { p: 'META', s: 'in_app' });
+  if (ua === 'TT') return Object.assign(out, { p: 'TIKTOK', s: 'in_app' });
+  out.search = ua === 'GSA' || srcs.some(v => /google|chatgpt|openai|perplexity|bing\./i.test(v));
+  out.fb = vals('fbc').length > 0 || srcs.some(v => /facebook|instagram|fbclid|^fb\.|messenger/i.test(v));
+  return out;
 }
 
 function productOfOrder_(raw) {
@@ -1321,7 +1354,7 @@ function readOrderSource_(full) {
   try { st = JSON.parse(PropertiesService.getDocumentProperties().getProperty('ORDERS_SRC') || 'null'); } catch (e) { st = null; }
   // A new ORDER_PATCH / archive, or new platform rules (bio1: link in bio became BIO, google1: Google referrer became GOOGLE)
   // = read everything once, so old rows get it.
-  const patch = ORDER_PATCH_DATA.length + ':' + ORDER_ARCHIVE_DATA.length + ':bio1:google1';
+  const patch = ORDER_PATCH_DATA.length + ':' + ORDER_ARCHIVE_DATA.length + ':bio1:google1:journey1';
   if (!st || st.id !== src.id || st.head !== head.join('|') || !st.fmt || L < st.rows || st.patch !== patch) full = true;
   const from = full ? 2 : Math.max(2, Math.min(st.rows + 1, L - ORDERS.OVERLAP + 1));
   const rows = src.sheet.getRange(from, 1, L - from + 1, W).getValues(), fmt = full ? detectDateFormat_(rows, c.date) : st.fmt;
@@ -1368,7 +1401,7 @@ function readOrderSource_(full) {
       ids.forEach((u, i) => { if (!o.ids[i] && u) o.ids[i] = u; });
       return;
     }
-    byId.set(id, { id: id, dt: dt, utms: utms, ids: ids, referrer: referrer, source: String(get(r, 'source_name') || ''), total: total, raw: String(get(r, 'product') || ''),
+    byId.set(id, { id: id, dt: dt, utms: utms, ids: ids, referrer: referrer, source: String(get(r, 'source_name') || ''), journey: String(get(r, 'journey') || ''), total: total, raw: String(get(r, 'product') || ''),
       city: String(get(r, 'city') || '').trim(), phone: phone10_(get(r, 'phone')), alt: phone10_(get(r, 'alt_phone')),
       cancelled: cancelWords.some(w => w && hasToken_(norm_(get(r, 'status')), w)) });
   });
@@ -1376,7 +1409,9 @@ function readOrderSource_(full) {
   // Orders from before the Flow sheet (18_orders_archive.gs): fixed, written on a full read; a Flow row of the same order wins.
   if (full) archiveOrders_().forEach(a => { if (!byId.has(a.id)) byId.set(a.id, Object.assign({ city: '', phone: '', alt: '' }, a)); });
   const out = Array.from(byId.values()).map(o => {
-    const pl = platformOf_(o.utms, o.referrer, o.source);
+    const pl = platformOf_(o.utms, o.referrer, o.source, o.journey);
+    // A campaign ID in the journey: the order's campaign (Campaign ID column), when its UTMs have none.
+    if (pl.camp && !o.ids[0]) o.ids[0] = pl.camp;
     const adId = (o.utms.join(' ').match(/\d{10,}/g) || []).find(x => adIds.has(x)) || byName.get(norm_(o.utms[0]) + '|' + norm_(o.utms[1])) ||
       (pl.p === 'META' ? adOfSet(o.ids[1], o.utms[1]) : '') || '';
     return [o.id, Utilities.formatDate(o.dt, tz_(), 'yyyy-MM-dd HH:mm'), dayKey_(o.dt), pl.p, pl.s, productOfOrder_(o.raw),
@@ -1484,8 +1519,13 @@ function rebuildDaily_(since) {
 function orderAdProduct_(o, idx, catAds) {
   if (o[3] !== 'META') return o[5];
   const id = String(o[14] || ''), m = id ? idx.get(adKey_('META', id, '', '', '')) : null;
-  return id && catAds.has('META|' + id) ? APP.CATALOG : m ? m.product : APP.META_NO_AD;
+  if (id && catAds.has('META|' + id)) return APP.CATALOG;
+  if (m) return m.product;
+  // A trace of a Meta ad in the COD form with no ad known (ordered inside the app, a campaign in the journey): what it bought.
+  return metaTrace_(o) ? o[5] : APP.META_NO_AD;
 }
+/* A Meta order known from the COD form's journey only (journeyPlatform_), with no ad in its UTMs. */
+function metaTrace_(o) { return o[3] === 'META' && !o[14] && (o[4] === 'in_app' || o[4] === 'journey_campaign'); }
 
 /* Every campaign / ad set / ad ID in Ads Raw (rows given, or the last 60 days). */
 function metaIdsOf_(ads) {
@@ -2783,7 +2823,7 @@ function funnelShop_(from, each) {
     // MANUAL (draft) orders: on attribution.manual_account, but not while it's a messages-only account (accounts.messages_only):
     // the chats' orders aren't tracked yet, and not every draft order comes from them.
     if (!acc && o[3] === APP.MANUAL && !msg.has(cfgStr_('attribution.manual_account'))) acc = cfgStr_('attribution.manual_account');
-    if (!acc && (o[3] === 'META' || o[3] === APP.DIRECT) && arch !== 'OUT') acc = byProduct(o, d);
+    if (!acc && o[3] === 'META' && arch !== 'OUT') acc = byProduct(o, d); // DIRECT (no trace of an ad): the business only
     if (acc) add(out.acc[acc] = out.acc[acc] || {}, d, num_(o[7]));
     if (each) each(o, d, acc);
   });
@@ -3311,39 +3351,42 @@ function todayClosing_(g, today, sum, rows, gap) {
     g.cell(r, 7).v = netAov(keys);
     r++;
   };
-  // Orders with no ad (DIRECT) count with Meta's spend.
-  const direct = of([APP.DIRECT]).orders, dirNote = direct ? 'شامل DIRECT (مباشر): ' + direct : '';
+  // Meta's orders: by UTM, plus the orders with a trace of a Meta ad in the COD form (a campaign in the journey, or ordered
+  // inside the Facebook / Instagram app: journeyPlatform_). DIRECT (no trace of an ad) has a row of its own, under GOOGLE.
+  const dirNote = '';
   const metaSpend = (sum.byPlatform.META || {}).spend || 0, isMsg = a => !!a.id && isMsgAccount_(a.id);
   const msgAccs = accs.META.filter(isMsg), metaStyle = { bg: S.META_TOTAL, b: 'bold', fc: '#1d4ed8' };
   if (msgAccs.length) {
     // The messages account (accounts.messages_only, Chance 26) apart: the conversion accounts and CONVERSIONS TOTAL (their
-    // spend, the orders of Meta ads and DIRECT), then MESSAGES with its spend only (no orders, CPP, ROAS or AOV, until the
+    // spend, the orders of Meta ads), then MESSAGES with its spend only (no orders, CPP, ROAS or AOV, until the
     // chats' orders are tracked), then META TOTAL = the two accounts' spend with the orders of CONVERSIONS TOTAL.
     // The MANUAL (draft) orders keep their own row, above ORGANIC (BIO).
     const msgSpend = msgAccs.reduce((s, a) => s + a.spend, 0);
     block('META', S.META, accs.META.filter(a => !isMsg(a)), 'META');
-    total('CONVERSIONS TOTAL', { bg: S.CONV_TOTAL, b: 'bold', fc: '#1d4ed8' }, metaSpend - msgSpend, ['META', APP.DIRECT], dirNote);
+    total('CONVERSIONS TOTAL', { bg: S.CONV_TOTAL, b: 'bold', fc: '#1d4ed8' }, metaSpend - msgSpend, ['META'], dirNote);
     g.set(r, 1, 'MESSAGES', { bg: S.MSG, fc: '#ffffff', b: 'bold', al: 'center' });
     line(r, msgAccs.map(a => a.name).join(' + ') + ' (صرف بس)', msgSpend, 0, 0, { b: 'bold' }, false);
     [4, 5, 6, 7].forEach(c => { g.cell(r, c).v = ''; });
     r++;
-    total('META TOTAL', metaStyle, metaSpend, ['META', APP.DIRECT], 'الكونفرجن + صرف المسجات');
+    total('META TOTAL', metaStyle, metaSpend, ['META'], 'الكونفرجن + صرف المسجات');
   } else {
     block('META', S.META, accs.META, 'META');
-    total('META TOTAL', metaStyle, metaSpend, ['META', APP.DIRECT], dirNote);
+    total('META TOTAL', metaStyle, metaSpend, ['META'], dirNote);
   }
   block('TIKTOK', S.TIKTOK, accs.TIKTOK, 'TIKTOK');
   total('TIKTOK TOTAL', { bg: S.TT_TOTAL, b: 'bold' }, (sum.byPlatform.TIKTOK || {}).spend || 0, ['TIKTOK'], '');
-  // Store orders with no ad source but DIRECT: no spend, so orders only. NO SOURCE shows only when some orders carry no data at all.
+  // Store orders with no ad source: no spend, so orders only. NO SOURCE shows only when some orders carry no data at all.
   // BIO (link in bio) is sure organic: its own row under MANUAL, not in META TOTAL. GOOGLE (Google search) the same, under BIO.
   // META OUT: orders from a Meta ad account that isn't in the sheet (no spend here), named by what they bought.
   const out = {};
   rows.forEach(x => { if (x[0] === today && x[1] === APP.META_OUT) out[x[2]] = (out[x[2]] || 0) + num_(x[8]); });
   const outNames = Object.keys(out).sort((a, b) => out[b] - out[a]).slice(0, 2).join(' / ');
-  // DIRECT has no row of its own: it is in META TOTAL (and in CONVERSIONS TOTAL).
+  // DIRECT (from 1.117.0): orders with no trace of an ad (or that came from Facebook before and ordered later from a browser):
+  // a row of its own, not in META TOTAL.
   [[APP.META_OUT, 'META (حساب مش معانا)', 'مش داخل في التوتال: ' + outNames],
     [APP.MANUAL, 'MANUAL (DRAFT)', 'أوردرات يدوي'], [APP.BIO, 'ORGANIC (BIO)', 'لينك البايو: أورجانيك أكيد'],
-    [APP.GOOGLE, 'ORGANIC (GOOGLE)', 'جوجل: أورجانيك أكيد'],
+    [APP.GOOGLE, 'ORGANIC (GOOGLE / ChatGPT)', 'جوجل و ChatGPT: أورجانيك أكيد'],
+    [APP.DIRECT, 'DIRECT (مالهاش أثر)', 'مفيش أي أثر لإعلان'],
     [APP.UNKNOWN_PLATFORM, 'NO SOURCE', 'من غير بيانات مصدر']].forEach(x => {
     const t = sum.byPlatform[x[0]] || { orders: 0, revenue: 0 };
     if ((x[0] === APP.UNKNOWN_PLATFORM || x[0] === APP.META_OUT) && !t.orders) return;
@@ -3650,11 +3693,11 @@ function todayNetSales_(day) {
   return out;
 }
 
-/* 3-hour snapshots: spend and store orders of the day so far at each hour in intraday.hours. Meta's include DIRECT. */
+/* 3-hour snapshots: spend and store orders of the day so far at each hour in intraday.hours. Meta's: UTM and the form's trace (from 1.117.0 without DIRECT). */
 function todaySlots_(g, r, today) {
   const S = TODAY, c = S.RIGHT_COL;
-  r = todayHead_(g, r, c, 9, '3-HOUR PERFORMANCE CHECK — DAY TO DATE', ['TIME', 'META SPEND', 'ORDERS (META + DIRECT)', 'CPP (META + DIRECT)',
-    'SHOPIFY ROAS (META + DIRECT)', 'TIKTOK SPEND', 'TIKTOK ORDERS', 'TIKTOK CPP', 'SHOPIFY ROAS (TIKTOK)']);
+  r = todayHead_(g, r, c, 9, '3-HOUR PERFORMANCE CHECK — DAY TO DATE', ['TIME', 'META SPEND', 'ORDERS (META)', 'CPP (META)',
+    'SHOPIFY ROAS (META)', 'TIKTOK SPEND', 'TIKTOK ORDERS', 'TIKTOK CPP', 'SHOPIFY ROAS (TIKTOK)']);
   const snaps = {}, intra = ss_().getSheetByName(APP.T.INTRA);
   if (intra) readRows_(intra, INTRA_HEADERS.length).forEach(x => {
     if (asKey_(x[0]) === today) snaps[intraSlot_(x[1]) + '|' + x[2]] = { spend: num_(x[3]), orders: num_(x[4]), revenue: x[6] === '' ? null : num_(x[6]) };
@@ -3664,9 +3707,8 @@ function todaySlots_(g, r, today) {
     g.set(r, c, label, { b: 'bold', al: 'center' });
     ['META', 'TIKTOK'].forEach((p, i) => {
       let s = snaps[slot + '|' + p] || (snaps[slot + '|الإجمالي'] ? { spend: 0, orders: 0, revenue: 0 } : null);
-      const d = p === 'META' && snaps[slot + '|' + APP.DIRECT], at = c + 1 + i * 4;
+      const at = c + 1 + i * 4;
       if (!s) return;
-      if (d) s = { spend: s.spend, orders: s.orders + d.orders, revenue: s.revenue === null || d.revenue === null ? null : s.revenue + d.revenue };
       g.set(r, at, Math.round(s.spend * 100) / 100, { nf: S.MONEY, al: 'right' });
       g.set(r, at + 1, s.orders, { nf: S.COUNT, al: 'right' });
       g.set(r, at + 2, ratioOrBlank_(s.spend, s.orders, 2), { nf: S.MONEY, al: 'right' });
@@ -4047,13 +4089,13 @@ function writeTopTab_() {
       if (!seen.has(n)) { ordersWith[n] = (ordersWith[n] || 0) + 1; seen.add(n); }
     });
   });
-  // Spend (every platform) and ad orders (Meta, TikTok and DIRECT, like the product table in Today) per product.
+  // Spend (every platform) and ad orders (Meta and TikTok, with the COD form's traces; DIRECT isn't an ad) per product.
   const ad = {};
   dailyRows_().forEach(r => {
     if (r[0] < p.from || r[0] > p.to) return;
     const t = ad[r[2]] = ad[r[2]] || { spend: 0, orders: 0, revenue: 0 };
     if (r[1] === 'META' || r[1] === 'TIKTOK') t.spend += num_(r[3]);
-    if (r[1] === 'META' || r[1] === 'TIKTOK' || r[1] === APP.DIRECT) { t.orders += num_(r[8]); t.revenue += num_(r[10]); }
+    if (r[1] === 'META' || r[1] === 'TIKTOK') { t.orders += num_(r[8]); t.revenue += num_(r[10]); }
   });
   // The product's share of catalog ads (الكتالوج tab): not in its ROAS, but a product shown there isn't "without ads".
   const cat = {};
@@ -4088,7 +4130,7 @@ function writeTopTab_() {
   const at = writeSideBlocks_(sh, 5, [
     { title: '1) الأكثر مبيعًا' + period + ' — قطع اتباعت في أوردرات مااتلغتش ولا رجعت', rows: best,
       headers: ['#', 'المنتج', 'قطع اتباعت', 'أوردرات فيها المنتج (من غير الملغي والمرتجع)', 'الستوك', 'الستوك يكفي كام يوم', 'إعلانات Meta شغالة'] },
-    { title: '2) الأعلى Shopify ROAS' + period + ' — مبيعات أوردرات إعلانات المنتج (و DIRECT) ÷ الصرف عليه، للي اتصرف عليه ' + TOP.MIN_SPEND + ' أو أكتر', rows: roas,
+    { title: '2) الأعلى Shopify ROAS' + period + ' — مبيعات أوردرات إعلانات المنتج ÷ الصرف عليه، للي اتصرف عليه ' + TOP.MIN_SPEND + ' أو أكتر', rows: roas,
       headers: ['#', 'المنتج', 'الصرف', 'أوردرات الإعلانات بس', 'مبيعات الإعلانات', 'Shopify ROAS', 'CPP', 'الستوك'] },
     { title: '3) أعلى ستوك — الستوك دلوقتي، والمبيعات في الفترة', rows: most,
       headers: ['#', 'المنتج', 'الستوك', 'قطع اتباعت', 'الستوك يكفي كام يوم', 'آخر مرة اتباع'] },
@@ -4597,7 +4639,9 @@ const CLOSING = {
       ['SPEND', t => round2_(t.msgSpend), '#,##0'], ['ORDERS', t => t.msgOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.msgSales, t.msgSpend, 2), '0.00"x"']]],
     ['TIKTOK', '#111111', [
       ['SPEND', t => round2_(t.ttSpend), '#,##0'], ['ORDERS', t => t.ttOrders, '#,##0'], ['ROAS', t => ratioOrBlank_(t.ttSales, t.ttSpend, 2), '0.00"x"']]],
-    ['ORGANIC', '#15803d', [['ORDERS', t => t.orgOrders, '#,##0']]]
+    ['ORGANIC', '#15803d', [['ORDERS', t => t.orgOrders, '#,##0']]],
+    // From 1.117.0: orders with no trace of an ad (DIRECT) apart, not in META.
+    ['DIRECT (NO TRACE)', '#6b7280', [['ORDERS', t => t.dirOrders, '#,##0']]]
   ]
 };
 /* The days old enough for ACTUAL ROAS and CPO (closing.mature_days, 7 by default), and the newest such day (never after the statuses). */
@@ -4610,7 +4654,7 @@ function closingSideCols_() { return [].concat.apply([], CLOSING.SIDE.map(s => s
 function closingWidth_() { return 1 + CLOSING.COLS.length + 1 + closingSideCols_().length; }
 /* Where a store order counts in ROAS BREAKDOWN. */
 function closingChannel_(platform) {
-  return platform === 'META' || platform === APP.DIRECT ? 'meta' : platform === 'TIKTOK' ? 'tt' : platform === APP.MANUAL ? 'msg' : 'org';
+  return platform === 'META' ? 'meta' : platform === 'TIKTOK' ? 'tt' : platform === APP.MANUAL ? 'msg' : platform === APP.DIRECT ? 'dir' : 'org';
 }
 
 function closingDays_(month) { const p = month.split('-').map(Number); return new Date(Date.UTC(p[0], p[1], 0)).getUTCDate(); }
@@ -4624,7 +4668,7 @@ function closingArchiveName_(month) { return closingMonthName_(month) + CLOSING.
 function closingZero_() {
   return { spend: 0, knownSpend: 0, orders: 0, knownOrders: 0, sales: 0, gross: 0, grossN: 0, net: 0, netN: 0, shop: 0, shopN: 0, shopMiss: 0, units: 0, cancelled: 0, confirmed: 0, returned: 0,
     shipping: 0, delivered: 0, revenue: 0, cross: 0, known: false, matureSpend: 0, matureRevenue: 0, matureDelivered: 0,
-    metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0,
+    metaSpend: 0, metaOrders: 0, metaSales: 0, ttSpend: 0, ttOrders: 0, ttSales: 0, msgSpend: 0, msgOrders: 0, msgSales: 0, orgOrders: 0, orgSales: 0, dirOrders: 0, dirSales: 0,
     profit: 0, profitN: 0, fixed: 0 };
 }
 function closingAdd_(into, x) { Object.keys(into).forEach(k => { if (k === 'known') into.known = into.known || x.known; else into[k] += x[k]; }); return into; }
@@ -6150,7 +6194,10 @@ const SHOP_ORDERS = {
   SINCE: 'SHOP_ORDERS_SINCE', READY: 'SHOP_ORDERS_READY', AT: 'SHOP_ORDERS_AT', NO_ADDR: 'SHOP_ORDERS_NO_ADDR',
   HEADERS: ['Order ID', 'Created At', 'Total Price', 'Products', 'UTM Source', 'UTM Campaign', 'UTM Content', 'UTM ID', 'UTM Term',
     'Attr UTM Source', 'Attr UTM Campaign', 'Attr UTM Content', 'Attr UTM ID', 'Attr UTM Term', 'Order Referrer', 'Source Name', 'City', 'Gross Sales', 'Net Sales',
-    'Variants', 'Bundles'],
+    'Variants', 'Bundles', 'Journey'],
+  // Journey (shopJourneyText_): the COD form's visit signals, for the order's source (platformOf_). Orders read before the
+  // column: their attributes are read again (fillOrderJourney_), the last 59 days (older: "-").
+  JOURNEY_QUERY: 'query($ids:[ID!]!){nodes(ids:$ids){... on Order{id customAttributes{key value}}}}',
   // Gross sales of an order as it stands after its edits: its products at their price before any discount, no shipping, from
   // the order's sales agreements of reason ORDER (as it was made) and ORDER_EDIT (a piece added counts, a piece taken off or
   // swapped comes off). Refunds, returns and cancellations (reason REFUND / RETURN) don't change it: they are in the status
@@ -6185,8 +6232,7 @@ function appOrdersReady_() {
 
 /* A row of the tab from one Shopify order. province = the shipping address's governorate (else the COD form's). */
 function shopOrderRow_(o, province) {
-  const attr = {};
-  (o.customAttributes || []).forEach(a => { attr[String(a.key || '').trim().toLowerCase()] = String(a.value === null || a.value === undefined ? '' : a.value).trim(); });
+  const attr = shopAttrs_(o.customAttributes);
   const visit = (o.customerJourneySummary || {}).lastVisit || {}, u = visit.utmParameters || {};
   const gov = Object.keys(attr).find(k => /محافظ|province|governorate/.test(k));
   const lines = shopOrderItems_(o), items = shopOrderItemsText_(o, lines);
@@ -6194,7 +6240,32 @@ function shopOrderRow_(o, province) {
     u.source || '', u.campaign || '', u.content || '', '', u.term || '',
     attr.utm_source || '', attr.utm_campaign || '', attr.utm_content || '', attr.utm_id || '', attr.utm_term || '',
     attr['order referrer'] || visit.referrerUrl || '', o.sourceName || '', province || (gov ? attr[gov] : ''), '', '', shopOrderVariantsText_(o, lines),
-    shopOrderBundlesText_(o, lines)];
+    shopOrderBundlesText_(o, lines), shopJourneyText_(attr)];
+}
+function shopAttrs_(list) {
+  const attr = {};
+  (list || []).forEach(a => { attr[String(a.key || '').trim().toLowerCase()] = String(a.value === null || a.value === undefined ? '' : a.value).trim(); });
+  return attr;
+}
+
+/*
+ * The COD form's visit signals (order attributes), short, with no customer data: "ua=FB;fbc=1;src=www.google.com;camp=120…".
+ *  - ua: where the order was placed: FB / IG (inside the Facebook or Instagram app), TT (inside TikTok), GSA (the Google
+ *    app), web (a normal browser). From user_agent.
+ *  - fbc: the visitor came from a Facebook link before (the _fbc cookie), at any time.
+ *  - src: journey_first_source and journey_last_source (a site, or a campaign's name / ID); camp: journey_first_campaign
+ *    and journey_internal. "-" = no signal at all (read: not asked again).
+ */
+function shopJourneyText_(attr) {
+  const clean = v => String(v || '').replace(/[;=\n\r]+/g, ' ').trim().slice(0, 120), out = [];
+  const ua = String(attr.user_agent || attr['user agent'] || '');
+  const app = /FBAN|FBAV|FB_IAB|FBIOS|FB4A|FBSV/i.test(ua) ? 'FB' : /Instagram/i.test(ua) ? 'IG'
+    : /Bytedance|musical_ly|TikTok|ultralite|trill/i.test(ua) ? 'TT' : /\bGSA\//.test(ua) ? 'GSA' : ua ? 'web' : '';
+  if (app) out.push('ua=' + app);
+  if (attr.fbc || attr._fbc) out.push('fbc=1');
+  ['journey_first_source', 'journey_last_source'].forEach(k => { if (clean(attr[k])) out.push('src=' + clean(attr[k])); });
+  ['journey_first_campaign', 'journey_internal'].forEach(k => { if (clean(attr[k])) out.push('camp=' + clean(attr[k])); });
+  return out.length ? out.join(';') : '-';
 }
 
 /*
@@ -6643,6 +6714,42 @@ function fillOrderBundles_() {
     } catch (e) { setStatus_('SHOP_BUNDLES', '✗ لينك الباندل: ' + errText_(e)); }
   }
   if (n) setStatus_('SHOP_BUNDLES', '✓ ' + n + ' أوردر' + (need.length > n ? '، والباقي في التحديث الجاي' : ''));
+  return n;
+}
+
+/*
+ * EXT.live: the Journey column of orders read before it (empty), newest first, up to 500 a run, 50 a call. Shopify shows
+ * the last 59 days only: older orders get "-". Once some are written, Orders Raw is read again in full (their source may change).
+ */
+function fillOrderJourney_() {
+  const sh = ss_().getSheetByName(SHOP_ORDERS.TAB);
+  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !sh || sh.getLastRow() < 2) return 0;
+  const J = SHOP_ORDERS.HEADERS.indexOf('Journey') + 1, L = sh.getLastRow();
+  if (sh.getMaxColumns() < J) sh.insertColumnsAfter(sh.getMaxColumns(), J - sh.getMaxColumns());
+  if (String(sh.getRange(1, J).getValue()) !== 'Journey') sh.getRange(1, J).setValue('Journey');
+  const cut = new Date(Date.now() - 59 * 86400000).toISOString();
+  const ids = sh.getRange(2, 1, L - 1, 2).getValues(), col = sh.getRange(2, J, L - 1, 1).getValues(), need = [], got = {};
+  for (let i = ids.length - 1; i >= 0 && need.length < 500; i--) {
+    if (col[i][0] !== '' || !ids[i][0]) continue;
+    if (String(ids[i][1]) < cut) got[String(ids[i][0])] = '-'; else need.push(String(ids[i][0]));
+  }
+  try {
+    for (let i = 0; i < need.length && timeLeft_(); i += 50) {
+      const chunk = need.slice(i, i + 50), nodes = shopifyGql_(SHOP_ORDERS.JOURNEY_QUERY, { ids: chunk }).nodes || [];
+      chunk.forEach((id, n) => { const o = nodes[n]; got[id] = o ? shopJourneyText_(shopAttrs_(o.customAttributes)) : '-'; });
+    }
+  } catch (e) { setStatus_('SHOP_JOURNEY', '✗ ' + errText_(e)); }
+  const n = Object.keys(got).length;
+  if (!n) return 0;
+  withLock_(() => {
+    const now = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues(), out = sh.getRange(2, J, now.length, 1).getValues();
+    now.forEach((r, i) => { const t = got[String(r[0])]; if (t !== undefined && out[i][0] === '') out[i][0] = t; });
+    sh.getRange(2, J, out.length, 1).setNumberFormat('@').setValues(out);
+    dropRaw_(SHOP_ORDERS.TAB);
+    PropertiesService.getDocumentProperties().deleteProperty('ORDERS_SRC'); // Orders Raw read again in full: the new sources
+  });
+  const left = col.filter(r => r[0] === '').length - n;
+  setStatus_('SHOP_JOURNEY', '✓ مصدر ' + n + ' أوردر من الفورم' + (left > 0 ? '، والباقي (' + left + ') في التحديث الجاي' : ''));
   return n;
 }
 
@@ -7776,7 +7883,7 @@ const MCP = {
   GOOD_PERIOD: 'آخر 14 يوم', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
   PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000,
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
-    '+ تقديري (من غير مصدر)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
+    '+ تقديري (من جوه التطبيق)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
   BE_BG: '#ea9999', // تعادل ROAS و تعادل CPP: أحمر في كل صفوف الجدول
   TOGGLE_COL: 4, NAME_COL: 5, BUDGET_COL: 7, METRIC_COL: 26, TASK_COL: 29, ID_COL: 30,
@@ -8091,7 +8198,7 @@ function mcLifeGood_(camps, prods) {
  * 3 days against the 7 and the 14. Then Meta: the campaigns running now, the worst first, each with its ad sets and ads under
  * a +; under them the stopped ones that were good (the last 7 or 14 days, or their whole life), to bring back. Then TikTok
  * the same way. Every number of a row is for the period: spend, the platform's orders, Shopify's by UTM and the estimate
- * from DIRECT, the duplication, Shopify ROAS, AOV, conversion (Shopify orders ÷ link clicks), cost per content view, CPM,
+ * (orders with a trace of a Meta ad and no ad known: ordered inside the app), the duplication, Shopify ROAS, AOV, conversion (Shopify orders ÷ link clicks), cost per content view, CPM,
  * CTR, Hook rate and frequency (cost per content view, Hook rate and frequency read from Meta for every period, mcRefreshPeriods_).
  * المؤشر (a small colored circle), the metric that dropped, the reason and what to do are the decision of the 3 days
  * against the 7 and 14 before them (mcJudge_). Every period's numbers go to a hidden cache tab too, for B2 (mcApplyPeriod_).
@@ -8299,7 +8406,7 @@ function writeMetaCamps_() {
     else num(12, '', '@');
     // The break-even (mcShownTarget_), after the fixed costs (13 to 16; the notes on 14 and 16: the same before them and
     // how, short), and what the period left after the ads: كسبان / خسران before the fixed costs (17), after them (18).
-    // كسبان = what the period's orders leave − the spend (with the tax, if any): the UTM ones and the estimate (DIRECT, its
+    // كسبان = what the period's orders leave − the spend (with the tax, if any): the UTM ones and the estimate (ordered inside the app, its
     // share), each order by where it stands now (econLeft_: delivered, returned, cancelled, open at the row's rates), its own
     // value and goods (an order without them: the row's break-even); after the fixed costs, − their share of them
     // (econFixLeft_). A break-even with no order value to go by (be.roas typed by hand, no orders) has no تعادل CPP and no
@@ -8320,7 +8427,7 @@ function writeMetaCamps_() {
     const lines = [];
     if (pf && N > 0) lines.push('كسبان / خسران = كل أوردر بحالته دلوقتي − الصرف' + (econFixPct_() > 0 ? '، قبل المصاريف الثابتة' : ''), N + ' أوردر UTM: ' + s.stD + ' اتسلّم، ' + s.stR + ' رجع، ' +
       s.stC + ' اتلغى، ' + s.stO + ' لسه مفتوح');
-    if (pf && pf.dirAll >= 0.05) lines.push('فيه التقديري: ' + Math.round(pf.dirAll * 10) / 10 + ' أوردر من غير مصدر بيسيبوا ' + econF_(pf.dirPre) + ' (بنصيب الصف منهم)',
+    if (pf && pf.dirAll >= 0.05) lines.push('فيه التقديري: ' + Math.round(pf.dirAll * 10) / 10 + ' أوردر من جوه التطبيق من غير إعلان معروف بيسيبوا ' + econF_(pf.dirPre) + ' (بنصيب الصف منهم)',
       'من غير التقديري: ' + econF_(profit - pf.dirPre));
     // In profit only thanks to the estimate (its UTM orders alone lose): orange, and the note says so. On the be.min_roas
     // floor the row can leave money and still be under the ROAS you want: orange too.
@@ -8353,7 +8460,7 @@ function writeMetaCamps_() {
   const paint = (pi, put, note) => {
     const per = pers[pi], pd = pdataOf(pi), ew = econWindows_(), fixPct = econFixPct_();
     put(2, 5, (per.from === per.to ? per.from : 'من ' + per.from + ' لـ ' + per.to) + (per.to === todayKey_() ? ' (لحد دلوقتي)' : ''), { fc: '#374151' });
-    put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = أوردرات DIRECT (من غير مصدر) متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. ' +
+    put(3, 1, (warn ? warn + ' ' : '') + 'الصرف وأوردرات المنصة والكليكات من الشيت، وأوردرات شوبيفاي بالـ UTM (أوردر الإعلان، وإلا الأد سيت، وإلا الكامبين)، و "تقديري" = الأوردرات اللي اتطلبت من جوه تطبيق فيسبوك أو إنستجرام ومن غير إعلان معروف، متوزعة على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم بنسبة صرفها. أوردرات DIRECT اللي مالهاش أي أثر لإعلان مش داخلة هنا خالص. ' +
       'الدوبليكيشن = (أوردرات المنصة − شوبيفاي بالتقديري) ÷ أوردرات المنصة: 100 في المنصة و 80 في شوبيفاي = 20%، ودوبليكيشن كل الحسابات من غير حساب المسجات. Shopify ROAS و AOV والتحويل بأوردرات الـ UTM. ' +
       'تعادل ROAS و تعادل CPP ثابتين: مابيتغيروش مع الفترة اللي في B2، بيتحسبوا مرة في اليوم بطريقة شيت الحدود من أوردرات الشهر اللي فات اللي حالتها بانت (' + econSpan_(ew.M.from, ew.M.to) + '): أوردرات الكامبين نفسها لو ' + ECON.REF_MIN + ' أو أكتر، وإلا أوردرات حساب الإعلان، وإلا المتجر كله، والأد سيتس والإعلانات زي الكامبين بتاعتهم. ' +
       'التعادل للمتسلّم = متوسط الأوردر المتسلّم − البضاعة − شحن بوسطة − التغليف (' + packPiece_() + ' للأوردر المتسلّم) − نصيبه من المرتجع (اللي رجع ÷ اللي اتسلّم × رسوم الرجوع)' +
@@ -8809,16 +8916,18 @@ function tiktokConnect() {
 /*
  * Duplication: the orders each platform says it brought (Meta pixel purchases, TikTok complete payments: Ads Raw)
  * against the store orders Shopify has for it, in a period (drawn in Meta Campaigns since 1.85; the tab of its own is gone).
- *  - Shopify for Meta = META TOTAL in Today: our Meta ads' orders by UTM + DIRECT (orders with no source, most likely ads).
- *    MANUAL (draft), BIO (link in bio) and GOOGLE (Google search), both sure organic, and the outside account's orders aren't in it. TikTok = TIKTOK TOTAL.
+ *  - Shopify for Meta = META TOTAL in Today: our Meta ads' orders by UTM, and the ones with a trace of a Meta ad in the COD
+ *    form (journeyPlatform_). DIRECT (no trace of an ad, from 1.117.0), MANUAL (draft), BIO (link in bio) and GOOGLE (Google /
+ *    ChatGPT), and the outside account's orders aren't in it. TikTok = TIKTOK TOTAL.
  *  - One table per platform: a summary line, then the campaigns running now (Meta: an ACTIVE ad now; TikTok: spent today
  *    or yesterday) with a + to open their ad sets and a + on each ad set to open its ads (like Meta Campaigns), then the
  *    stopped campaigns that had spend or orders in the period under one + of their own.
  *  - A row: spend, the platform's orders, Shopify orders by UTM (exact: the order's ad, else its ad set (utm_term), else
- *    its campaign (utm_id, else the campaign's name in the UTM)), DIRECT orders shared out (an estimate), the Shopify total,
+ *    its campaign (utm_id or the journey's campaign ID, else the campaign's name in the UTM)), the orders with a trace and no
+ *    ad / ad set / campaign of ours known shared out (an estimate: ordered inside the Facebook / Instagram app), the Shopify total,
  *    the gap (platform − Shopify) and the duplication = gap ÷ the platform's orders (dupRate_). The order's ad is Orders Raw's Ad ID, else an ad ID
  *    in utm_content.
- *  - DIRECT, estimate: each order goes to the Meta ads that spent on its product that day, by their spend; when none did,
+ *  - The estimate: each such order goes to the Meta ads that spent on its product that day, by their spend; when none did,
  *    to every Meta ad that spent that day; when no Meta ad spent that day, it stays in a row of its own.
  * What's open stays open when the tab is drawn again. Everything is read from the sheet's own tabs: nothing from Meta here.
  */
@@ -8896,11 +9005,12 @@ function dupData_(from, to) {
     recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
       const d = asKey_(o[2]), p = o[3];
       if (!d || d < from || d > to) return;
-      if (p === APP.DIRECT) { directs.push({ d: d, product: String(o[5] || ''), x: eok ? econOrder_(o) : null }); return; }
       if (!P[p] || (p === 'META' && outsideMeta_(o, known))) return;
       const k = p + '|', u = String(o[13] || '').trim(), a = String(o[14] || '') || (adRow.has(k + u) ? u : ''), s = String(o[17] || ''), c = String(o[16] || '');
       const byName = P[p].byName.get(norm_(o[12])) || P[p].byName.get(norm_(o[11]));
       const n = a && adRow.has(k + a) ? ad(p, a) : s && setRow.has(k + s) ? set(p, s) : c && campRow.has(k + c) ? camp(p, c) : byName ? camp(p, byName) : null;
+      // A trace of a Meta ad in the COD form with no ad of ours known (ordered inside the app): the estimate.
+      if (!n && p === 'META' && metaTrace_(o)) { directs.push({ d: d, product: String(o[5] || ''), x: eok ? econOrder_(o) : null }); return; }
       if (!n) { P[p].utmLost++; return; }
       n.t.utm++; n.t.rev += num_(o[7]);
       const x = eok ? econOrder_(o) : null;
@@ -9167,7 +9277,7 @@ function anaFacts_(today, since) {
     if (d >= d30) { const g = govOf_(o) || GOV.UNKNOWN, t = F.gov[g] = F.gov[g] || anaZero_(); t.orders++; status(t, st); }
     if (d >= d8) {
       const hm = String(sortKey_(o[1])).match(/(\d{1,2}):(\d{2})/);
-      if (hm) F.times.push({ d: d, h: Number(hm[1]) + Number(hm[2]) / 60, plat: o[3] === 'TIKTOK' ? 'TIKTOK' : o[3] === 'META' || o[3] === APP.DIRECT ? 'META' : '',
+      if (hm) F.times.push({ d: d, h: Number(hm[1]) + Number(hm[2]) / 60, plat: o[3] === 'TIKTOK' ? 'TIKTOK' : o[3] === 'META' ? 'META' : '',
         camp: camp, total: total });
     }
     if (d >= d14 && o[14] && catAds.has(o[3] + '|' + String(o[14]))) {
@@ -9303,7 +9413,7 @@ function anaCampSnaps_(from) {
 /*
  * Each window of a day: {from, to, META: {spend, orders, revenue}, TIKTOK: …} or null when a snapshot is missing. Spend =
  * the platform's spend at the window's end − at its start (midnight = 0); orders and sales = the store orders made in it
- * (Meta = Meta ads + DIRECT, like Today's 3-hour check).
+ * (Meta = Meta ads and the COD form's traces, like Today's 3-hour check; DIRECT isn't in it).
  */
 function anaWindows_(F, S, d) {
   const list = [], byDay = S.snaps[d] || {};
@@ -10490,7 +10600,7 @@ function anaDrawAnalysis_(sh, F, P, M, ctx, errors) {
   if (biz) { lineR('الإلغاء (7 أيام)', biz.ca, biz.cb, false, ANA.PCT); lineR('المرتجع (7 أيام)', biz.ra, biz.rb, false, ANA.PCT); }
   if (mon) { lineR('الإلغاء (الشهر قدام اللي فات)', mon.ca, mon.cb, false, ANA.PCT); lineR('المرتجع (الشهر قدام اللي فات)', mon.ra, mon.rb, false, ANA.PCT); }
   // 5) Today's 3-hour windows.
-  b = box(r, 7, 'الـ 3 ساعات النهارده (Meta + DIRECT)', ['الوقت', 'الصرف', 'ROAS', 'المعتاد']);
+  b = box(r, 7, 'الـ 3 ساعات النهارده (Meta)', ['الوقت', 'الصرف', 'ROAS', 'المعتاد']);
   const wins = (P.win && P.win.rows || []).filter(x => !x.n);
   if (!wins.length) { g.set(b, 7, 'لسه مفيش لقطات النهارده', { fc: ANA.GREY }); g.merge(b, 7, 1, 4); b++; }
   wins.forEach(x => {
@@ -10729,7 +10839,7 @@ function anaDrawRoas_(g, r, F, part, ctx) {
 
 function anaDrawWindows_(g, r, F, part) {
   const R = ANA.R;
-  r = anaHead_(g, r, '⏱ كل 3 ساعات (النهارده وإمبارح)', ['الوقت', 'صرف Meta', 'أوردرات (Meta + DIRECT)', 'Shopify ROAS', 'المعتاد (7 أيام)', 'أكتر كامبينات صرفت في الوقت ده', 'صرف TikTok', 'أوردرات TikTok', 'ROAS TikTok'],
+  r = anaHead_(g, r, '⏱ كل 3 ساعات (النهارده وإمبارح)', ['الوقت', 'صرف Meta', 'أوردرات Meta', 'Shopify ROAS', 'المعتاد (7 أيام)', 'أكتر كامبينات صرفت في الوقت ده', 'صرف TikTok', 'أوردرات TikTok', 'ROAS TikTok'],
     'كل 3 ساعات لوحدها (مش من أول اليوم)، قدام نفس الوقت في الـ 7 أيام اللي قبل إمبارح، والكامبينات اللي صرفت أكتر فيها.');
   const rows = part && part.rows || [];
   if (!rows.length) return anaEmpty_(g, r, 'مفيش لقطات لسه (بتتاخد كل 3 ساعات في Today)');
@@ -12576,7 +12686,7 @@ const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
-  live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
+  live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => fillOrderJourney_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
     () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
   today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
   menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],

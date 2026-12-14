@@ -5,8 +5,10 @@
  * shopify_app (the app only), csv_tab (a tab in this file), none.
  * An API source (e.g. TakeTheme) is a separate adapter written per business: it must
  * return the same row shape as readOrderSource_().
- * Platform: BIO (link in bio, sure organic) > UTM evidence > referrer (Facebook / Instagram / TikTok) > GOOGLE (Google referrer,
- * sure organic) > DIRECT (referrer "Direct", or a store order with neither)
+ * Platform: BIO (link in bio, sure organic) > UTM evidence > referrer (Facebook / Instagram / TikTok) > the COD form's journey
+ * (a campaign in it, or ordered inside the Facebook / Instagram / TikTok app: journeyPlatform_) > GOOGLE (Google or ChatGPT,
+ * sure organic) > DIRECT (no trace of an ad: referrer "Direct", or a store order with neither; came from Facebook before but
+ * ordered later from a browser counts here too)
  * > MANUAL (draft order typed in the admin) > UNKNOWN (no source data at all). Never guessed.
  */
 const ORDERS_HEADERS = ['Order ID', 'Created at', 'Date', 'Platform', 'Signal', 'Product', 'Products raw', 'Total',
@@ -27,7 +29,8 @@ const COL_ALTS = {
   source_name: ['Source Name'],
   // utm_id = campaign ID, utm_term = ad set ID: they stay the same when a campaign or ad is renamed (names in UTMs don't).
   utm_id: ['UTM ID', 'utm_id'], utm_term: ['UTM Term', 'utm_term'], attr_utm_id: ['Attr UTM ID'], attr_utm_term: ['Attr UTM Term'],
-  metadata: ['Order Metadata'], status: ['Status', 'Financial Status', 'Cancelled At']
+  metadata: ['Order Metadata'], status: ['Status', 'Financial Status', 'Cancelled At'],
+  journey: ['Journey'] // the COD form's visit signals (32_shopify_orders.gs, shopJourneyText_)
 };
 
 /* Shopify Flow writes "(blank)" for an empty value. */
@@ -116,7 +119,7 @@ function parseOrderDate_(v, fmt, tz) {
  * and no Meta / TikTok word (utm_source=chatgpt.com) says nothing about an ad, so the referrer and source decide.
  * A Google referrer (www.google.com, the form's word "Google") with no ad UTM is a search visit: GOOGLE, sure organic.
  */
-function platformOf_(utms, referrer, sourceName) {
+function platformOf_(utms, referrer, sourceName, journey) {
   if (utms.some(u => /link.?in.?bio/i.test(String(u || '')))) return { p: APP.BIO, s: 'link_in_bio' };
   const text = norm_(utms.filter(Boolean).join(' ')), tk = cfgList_('attribution.tiktok_markers').map(norm_),
     me = cfgList_('attribution.meta_markers').map(norm_);
@@ -129,12 +132,42 @@ function platformOf_(utms, referrer, sourceName) {
   if (isMe) return { p: 'META', s: 'utm' };
   if (text && String(utms[1] || '').trim()) return { p: cfgStr_('attribution.other_utm_platform') === 'UNKNOWN' ? APP.UNKNOWN_PLATFORM : 'META', s: 'utm_convention' };
   if (refP) return { p: refP, s: 'referrer' };
+  const j = journeyPlatform_(journey, tk);
+  if (j.p) return j.camp ? { p: j.p, s: j.s, camp: j.camp } : { p: j.p, s: j.s };
   if (/\bgoogle\b/.test(ref) || /^google$/i.test(String(utms[0] || '').trim())) return { p: APP.GOOGLE, s: 'google' };
+  if (j.search || /chatgpt|openai|perplexity|gemini\.google/i.test(String(utms[0] || ''))) return { p: APP.GOOGLE, s: 'search_ai' };
   const source = String(sourceName || '').toLowerCase();
-  if (/^direct/.test(ref)) return { p: APP.DIRECT, s: 'referrer' };
+  if (/^direct/.test(ref)) return { p: APP.DIRECT, s: j.fb ? 'fb_before' : 'referrer' };
   if (/draft/.test(source)) return { p: APP.MANUAL, s: 'draft_order' };
-  if (source) return { p: APP.DIRECT, s: 'no_utm' };
+  if (source) return { p: APP.DIRECT, s: j.fb ? 'fb_before' : 'no_utm' };
   return { p: APP.UNKNOWN_PLATFORM, s: 'none' };
+}
+
+/*
+ * The COD form's journey ("ua=FB;fbc=1;src=…;camp=…", shopJourneyText_) → an ad source, or what it says otherwise:
+ *  - A campaign in it (journey_first_campaign / journey_internal, or a source that is a campaign's name or ID, not a site):
+ *    the ad (META, or TIKTOK when the campaign has a TikTok word), s journey_campaign; camp = its campaign ID when it is one.
+ *  - Ordered inside the Facebook / Instagram app (ua FB / IG): META, s in_app; inside TikTok: TIKTOK, s in_app.
+ *  - search: came from Google or ChatGPT (or ordered inside the Google app): organic. fb: came from a Facebook link before
+ *    (the _fbc cookie, or a Facebook site in the journey) but ordered later from a browser: weak, stays DIRECT.
+ */
+function journeyPlatform_(journey, tkMarkers) {
+  const out = { p: '', s: '', search: false, fb: false }, j = String(journey || '');
+  if (!j || j === '-') return out;
+  const vals = k => j.split(';').filter(x => x.indexOf(k + '=') === 0).map(x => x.slice(k.length + 1).trim()).filter(Boolean);
+  const ua = vals('ua')[0] || '', srcs = vals('src'), camps = vals('camp');
+  const site = v => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v) || /^(facebook|instagram|fbclid|google|chatgpt|direct|whatsapp|tiktok)$/i.test(v);
+  const campaign = camps.concat(srcs.filter(v => !site(v)));
+  if (campaign.length) {
+    const text = norm_(campaign.join(' ')), isTk = (tkMarkers || []).some(t => hasToken_(text, t)) || /tiktok/i.test(campaign.join(' '));
+    const id = (campaign.join(' ').match(/\d{15,}/) || [])[0] || '';
+    return Object.assign(out, { p: isTk ? 'TIKTOK' : 'META', s: 'journey_campaign', camp: isTk ? '' : id });
+  }
+  if (ua === 'FB' || ua === 'IG') return Object.assign(out, { p: 'META', s: 'in_app' });
+  if (ua === 'TT') return Object.assign(out, { p: 'TIKTOK', s: 'in_app' });
+  out.search = ua === 'GSA' || srcs.some(v => /google|chatgpt|openai|perplexity|bing\./i.test(v));
+  out.fb = vals('fbc').length > 0 || srcs.some(v => /facebook|instagram|fbclid|^fb\.|messenger/i.test(v));
+  return out;
 }
 
 function productOfOrder_(raw) {
@@ -168,7 +201,7 @@ function readOrderSource_(full) {
   try { st = JSON.parse(PropertiesService.getDocumentProperties().getProperty('ORDERS_SRC') || 'null'); } catch (e) { st = null; }
   // A new ORDER_PATCH / archive, or new platform rules (bio1: link in bio became BIO, google1: Google referrer became GOOGLE)
   // = read everything once, so old rows get it.
-  const patch = ORDER_PATCH_DATA.length + ':' + ORDER_ARCHIVE_DATA.length + ':bio1:google1';
+  const patch = ORDER_PATCH_DATA.length + ':' + ORDER_ARCHIVE_DATA.length + ':bio1:google1:journey1';
   if (!st || st.id !== src.id || st.head !== head.join('|') || !st.fmt || L < st.rows || st.patch !== patch) full = true;
   const from = full ? 2 : Math.max(2, Math.min(st.rows + 1, L - ORDERS.OVERLAP + 1));
   const rows = src.sheet.getRange(from, 1, L - from + 1, W).getValues(), fmt = full ? detectDateFormat_(rows, c.date) : st.fmt;
@@ -215,7 +248,7 @@ function readOrderSource_(full) {
       ids.forEach((u, i) => { if (!o.ids[i] && u) o.ids[i] = u; });
       return;
     }
-    byId.set(id, { id: id, dt: dt, utms: utms, ids: ids, referrer: referrer, source: String(get(r, 'source_name') || ''), total: total, raw: String(get(r, 'product') || ''),
+    byId.set(id, { id: id, dt: dt, utms: utms, ids: ids, referrer: referrer, source: String(get(r, 'source_name') || ''), journey: String(get(r, 'journey') || ''), total: total, raw: String(get(r, 'product') || ''),
       city: String(get(r, 'city') || '').trim(), phone: phone10_(get(r, 'phone')), alt: phone10_(get(r, 'alt_phone')),
       cancelled: cancelWords.some(w => w && hasToken_(norm_(get(r, 'status')), w)) });
   });
@@ -223,7 +256,9 @@ function readOrderSource_(full) {
   // Orders from before the Flow sheet (18_orders_archive.gs): fixed, written on a full read; a Flow row of the same order wins.
   if (full) archiveOrders_().forEach(a => { if (!byId.has(a.id)) byId.set(a.id, Object.assign({ city: '', phone: '', alt: '' }, a)); });
   const out = Array.from(byId.values()).map(o => {
-    const pl = platformOf_(o.utms, o.referrer, o.source);
+    const pl = platformOf_(o.utms, o.referrer, o.source, o.journey);
+    // A campaign ID in the journey: the order's campaign (Campaign ID column), when its UTMs have none.
+    if (pl.camp && !o.ids[0]) o.ids[0] = pl.camp;
     const adId = (o.utms.join(' ').match(/\d{10,}/g) || []).find(x => adIds.has(x)) || byName.get(norm_(o.utms[0]) + '|' + norm_(o.utms[1])) ||
       (pl.p === 'META' ? adOfSet(o.ids[1], o.utms[1]) : '') || '';
     return [o.id, Utilities.formatDate(o.dt, tz_(), 'yyyy-MM-dd HH:mm'), dayKey_(o.dt), pl.p, pl.s, productOfOrder_(o.raw),
