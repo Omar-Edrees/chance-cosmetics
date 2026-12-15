@@ -213,14 +213,54 @@ test('تاب الكامبينات: الكامبين الطالعة النهار�
   assert.equal(rows[conv - 1][8], '1');
 });
 
-test('تغيير الفترة بيرسم تاب الكامبينات تاني: امبارح مفيش صرف', () => {
+test('تغيير الفترة بيرسم تاب الكامبينات تاني: امبارح مفيش صرف، فكامبينات الشهر تحت بأرقام الشهر', () => {
   const e = run(base());
   const sh = e.active.getSheetByName('Msg Campaigns');
   sh.getRange(2, 2).setValue('Yesterday');
   e.c.onEdit({ range: sh.getRange(2, 2) });
   const rows = tabRows(e, 'Msg Campaigns', 1);
   assert.equal(rows[1][1], 'Yesterday');
-  assert.ok(rows.some(r => /مفيش كامبين مسجات صرفت/.test(r[1])));
+  assert.ok(!rows.some(r => /TOTAL — 0 campaigns/.test(r[1])), 'مفيش توتال فاضي للفترة');
+  const head = rows.findIndex(r => /صرفت الشهر ده ومصرفتش في Yesterday/.test(r[0]));
+  assert.ok(head > 0, 'عنوان كامبينات الشهر ظاهر');
+  const marsh = rows.findIndex(r => r[1].indexOf('Message camp Marshmallow') === 0);
+  assert.ok(marsh > head);
+  assert.equal(rows[marsh][5], '150', 'صرف الشهر');
+  assert.equal(rows[marsh][8], '1', 'أوردرات الشهر');
+  assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(This month\)/.test(r[1])));
+  assert.equal(rows.findIndex(r => /Old idle/.test(r[1])), -1);
+});
+
+test('كل كامبين صرفت الشهر ده ظاهرة حتى لو الفترة النهارده، وحتى لو Meta مش راجعة بيها في الليستة', () => {
+  const probe = env({}), m0 = probe.c.monthStart_(probe.today);
+  if (m0 === probe.today) return; // أول يوم في الشهر: مفيش يوم قبله في نفس الشهر
+  const b = base();
+  b.ent[A1 + '|campaigns'] = b.ent[A1 + '|campaigns'].concat([{ id: '23861036536370793', name: 'SHEGLAM Pore No More Primer | Testing | Messages', start_time: '2026-11-19T09:00:00+0200', effective_status: 'PAUSED' }]);
+  b.raw = b.raw.concat([{ acc: A1, c: '23861036536370793', s: '23861036536370794', ad: '23861036536370795', spend: 400, msgs: 20, date: m0 },
+    { acc: A1, c: '23861000000000009', s: '23861000000000010', ad: '23861000000000011', spend: 90, msgs: 9, date: m0 }]);
+  const e = run(b);
+  const sh = e.active.getSheetByName('Msg Campaigns');
+  sh.getRange(2, 2).setValue('Today');
+  e.c.onEdit({ range: sh.getRange(2, 2) });
+  const rows = tabRows(e, 'Msg Campaigns', 1);
+  const head = rows.findIndex(r => /صرفت الشهر ده ومصرفتش في Today/.test(r[0]));
+  const pore = rows.findIndex(r => r[1].indexOf('SHEGLAM Pore') === 0), gone = rows.findIndex(r => r[1].indexOf('23861000000000009') === 0);
+  const marsh = rows.findIndex(r => r[1].indexOf('Message camp Marshmallow') === 0);
+  assert.ok(marsh > 0 && marsh < head, 'اللي صرفت النهارده فوق');
+  assert.ok(pore > head, 'الواقفة تحت');
+  assert.equal(rows[pore][5], '400');
+  assert.equal(rows[pore][13], 'PAUSED');
+  assert.ok(gone > head, 'كامبين ليها صرف ومش في ليستة Meta');
+  assert.match(rows[gone][1], /متأرشفة أو ممسوحة/);
+  assert.equal(rows[gone][5], '90');
+  assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(Today\)/.test(r[1])));
+  assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(This month\)/.test(r[1]) && r[5] === '490'));
+  // الشهر ده: كلهم في جدول واحد
+  sh.getRange(2, 2).setValue('This month');
+  e.c.onEdit({ range: sh.getRange(2, 2) });
+  const all = tabRows(e, 'Msg Campaigns', 1);
+  assert.equal(all.findIndex(r => /صرفت الشهر ده ومصرفتش/.test(r[0])), -1);
+  assert.ok(all.some(r => /TOTAL — 4 campaigns {2}\(This month\)/.test(r[1]) && r[5] === '670'));
 });
 
 test('✅ في Order Review بيتحفظ والأوردر بيتنسب للكامبين المقترحة', () => {

@@ -361,4 +361,6 @@ Chance 26 شغال على كامبينات مسجات بس: الأوردرات �
 2. من الشيت: قايمة 💬 Messages Sheet ← 🔑 ربط توكن Meta، وبعدين ⚙️ الإعداد أول مرة.
 3. لينكات شيت المودريتورز وشيت Flow والحسابات في تاب Settings.
 
-التابات: Msg Campaigns، Order Review، Monthly Plan، Msg Analysis، Manual Orders. والتابات المخفية (Meta Raw، Meta Entities، ID Map، Review Log) بيكتبها الكود.
+التابات: Msg Campaigns، Order Review، Monthly Plan، Msg Analysis، Manual Orders.
+
+تاب `Msg Campaigns` (من 1.1.0): كل كامبين مسجات صرفت الشهر ده. اللي صرفت في الفترة اللي في B2 فوق بأرقام الفترة، وتحتهم (لو الفترة مش This month) اللي صرفت الشهر ده بس مصرفتش في الفترة، بأرقام الشهر كله وتوتال لوحدهم. كامبين ليها صرف في Meta Raw ومش راجعة في ليستة Meta (متأرشفة أو ممسوحة) بتظهر برقمها. نسخة الكود مكتوبة جنب Last Update. والتابات المخفية (Meta Raw، Meta Entities، ID Map، Review Log) بيكتبها الكود.
