@@ -244,7 +244,7 @@ function rebuildViews_(opt) {
   const full = opt.full || opt.slow || ADMAP_CHANGED_ || ORDERS_REREAD_;
   time_('Daily Log', () => rebuildDaily_(full ? '' : shiftKey_(todayKey_(), -2)));
   ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false;
-  time_('Today', () => writeToday_());
+  time_('Today', () => writeToday_({ keepTop: !!opt.live }));
   if (opt.quick) return;
   VIEWS_LEFT_ = [];
   writeHealth_();

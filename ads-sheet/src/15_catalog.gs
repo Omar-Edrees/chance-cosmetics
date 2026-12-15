@@ -165,7 +165,8 @@ function writeCatalogTab_() {
   const ordersAll = todayOrders_(month0);
   r = campaignOrders_(g, 1, 'CAMPAIGNS — TODAY | ' + Utilities.formatDate(noon, 'UTC', 'dd-MMM-yyyy'), today, today, ordersAll) + 1;
   campaignOrders_(g, r, 'CAMPAIGNS — THIS MONTH | ' + Utilities.formatDate(noon, 'UTC', 'MMM-yyyy'), month0, today, ordersAll);
-  if (!writeGrid_(sh, g)) return;
+  writeGrid_(sh, g);
+  if (!g.looked) return; // the fixed look: once a day, or when the page moved (1.120.0)
   [[1, 360], [2, 90], [3, 120], [4, 100], [5, 90], [6, 160], [7, 24], [8, 360], [9, 260], [10, 110], [11, 90], [12, 380], [13, 90]]
     .forEach(w => sh.setColumnWidth(w[0], w[1]));
 }

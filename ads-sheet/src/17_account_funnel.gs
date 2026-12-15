@@ -294,7 +294,8 @@ function writeFunnel_(data) {
     Object.keys(allDays).sort().reverse().map(d => ({ date: d, raw: allDays[d] })), '', shop.all, allSpend, true);
   data.accounts.forEach(a => section(a.name, a.months, a.days, a.error, shop.acc[a.id] || {}, shop.spend[a.id] || {}, false, isMsgAccount_(a.id)));
   if (!data.accounts.length) g.set(r, 1, 'مفيش حساب Meta صرف في الفترة دي', { fc: '#6b7280' });
-  if (!writeGrid_(sh, g)) return;
+  writeGrid_(sh, g);
+  if (!g.looked) return; // the fixed look: once a day, or when the page moved (1.120.0)
   sh.setFrozenRows(F.BENCH_ROW);
   sh.setColumnWidth(1, 190); sh.setColumnWidth(2, 95);
   for (let c = 3; c <= W; c++) sh.setColumnWidth(c, c === 3 || c === 7 ? 90 : 78);

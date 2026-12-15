@@ -921,19 +921,19 @@ test('من 3 الفجر لـ 3 العصر الكروت وجدول الحسابا
   assert.deepEqual(['21:59', '22:00', '05:59', '06:00'].map(off), [false, true, true, false], 'بيعدي نص الليل');
   setCfg(e, 'sync.fast_off_hours', '0-0');
   assert.equal(off('10:00'), false, '0-0: كل 5 دقايق طول اليوم');
-  // في الساعات دي التحديث بيقف، و Health بتقول كده
+  // في الساعات دي التحديث بيشتغل كل 15 دقيقة بس (من 1.120.0 هو بس اللي بيرسمهم)، و Health بتقول كده
   const h = Number(c.Utilities.formatDate(new Date(), 'Africa/Cairo', 'H'));
   setCfg(e, 'sync.fast_off_hours', h + '-' + ((h + 1) % 24));
-  e.doc.TODAY_TOP_AT = String(Date.now() - 16 * 60000); // اللي كل 15 دقيقة رسمهم من 16 دقيقة
+  e.doc.TODAY_TOP_AT = String(Date.now() - 10 * 60000); // اترسموا من 10 دقايق
   const n = e.requests.length;
   c.todayTick();
-  assert.match(c.getStatus_('TODAY_FAST'), /⏸ واقف من \d+-\d+ \(الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي/);
+  assert.match(c.getStatus_('TODAY_FAST'), /⏸ من \d+-\d+ بيتحدثوا كل 15 دقيقة بس/);
   assert.equal(e.requests.length, n, 'ماقراش حاجة');
   assert.equal(e.doc.LIVE_AT, undefined);
-  // اللي كل 15 دقيقة مارسمهمش من 20 دقيقة (وقع أو اتأجل): التحديث ده بيرسمهم حتى في الساعات دي
-  e.doc.TODAY_TOP_AT = String(Date.now() - 21 * 60000);
+  // عدّى ربع ساعة: بيرسمهم حتى في الساعات دي
+  e.doc.TODAY_TOP_AT = String(Date.now() - 15 * 60000);
   c.todayTick();
-  assert.match(c.getStatus_('TODAY_FAST'), /✓ \d+ث/, 'رسمهم بداله');
+  assert.match(c.getStatus_('TODAY_FAST'), /✓ \d+ث/, 'رسمهم');
   e.doc.TODAY_TOP_AT = '0';
   setCfg(e, 'sync.fast_off_hours', '0-0');
   c.todayTick();
@@ -981,6 +981,67 @@ test('التحديث مابيكتبش تاني حاجة ماتغيرتش، و To
   assert.equal(v.find(r => r[0] === 'META TOTAL')[2], 650);
   const daily = e.ss.getSheetByName('Daily Log').getDataRange().getValues().slice(1);
   assert.deepEqual(daily.map(r => [r[0], r[3]]), [[today, 650], [d(5), 200], [d(10), 100]]);
+});
+
+test('الرسم (1.120.0): الصفوف اللي اتغيرت بس، والتنسيق كله مرة في اليوم، والتحديث العادي مابيكتبش الكروت وجدول الحسابات', () => {
+  const probe = env(), today = probe.c.todayKey_();
+  const ads = { [A1]: [adRow(today, '111', 600)], [A2]: [adRow(today, '333', 100)] };
+  const e = env({ ads });
+  e.c.setupAll();
+  e.c.liveTick();
+  const tab = e.ss.getSheetByName('Today'), proto = Object.getPrototypeOf(tab.getRange(1, 1)), log = [];
+  const spy = name => { const f = proto[name]; proto[name] = function (x) { if (this.sheet === tab) log.push([name, this.row, this.rows, this.col]); return f.call(this, x); }; return () => { proto[name] = f; }; };
+  const undo = ['setValues', 'setBackgrounds', 'setNumberFormats'].map(spy);
+  try {
+    // 1) صفحة صغيرة على الجنب: الصفوف اللي اتغيرت بس، والتنسيق ماتكتبش تاني
+    const g1 = () => { const g = e.c.todayGrid_(); g.width = 4; for (let r = 1; r <= 30; r++) g.set(r, 1, 'row ' + r, { bg: '#eeeeee' }); return g; };
+    const sh = e.ss.insertSheet('Grid Test'), sp = Object.getPrototypeOf(sh.getRange(1, 1)), w = [];
+    const sv = sp.setValues, sb = sp.setBackgrounds;
+    sp.setValues = function (x) { if (this.sheet === sh) w.push(['v', this.row, this.rows]); return sv.call(this, x); };
+    sp.setBackgrounds = function (x) { if (this.sheet === sh) w.push(['bg', this.row, this.rows]); return sb.call(this, x); };
+    let g = g1();
+    assert.equal(e.c.writeGrid_(sh, g), true);
+    assert.ok(g.looked, 'أول مرة: كله، بالتنسيق');
+    w.length = 0; g = g1();
+    assert.equal(e.c.writeGrid_(sh, g), false, 'مفيش حاجة اتغيرت: مفيش كتابة');
+    assert.deepEqual(w, []);
+    g = g1(); g.set(12, 2, 650);
+    w.length = 0;
+    assert.equal(e.c.writeGrid_(sh, g), true);
+    assert.deepEqual(w, [['v', 12, 1]], 'صف 12 بس، قيم بس من غير التنسيق');
+    assert.equal(sh.getRange(12, 2).getValue(), 650);
+    assert.ok(!g.looked && !g.restyled);
+    g = g1(); g.set(12, 2, 650); g.set(20, 3, 'x', { bg: '#ff0000' });
+    w.length = 0;
+    e.c.writeGrid_(sh, g);
+    assert.deepEqual(w, [['bg', 20, 1], ['v', 20, 1]], 'صف اتغير لونه: تنسيقه وقيمه هو بس');
+    assert.ok(g.restyled && !g.looked);
+    // يوم جديد: الصفحة كلها بالتنسيق تاني (لو حاجة اتغيرت أو اتحركت بإيد حد)
+    const st = JSON.parse(e.c.propGetBig_('GS_Grid Test')); st.day = '2000-01-01'; e.c.propSetBig_('GS_Grid Test', JSON.stringify(st));
+    g = g1(); g.set(12, 2, 650); g.set(20, 3, 'x', { bg: '#ff0000' });
+    w.length = 0;
+    e.c.writeGrid_(sh, g);
+    assert.deepEqual(w, [['bg', 1, 30], ['v', 1, 30]], 'أول رسمة في اليوم: كله');
+    assert.ok(g.looked);
+    sp.setValues = sv; sp.setBackgrounds = sb;
+    // 2) Today: تحديث الـ 5 دقايق رسم الكروت وجدول الحسابات من شوية، فالتحديث العادي بيسيبهم زي ما هم
+    setCfg(e, 'sync.fast_off_hours', '0-0');
+    e.doc.TODAY_TOP_AT = '0';
+    e.c.todayTick();
+    const grand = tab.getDataRange().getValues().findIndex(r => r[0] === 'GRAND TOTAL') + 1;
+    tab.getRange(grand, 2).setValue('MARK TOP');
+    ads[A1][0].spend = '650';
+    log.length = 0;
+    e.c.liveTick();
+    assert.equal(tab.getRange(grand, 2).getValue(), 'MARK TOP', 'التحديث العادي ماكتبش في جدول الحسابات');
+    assert.ok(!log.some(x => x[1] <= grand && x[3] === 1), 'ولا خانة في A:G لحد GRAND TOTAL');
+    assert.notEqual(e.c.getStatus_('LIVE'), '');
+    // تحديث الـ 5 دقايق وقف (مارسمش من 25 دقيقة): التحديث العادي بيرسمهم بداله
+    e.doc.TODAY_TOP_AT = String(Date.now() - 26 * 60000);
+    e.c.liveTick();
+    assert.equal(todayRow(e, 'Chance 26', 2)[2], 650, 'التحديث العادي رسم الجدول لما الـ 5 دقايق وقف');
+    assert.ok(Date.now() - Number(e.doc.TODAY_TOP_AT) < 60000, 'وعدّها إنه قراه');
+  } finally { undo.forEach(f => f()); }
 });
 
 test('⚡ التحديث السريع: Today بس (الصرف والأوردرات والبنشمارك والرصيد) من غير الكتالوج والحاجات التقيلة', () => {
@@ -1997,7 +2058,8 @@ test('تاب Shopify: بيتقري من شوبيفاي مع التحديث وي�
   assert.ok(later.every(r => r.updateChartSpec), 'التحديث بيغير أرقام الكروت بس، مكانها وحجمها زي ما هم');
   const td = e.ss.getSheetByName('Today');
   td.charts = td.charts.slice(1); // حد مسح كارت الصرف
-  e.doc.TODAY_CARD_CHARTS_SIG = 'x'; e.doc['GH_Today'] = 'x';
+  e.doc.TODAY_CARD_CHARTS_SIG = 'x'; e.c.gridReset_('Today');
+  e.doc.TODAY_TOP_AT = '0'; // تحديث الـ 5 دقايق مارسمش الكروت من بدري: التحديث العادي بيرسمها بداله
   e.c.liveTick();
   assert.deepEqual(Array.from(api[api.length - 1].filter(r => r.addChart).map(r => r.addChart.chart.spec.title)), ['Ad spend (Meta)'], 'الكارت اللي اتمسح بيرجع لوحده');
   // الكروت بالشهر: الاختيار في B7، وتريجر التعديل بيقلب الكروت على طول من الأرقام المتخزنة
@@ -2023,7 +2085,7 @@ test('تاب Shopify: بيتقري من شوبيفاي مع التحديث وي�
   assert.equal(td.getDataRange().getValues().find(r => r[0] === 'Sessions')[1], 1000, 'ورجعت للنهارده');
   assert.equal(api[api.length - 1].filter(r => r.updateChartSpec)[1].updateChartSpec.spec.scorecardChart.baselineValueFormat.description, 'عن إمبارح');
   td.getRange(7, 2).setValue('الشهر ده');
-  e.doc['GH_Today'] = 'x';
+  e.c.gridReset_('Today'); e.doc.TODAY_TOP_AT = '0';
   e.c.liveTick();
   assert.equal(e.ss.getSheetByName('Today').getDataRange().getValues().find(r => r[0] === 'Sessions')[1], 1000 + (sameMonth ? 800 : 0), 'التحديث الجاي بيفضل على الشهر');
   // كل 5 دقايق: الكروت (شوبيفاي بالساعة وصرف Meta بالساعة) وجدول الحسابات بس، من غير ما التاب كله يترسم
@@ -4287,7 +4349,7 @@ test('📊 تحديث Meta Campaigns: تحديث لوحده (التلقائي م
   const fetchAll = e.c.UrlFetchApp.fetchAll, rounds = [];
   e.c.UrlFetchApp.fetchAll = reqs => { rounds.push(reqs.map(r => r.url)); return fetchAll(reqs); };
   const before = e.requests.length;
-  delete e.doc['GH_Meta Campaigns']; delete e.doc.MCAMP_GROUPS; // يترسم من الأول (من غير كده مفيش حاجة اتغيرت ومابيلمسش المربعات)
+  e.c.gridReset_('Meta Campaigns'); delete e.doc.MCAMP_GROUPS; // يترسم من الأول (من غير كده مفيش حاجة اتغيرت ومابيلمسش المربعات)
   e.c.refreshMetaCampsNow();
   proto.setDataValidation = one; proto.setDataValidations = many;
   const asked = e.requests.slice(before).filter(u => /graph\.facebook\.com/.test(u));

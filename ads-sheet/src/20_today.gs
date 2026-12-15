@@ -119,11 +119,42 @@ function todayGrid_() {
 }
 
 /*
- * Draws the page in place: values and formats overwrite the old ones (the tab is never cleared first, so it never
- * shows empty), merges are redone only when they moved, and rows left from a longer old page are cleared.
- * Nothing is written when the page is the same as last time, except the cells in g.live ("Last Update").
- * Returns true when the page was redrawn.
+ * Draws the page in place (the tab is never cleared first, so it never shows empty). What a draw writes (1.120.0):
+ * - Once a day (the first draw of the day), and when the page grew or shrank, its merges or boxes moved, or A1 isn't what it
+ *   should be: everything, values and formats (number format, colors, bold, alignment, wrap), merges only when they moved.
+ * - Otherwise only the rows that changed since the last draw: their formats when those changed, their values when those
+ *   changed (rows close together in one go; many scattered rows: the whole page in one go). The rest stays as it is.
+ * - Nothing when nothing changed, except the cells in g.live ("Last Update").
+ * g.keep = {rows, cols}: the top left block another run writes (Today's cards and accounts table, 45_today_fast.gs): left as
+ * it is on the sheet. Afterwards g.looked = the formats were all written (the page's fixed look: widths, frozen rows ... go
+ * then), g.restyled = some formats were written, g.wrote = [[from, to] rows written], g.kept = the block was left.
+ * Returns true when anything but g.live was written.
  */
+const GRID = { KEY: 'GS_', SIG: 8, GAP: 2, MAX_BLOCKS: 6 };
+function gridRowSig_(row) { return sha_(JSON.stringify(row)).slice(0, GRID.SIG); }
+function gridState_(name) { try { return JSON.parse(propGetBig_(GRID.KEY + name) || 'null'); } catch (e) { return null; } }
+/* The next draw of the tab writes everything again (its rows were changed or moved by something else). */
+function gridReset_(name) {
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty(GRID.KEY + name + '_N')) propSetBig_(GRID.KEY + name, '');
+}
+/* Rows [from..to] were written by something else: the next draw writes them again (only them). */
+function gridForget_(name, from, to) {
+  const st = gridState_(name);
+  if (!st || !st.v) return;
+  const drop = x => (String(x || '').length === 2 * GRID.SIG ? '-'.repeat(GRID.SIG) + x.slice(GRID.SIG) : ''); // its left part only (g.split)
+  for (let r = from; r <= to && r <= st.v.length; r++) { st.v[r - 1] = drop(st.v[r - 1]); st.l[r - 1] = drop(st.l[r - 1]); }
+  propSetBig_(GRID.KEY + name, JSON.stringify(st));
+}
+/* Changed rows (0-based) → [[from, to]] 1-based, rows close together joined; too many → the whole page. */
+function gridBlocks_(rows, R) {
+  const out = [];
+  rows.forEach(r => {
+    const last = out[out.length - 1];
+    if (last && r + 1 - last[1] <= GRID.GAP + 1) last[1] = r + 1; else out.push([r + 1, r + 1]);
+  });
+  return out.length > GRID.MAX_BLOCKS ? [[1, R]] : out;
+}
 function writeGrid_(sh, g) {
   const R = Math.max(g.rows.length, 1), W = g.width || TODAY.WIDTH, props = PropertiesService.getDocumentProperties(), name = sh.getName();
   const pick = k => { const out = []; for (let r = 0; r < R; r++) { const line = []; for (let c = 0; c < W; c++) { const x = (g.rows[r] || [])[c]; line.push(x ? x[k] : (k === 'v' ? '' : k === 'fc' ? '#000000' : k === 'b' ? 'normal' : k === 'nf' ? 'General' : k === 'al' ? 'left' : null)); } out.push(line); } return out; };
@@ -131,24 +162,62 @@ function writeGrid_(sh, g) {
   live.forEach(x => { still[x[0] - 1][x[1] - 1] = ''; });
   const look = [pick('nf'), pick('bg'), pick('fc'), pick('b'), pick('al')];
   if (g.wraps) look.push(pick('wr').map(r => r.map(x => !!x)), pick('va').map(r => r.map(x => x || 'bottom')));
-  const dv = (g.dv || []).filter(x => x[0] <= R), hash = sha_(JSON.stringify([still, look, dv]));
-  const mergeSig = sha_(JSON.stringify(g.merges)), old = sh.getLastRow();
-  if (props.getProperty('GH_' + name) === hash && old <= R && String(sh.getRange(1, 1).getValue()) === String(v[0][0])) { // still there
-    live.forEach(x => sh.getRange(x[0], x[1]).setValue(v[x[0] - 1][x[1] - 1]));
-    return false;
+  const dv = (g.dv || []).filter(x => x[0] <= R), mergeSig = sha_(JSON.stringify(g.merges)), dvSig = sha_(JSON.stringify(dv));
+  const old = sh.getLastRow(), st = gridState_(name), today = todayKey_();
+  const a1 = String(sh.getRange(1, 1).getValue()) === String(v[0][0]);
+  // The kept block only while the page is there (a cleared tab is written whole).
+  const K = g.keep && a1 && old > 0 ? { rows: Math.min(g.keep.rows, R), cols: Math.min(g.keep.cols, W) } : null;
+  // A row's stamp: its left part (columns up to g.split) and the rest apart, so the kept block is left out of the comparison
+  // without the rest of its rows looking changed when the block is kept one time and written another.
+  const S = K ? K.cols : Math.min(g.split || 0, W);
+  const sig = line => (S ? gridRowSig_(line.slice(0, S)) + gridRowSig_(line.slice(S)) : gridRowSig_(line));
+  const vs = still.map(line => sig(line)), ls = still.map((line, r) => (S ? gridRowSig_(look.map(L => L[r].slice(0, S))) + gridRowSig_(look.map(L => L[r].slice(S)))
+    : gridRowSig_(look.map(L => L[r]))));
+  const differs = (a, b, r) => (K && r < K.rows ? String(a).slice(GRID.SIG) !== String(b || '').slice(GRID.SIG) : a !== b);
+  // Writes rows [r1..r2]: the formats (fmt) and / or the values (val), around the kept block.
+  const put = (r1, r2, fmt, val) => {
+    const parts = K && r1 <= K.rows ? [[r1, Math.min(r2, K.rows), K.cols + 1], [K.rows + 1, r2, 1]] : [[r1, r2, 1]];
+    parts.forEach(p => {
+      if (p[1] < p[0] || p[2] > W) return;
+      const rg = sh.getRange(p[0], p[2], p[1] - p[0] + 1, W - p[2] + 1), part = L => L.slice(p[0] - 1, p[1]).map(line => line.slice(p[2] - 1));
+      if (fmt) {
+        rg.setNumberFormats(part(look[0])).setBackgrounds(part(look[1])).setFontColors(part(look[2])).setFontWeights(part(look[3]))
+          .setHorizontalAlignments(part(look[4]));
+        if (g.wraps) rg.setWraps(part(look[5])).setVerticalAlignments(part(look[6]));
+      }
+      if (val) rg.setValues(part(v));
+    });
+  };
+  const liveOut = () => live.forEach(x => { if (!(K && x[0] <= K.rows && x[1] <= K.cols)) sh.getRange(x[0], x[1]).setValue(v[x[0] - 1][x[1] - 1]); });
+  // The kept block's part isn't known (another run wrote it): saved as unknown, so a draw that writes it writes it again.
+  const known = list => list.map((x, r) => (K && r < K.rows ? '-'.repeat(GRID.SIG) + x.slice(GRID.SIG) : x));
+  const save = () => propSetBig_(GRID.KEY + name, JSON.stringify({ day: today, R: R, W: W, m: mergeSig, dv: dvSig, v: known(vs), l: known(ls) }));
+  g.looked = false; g.restyled = false; g.wrote = []; g.kept = !!K;
+  const all = !st || !st.v || st.day !== today || st.R !== R || st.W !== W || st.m !== mergeSig || st.dv !== dvSig || old > R || !a1;
+  if (!all) {
+    const fmtRows = [], valRows = [];
+    for (let r = 0; r < R; r++) { if (differs(ls[r], st.l[r], r)) fmtRows.push(r); if (differs(vs[r], st.v[r], r)) valRows.push(r); }
+    if (!fmtRows.length && !valRows.length) { liveOut(); return false; }
+    const fb = gridBlocks_(fmtRows, R), vb = gridBlocks_(valRows, R);
+    fb.forEach(b => put(b[0], b[1], true, false)); // formats first: a text column's '@' before its values
+    vb.forEach(b => put(b[0], b[1], false, true));
+    liveOut();
+    g.restyled = fb.length > 0; g.wrote = fb.concat(vb);
+    save();
+    return true;
   }
   if (R > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), R - sh.getMaxRows());
   if (sh.getMaxColumns() < W) sh.insertColumnsAfter(sh.getMaxColumns(), W - sh.getMaxColumns());
-  const newMerges = props.getProperty('GM_' + name) !== mergeSig;
+  const newMerges = !st || st.m !== mergeSig || !a1;
   if (newMerges) { sh.getRange(1, 1, Math.max(old, R), Math.max(W, sh.getLastColumn())).breakApart(); sh.setConditionalFormatRules([]); }
-  sh.getRange(1, 1, R, W).setNumberFormats(look[0]).setValues(v).setBackgrounds(look[1]).setFontColors(look[2])
-    .setFontWeights(look[3]).setHorizontalAlignments(look[4]);
-  if (g.wraps) sh.getRange(1, 1, R, W).setWraps(look[5]).setVerticalAlignments(look[6]);
+  put(1, R, true, true);
+  liveOut();
   if (old > R) sh.getRange(R + 1, 1, old - R, Math.max(W, sh.getLastColumn())).clear();
   if (newMerges) g.merges.forEach(m => sh.getRange(m[0], m[1], m[2], m[3]).merge());
   writeGridDv_(sh, dv);
-  props.setProperty('GH_' + name, hash);
-  props.setProperty('GM_' + name, mergeSig);
+  ['GH_', 'GM_'].forEach(k => { if (props.getProperty(k + name) !== null) props.deleteProperty(k + name); }); // before 1.120.0
+  g.looked = true; g.restyled = true; g.wrote = [[1, R]];
+  save();
   return true;
 }
 
@@ -771,7 +840,15 @@ function boughtWith_(orders, bundles) {
   return out;
 }
 
-function writeToday_() {
+/*
+ * opt.keepTop (the 15-minute update): Today's top (A1:G up to GRAND TOTAL: cards, problem cards, accounts table) is left as
+ * the 5-minute run wrote it, while that run drew it less than TODAY_FAST.KEEP_MS ago and it is the same shape. TODAY_KEPT_
+ * says it was left (the update doesn't count as having read the top then).
+ */
+let TODAY_KEPT_ = false;
+function writeToday_(opt) {
+  opt = opt || {};
+  TODAY_KEPT_ = false;
   if (takeIntraday_()) { try { takeIntraAds_(); } catch (e) { console.error('intraday ads: ' + errText_(e)); } }
   const sh = ensureTab_(APP.T.TODAY), today = todayKey_(), rows = dailyRows_(), sum = summarize_(rows, today, today), g = todayGrid_();
   const p = today.split('-').map(Number), noon = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12));
@@ -789,10 +866,21 @@ function writeToday_() {
   todayProducts_(g, r, 'PRODUCT PERFORMANCE — THIS MONTH | ' + month, today.slice(0, 8) + '01', today, rows, orders, bundles);
   todayProblemCells_(g); // the problem cards, top right of Closing Date (40_today_problems.gs)
   todayMakeRoom_(g);
+  const props = PropertiesService.getDocumentProperties();
+  const keep = !!opt.keepTop && props.getProperty(TODAY_FAST.SHAPE_KEY) === topShape && sh.getLastRow() >= left - 2 &&
+    Date.now() - Number(props.getProperty(TODAY_FAST.AT_KEY) || 0) < TODAY_FAST.KEEP_MS;
+  g.split = 7; // the top's columns, stamped apart (writeGrid_)
+  if (keep) g.keep = { rows: left - 2, cols: 7 };
+  else if (props.getProperty(TODAY_FAST.SHAPE_KEY) !== topShape) gridReset_(APP.T.TODAY); // the table's shape changed: rows moved
   const drew = writeGrid_(sh, g);
-  PropertiesService.getDocumentProperties().setProperty(TODAY_FAST.SHAPE_KEY, topShape);
+  TODAY_KEPT_ = !!g.kept;
+  props.setProperty(TODAY_FAST.SHAPE_KEY, topShape);
   try { todayStockGroups_(sh, g); } catch (e) { console.error('today groups: ' + errText_(e)); }
-  if (!drew) { try { todayProblemLinks_(sh, false); } catch (e) { setStatus_('TODAY_CARDS', '✗ كروت المشاكل: ' + errText_(e)); } return; }
+  // The problem cards are rich text the page can't hold: written again when their rows were written (or anything on them changed).
+  const cardsHit = !g.kept && g.wrote.some(b => b[0] <= TPROB.LAST_ROW && b[1] >= TPROB.ROW);
+  try { todayProblemLinks_(sh, cardsHit); } catch (e) { setStatus_('TODAY_CARDS', '✗ كروت المشاكل: ' + errText_(e)); }
+  if (cards && drew && !g.kept) todayCardCharts_(sh, view); // and only when something on them changed (their own stamp)
+  if (!g.looked) return; // the fixed look below: once a day, or when the page moved
   sh.setFrozenRows(0);
   [[1, 150], [2, 210], [3, 120], [4, 130], [5, 130], [6, 130], [7, 130], [8, 24], [9, 300], [10, 260]].forEach(w => sh.setColumnWidth(w[0], w[1]));
   for (let col = 11; col <= TODAY.WIDTH; col++) sh.setColumnWidth(col, 125);
@@ -800,6 +888,5 @@ function writeToday_() {
   sh.getRange(8 + gap, 1, 1, 7).setWrap(true);
   sh.getRange(1, 1, 6, 9).setFontSize(10); // the cards were cells here before (1.45): back to normal
   todayProblemRows_(sh);
-  try { todayProblemLinks_(sh, true); } catch (e) { setStatus_('TODAY_CARDS', '✗ كروت المشاكل: ' + errText_(e)); }
-  if (cards) { todayCardModeRule_(sh); todayCardCharts_(sh, view); }
+  if (cards) todayCardModeRule_(sh);
 }

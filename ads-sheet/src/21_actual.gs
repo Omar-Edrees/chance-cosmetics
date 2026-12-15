@@ -132,7 +132,8 @@ function writeActual_(data) {
     Object.keys(allDays).sort().reverse().map(d => ({ date: d, raw: allDays[d] })), '', shop.all, allSpend);
   data.accounts.forEach(a => section(a.name, a.months, a.days, a.error, shop.acc[a.id] || {}, shop.spend[a.id] || {}));
   if (!data.accounts.length) g.set(r, 1, 'مفيش حساب Meta صرف في الفترة دي', { fc: '#6b7280' });
-  if (!writeGrid_(sh, g)) return;
+  writeGrid_(sh, g);
+  if (!g.looked) return; // the fixed look: once a day, or when the page moved (1.120.0)
   sh.setFrozenRows(3);
   sh.setColumnWidth(1, 190);
   for (let c = 2; c <= W; c++) sh.setColumnWidth(c, 95);

@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.119.0',
+  VERSION: '1.120.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -86,7 +86,7 @@ const SETTINGS_SPEC = [
   ['sync.backfill_from', 'month_start', 'أول سحب يبدأ من: month_start (أول الشهر) أو تاريخ yyyy-MM-dd. فاضي = آخر sync.backfill_days يوم'],
   ['sync.backfill_days', '30', 'أول سحب كام يوم (لو sync.backfill_from فاضي)'],
   ['sync.live_minutes', '15', 'التحديث خلال اليوم كل كام دقيقة (1,5,10,15,30)'],
-  ['sync.fast_off_hours', '3-15', 'كروت Today وجدول الحسابات بيتحدثوا كل 5 دقايق، إلا من الساعة دي لحد الساعة دي (من 0 لـ 23) بيتحدثوا كل 15 دقيقة مع التحديث العادي. 0-0 = كل 5 دقايق طول اليوم'],
+  ['sync.fast_off_hours', '3-15', 'كروت Today وجدول الحسابات بيتحدثوا كل 5 دقايق، إلا من الساعة دي لحد الساعة دي (من 0 لـ 23) بيتحدثوا كل 15 دقيقة بس. 0-0 = كل 5 دقايق طول اليوم'],
   ['intraday.hours', '3,6,9,12,15,18,21,0', 'مواعيد لقطات اليوم (كل 3 ساعات، و 0 = 12 بالليل آخر اليوم)'],
   ['admap.multi_mode', 'separate', 'separate | split_by_orders'],
   ['rules.kill_spend_x_be', '2', 'إيقاف لو صرف كذا ضعف نقطة التعادل من غير أوردر'],

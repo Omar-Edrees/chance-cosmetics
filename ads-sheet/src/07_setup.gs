@@ -272,7 +272,7 @@ function liveTick(manual) {
     step_(run, 'Meta', () => syncAds_(today, today));
     const extLeft = step_(run, 'إضافات', () => runLiveExt_(LIVE_EXT_RESERVE_MS));
     const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_(), live: true }), manual ? 120000 : 5000));
-    if (!r.skipped) todayTopRead_(run.start);
+    if (!r.skipped && !TODAY_KEPT_) todayTopRead_(run.start); // the top left as the 5-minute run drew it: not read now
     const left = (extLeft ? [extLeft + ' إضافة'] : []).concat(r.skipped ? [] : VIEWS_LEFT_);
     const note = left.length ? ' — الوقت خلص قبل: ' + left.join(' و ') + ' (أول حاجة في التحديث الجاي)' : '';
     setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + note);

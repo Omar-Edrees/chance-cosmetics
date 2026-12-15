@@ -1448,7 +1448,7 @@ function writeMetaCamps_() {
     if (sh.getMaxRows() >= first) sh.deleteRows(first, sh.getMaxRows() - first + 1);
     sh.insertRowsAfter(first - 1, ids.length + 50);
     props.deleteProperty(MC.GROUPS);
-    props.deleteProperty('GH_' + MC.TAB);
+    gridReset_(MC.TAB);
   }
   propSetBig_(MCP.ROWS, JSON.stringify(tasks));
   propSetBig_(MCP.TOGGLES, JSON.stringify(toggles));
@@ -1464,7 +1464,7 @@ function writeMetaCamps_() {
   const drew = writeGrid_(sh, g);
   // The notes of each row (of the period shown; the other periods' notes are in the cache, for B2): تعادل ROAS and تعادل
   // CPP before the fixed costs and how, short; كسبان / خسران and بعد المصاريف الثابتة: what's in them.
-  try {
+  if (drew) try {
     const last = prows.reduce((m, x) => Math.max(m, x.r), 0);
     if (last >= first) {
       const notes = Array.from({ length: last - first + 1 }, () => noteCols.map(() => ''));
@@ -1472,20 +1472,22 @@ function writeMetaCamps_() {
       sh.getRange(first, MCP.NOTE_FROM, notes.length, noteCols.length).setNotes(notes);
     }
   } catch (e) { console.error('be notes: ' + errText_(e)); }
-  sh.getRange('B2').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MCP.PERIODS, true).setAllowInvalid(false).build());
+  if (g.looked) sh.getRange('B2').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MCP.PERIODS, true).setAllowInvalid(false).build());
   const csh = ensureTab_(MCP.CTAB, MCP_CACHE_HEADERS);
   writeRows_(csh, cache, MCP_CACHE_HEADERS.length, [4]);
   mcHide_(csh);
   props.setProperty(MCP.CACHE, JSON.stringify({ day: todayKey_(), sig: sig }));
-  // The widths every time (a narrow المؤشر column even when the rest is the same), and the ID column hidden.
-  MCP.WIDTHS.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  // The widths and the ID column hidden: with the page's whole look (once a day, or when the page moved; 1.120.0).
+  if (g.looked) {
+    MCP.WIDTHS.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+    sh.showColumns(MCP.NAME_COL, MCP.ID_COL - MCP.NAME_COL); // the ID column moved: the old one is a column with numbers now
+    sh.hideColumns(MCP.ID_COL);
+  }
   // Each card's name bigger than the numbers next to it (the rest of column A back to normal: rows move between draws).
-  try {
+  if (g.restyled) try {
     sh.getRange(5, 1, Math.max(sh.getLastRow() - 4, 1), 1).setFontSize(10);
     cardRows.forEach(x => sh.getRange(x, 1).setFontSize(12));
   } catch (e) { console.error('card titles: ' + errText_(e)); }
-  sh.showColumns(MCP.NAME_COL, MCP.ID_COL - MCP.NAME_COL); // the ID column moved: the old one is a column with numbers now
-  sh.hideColumns(MCP.ID_COL);
   if (!drew && same) return;
   if (!same) {
     try { sh.setRowGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE); } catch (e) { /* قديم */ }
@@ -1552,7 +1554,7 @@ function mcApplyPeriod_() {
       sh.getRange(lo, MCP.NOTE_FROM, col.length, w).setNotes(col);
     } catch (e) { console.error('be notes: ' + errText_(e)); }
   }
-  props.deleteProperty('GH_' + MC.TAB); // the next draw writes the whole page again
+  gridReset_(MC.TAB); // the next draw writes the whole page again
   return true;
 }
 

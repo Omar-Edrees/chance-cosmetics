@@ -268,7 +268,9 @@ function closingLook_(sh) {
   sh.getRange(3, 1, 1, W).setWrap(true).setVerticalAlignment('middle');
   sh.setRowHeight(3, 64);
   const last = sh.getLastRow();
-  for (let r = 5; r <= last; r++) if (sh.getRange(r, 2).getValue() === 'TOTAL SPEND') sh.getRange(r, 1, 1, W).setWrap(true).setVerticalAlignment('middle');
+  if (last >= 5) sh.getRange(5, 2, last - 4, 1).getValues().forEach((x, i) => { // column B read once, not cell by cell
+    if (x[0] === 'TOTAL SPEND') sh.getRange(5 + i, 1, 1, W).setWrap(true).setVerticalAlignment('middle');
+  });
 }
 
 function writeClosing_() {
@@ -279,7 +281,8 @@ function writeClosing_() {
     '، والتاب دي بتبدأ الشهر الجديد من الأول.';
   const res = closingGrid_(month, (cfgStr_('business.name') || 'ADS').toUpperCase() + ' — WEEKLY & MONTHLY CLOSING', note, today, nowText_());
   res.g.live = [[2, 5]];
-  if (writeGrid_(sh, res.g) || sh.getLastColumn() > closingWidth_()) closingLook_(sh);
+  writeGrid_(sh, res.g);
+  if (res.g.looked || sh.getLastColumn() > closingWidth_()) closingLook_(sh); // the fixed look: once a day, or when the page moved
   try { autoArchiveClosing_(today); refreshArchives_(today); } catch (e) { setStatus_('CLOSING_ARCHIVE', '✗ ' + errText_(e)); }
 }
 

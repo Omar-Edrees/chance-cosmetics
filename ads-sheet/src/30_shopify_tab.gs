@@ -791,7 +791,7 @@ function shopTabLayout_(sh) {
   if (sh.getMaxColumns() < S.COLS) sh.insertColumnsAfter(sh.getMaxColumns(), S.COLS - sh.getMaxColumns());
   sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart().clear();
   sh.getCharts().forEach(c => sh.removeChart(c));
-  ['GH_', 'GM_'].forEach(p => props.deleteProperty(p + sh.getName()));
+  gridReset_(sh.getName());
   props.deleteProperty(S.CHARTS_KEY);
   sh.setColumnWidths(1, S.COLS, S.CW);
   try { sh.setHiddenGridlines(true); } catch (e) { /* مش مهم */ }

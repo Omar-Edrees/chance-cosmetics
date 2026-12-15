@@ -6,7 +6,10 @@
  * numbers (Shopify by hour + Meta spend by hour), today's rows of Daily Log, then only those cells of Today are written:
  * B5 (Last Update) and the rows from the cards' period (row SHOPTAB.TC_MODE_ROW) to GRAND TOTAL, columns A:G. The problem
  * cards (C2:F4), OFFERS, the balances and everything on the right stay as the last full draw left them.
- * From sync.fast_off_hours (3-15: 3 AM until 3 PM) the run doesn't go: Today's top is on the 15-minute update then, like the rest.
+ * From sync.fast_off_hours (3-15: 3 AM until 3 PM) the run goes every 15 minutes instead of 5 (OFF_MS).
+ * Since 1.120.0 this run is the only one that writes Today's top: the 15-minute update leaves it as it is while this run drew
+ * it less than KEEP_MS ago (writeToday_ with keepTop), so the same cells aren't written twice. If this run stops (no trigger,
+ * errors), the 15-minute update draws the top again by itself.
  * When the table isn't the same shape as in the last full draw (an account or a row came or went, a new day, a new code
  * version), the whole tab is drawn instead (writeToday_), so nothing under the table is ever written over.
  * One update at a time (LIVE_AT): this run waits for a running update (the 15-minute one, ⚡, 🔄) to finish, up to
@@ -15,7 +18,7 @@
  */
 const TODAY_FAST = {
   AT_KEY: 'TODAY_TOP_AT', SHAPE_KEY: 'TODAY_TOP_SHAPE', FAST_KEY: 'LIVE_FAST',
-  EVERY: 5, FRESH_MS: 3 * 60000, OFF_MS: 20 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
+  EVERY: 5, FRESH_MS: 3 * 60000, OFF_MS: 14 * 60000, KEEP_MS: 25 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
 };
 
 /* The time a running update started (LIVE_AT), or 0 when none is running (or it died more than BUSY_MS ago). */
@@ -51,10 +54,10 @@ function todayTopRead_(at) { PropertiesService.getDocumentProperties().setProper
 function todayTick() {
   const T = TODAY_FAST, props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (props.getProperty('TRIGGERS_PAUSED')) return;
-  // Off hours: the 15-minute update draws Today's top; this run only when that didn't happen for OFF_MS (said in Health).
+  // Off hours: every 15 minutes (OFF_MS) instead of 5 (said in Health).
   const off = todayFastOff_(), fresh = off ? T.OFF_MS : T.FRESH_MS;
   if (off && Date.now() - Number(props.getProperty(T.AT_KEY) || 0) < fresh) {
-    if (getStatus_('TODAY_FAST').indexOf('⏸') < 0) setStatus_('TODAY_FAST', '⏸ واقف من ' + cfgStr_('sync.fast_off_hours') + ' (الكروت والجدول بيتحدثوا كل 15 دقيقة مع التحديث العادي، ولو ماتحدثوش 20 دقيقة التحديث ده بيحدثهم)');
+    if (getStatus_('TODAY_FAST').indexOf('⏸') < 0) setStatus_('TODAY_FAST', '⏸ من ' + cfgStr_('sync.fast_off_hours') + ' بيتحدثوا كل 15 دقيقة بس');
     return;
   }
   if (!waitLive_(props, false)) return; // still running: the next turn
@@ -119,7 +122,7 @@ function writeTodayTop_() {
   sh.getRange(5, 2).setValue(g.rows[4][1].v); // Last Update
   sh.getRange(from, 1, n, W).setNumberFormats(out.nf).setValues(out.v).setBackgrounds(out.bg).setFontColors(out.fc)
     .setFontWeights(out.b).setHorizontalAlignments(out.al);
-  props.deleteProperty('GH_' + APP.T.TODAY); // the next full draw writes the whole page again
+  gridForget_(APP.T.TODAY, from, end); // these rows only: the next draw of the whole page writes them again
   if (cards) todayCardCharts_(sh, view);
   return 'top';
 }

@@ -115,7 +115,7 @@ function anaEdit_(name, a1, e) {
       sh0.getRange(r1 + i, ANA.R, 1, ANA.TCOLS).setValues([v.map(() => '')]);
       cleared = true;
     });
-    if (cleared) { PropertiesService.getDocumentProperties().deleteProperty('GH_' + ANA.TAB); return; }
+    if (cleared) { gridReset_(ANA.TAB); return; }
   }
   const m = String(a1).match(/^([A-Z]+)(\d+)$/);
   if (!m) return;
@@ -171,7 +171,7 @@ function anaMoveDone_(sh, row, first, n) {
       sh.getRange(row, ANA.R, last - row + 1, 9).setBackground(ANA.INPUT);
       sh.getRange(row, ANA.R + 9, last - row + 1, C - 9).setBackground(null);
       sh.getRange(row, ANA.R, last - row + 1, C).setFontColor('#000000');
-      props.deleteProperty('GH_' + ANA.TAB); props.deleteProperty('GH_' + ANA.DONE_TAB);
+      gridReset_(ANA.TAB); gridReset_(ANA.DONE_TAB);
       return true;
     }, 3000);
   } catch (e) { console.log('anaMoveDone_: ' + errText_(e)); }
@@ -188,7 +188,7 @@ function anaGridStale_(sh, g, r0, c0, rows, cols) {
   const txt = x => (x instanceof Date ? 'D' + x.getTime() : String(x === null || x === undefined ? '' : x));
   const stale = sh.getRange(r0, c0, last - r0 + 1, cols).getValues()
     .some((line, i) => line.some((x, j) => { const c = (g.rows[r0 - 1 + i] || [])[c0 - 1 + j]; return txt(x) !== txt(c ? c.v : ''); }));
-  if (stale) PropertiesService.getDocumentProperties().deleteProperty('GH_' + sh.getName());
+  if (stale) gridReset_(sh.getName());
   return stale;
 }
 /*
@@ -689,7 +689,7 @@ function anaGroupsDraw_(sh, g, first, ids) {
     if (sh.getMaxRows() >= first) sh.deleteRows(first, sh.getMaxRows() - first + 1);
     sh.insertRowsAfter(first - 1, ids.length + 20);
     props.deleteProperty(key);
-    props.deleteProperty('GH_' + sh.getName());
+    gridReset_(sh.getName());
   }
   const drew = writeGrid_(sh, g);
   if (!drew && same) return;

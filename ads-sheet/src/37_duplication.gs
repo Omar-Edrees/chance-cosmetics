@@ -154,6 +154,6 @@ function dupDropTab_() {
   if (props.getProperty('DUP_TAB_GONE')) return;
   const sh = ss_().getSheetByName(DUP.TAB);
   if (sh && ss_().getSheets().length > 1) ss_().deleteSheet(sh);
-  ['DUP_GROUPS', 'GH_' + DUP.TAB, 'GM_' + DUP.TAB].forEach(k => props.deleteProperty(k));
+  props.deleteProperty('DUP_GROUPS'); gridReset_(DUP.TAB);
   props.setProperty('DUP_TAB_GONE', '1');
 }
