@@ -7,9 +7,10 @@
  * Actions draw cut in the middle left FALSE where its boxes should be.
  *
  * - Counted: the calls of the last 24 hours, by hour, run and source (NET.LOG), in Health.
- * - Priority: each call has a tier (netTier_): 1 = the numbers decisions are taken on (orders and their status, today's
- *   spend, the Shopify key, a change you confirmed), 2 = the rest of the tabs, 3 = extras (Hook rate and frequency of
- *   the periods not shown, the Shopify dashboard, the checklist ...). When the last 24 hours reach NET.SHARE[tier] of
+ * - Priority: each call has a tier (netTier_): 1 = the numbers quick decisions are taken on (orders and their status,
+ *   today's spend of every account, Today's Shopify cards, Meta Campaigns' reads and which campaigns run, the Shopify key,
+ *   a change you confirmed, any button of the menu), 2 = the rest of the tabs, 3 = extras (Hook rate and frequency of the
+ *   periods not in B2, the Shopify tab, the checklist ...). When the last 24 hours reach NET.SHARE[tier] of
  *   sync.fetch_day_limit, the calls of that tier wait (the tab keeps what it read last), so the essential ones have room;
  *   those never wait for the count.
  * - Out: when Google says the day's calls are used up, no call goes for NET.PAUSE_MS (then one try): the runs end at once,
@@ -84,14 +85,14 @@ function netUsed_() {
 }
 function netLimit_() { return cfgNum_('sync.fetch_day_limit') || NET.LIMIT; }
 /*
- * Calls of this tier may go now: not out, and the last 24 hours under the tier's share. The essential ones (tier 1) go
- * whatever this sheet counted (other sheets on the account count too, and a Workspace account has more): only Google's
- * own "no" stops them.
+ * Calls of this tier may go now: not out, and the last 24 hours under the tier's share. The essential ones (tier 1) and
+ * a button you pressed (the run 'menu') go whatever this sheet counted (other sheets on the account count too, and a
+ * Workspace account has more): only Google's own "no" stops them.
  */
-function netAllowed_(tier) {
+function netAllowed_(tier) { // tier: that tier's share only; none: the run's tier now (netTier_), a button's run allowed
   const st = netState_(), t = tier || NET_TIER_;
   if (st.out > Date.now()) return false;
-  return t === 1 || netUsed_() < netLimit_() * (NET.SHARE[t] || 1);
+  return t === 1 || (!tier && NET_RUN_ === 'menu') || netUsed_() < netLimit_() * (NET.SHARE[t] || 1);
 }
 /* Before n calls: throws when they may not go. */
 function netCheck_(src, n) {
@@ -102,7 +103,7 @@ function netCheck_(src, n) {
     e.netOut = true;
     throw e;
   }
-  if (!netAllowed_(NET_TIER_)) {
+  if (!netAllowed_()) { // the run's tier now (a button's run: allowed)
     const e = new Error('⏸ اتأجل عشان طلبات النت النهارده قربت من حد جوجل (' + netUsed_() + ' من ' + netLimit_() + ')، والمهم الأول (الأوردرات وصرف النهارده).');
     e.netOut = true;
     throw e;

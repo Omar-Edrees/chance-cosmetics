@@ -21,7 +21,7 @@
  *
  * Meta (read-only): spend, impressions, reach, link clicks and 3-second video plays per campaign, ad set and ad for each
  * window (reach doesn't add up, so each level is read on its own), every 3 hours and when the day changes, kept in the
- * hidden tab "Meta Campaigns Raw". Budgets and statuses every half hour. Running = has an ACTIVE ad now (11_active_ads.gs).
+ * hidden tab "Meta Campaigns Raw". Budgets every update (the ads' own statuses every half hour). Running = has an ACTIVE ad now (11_active_ads.gs).
  */
 const MC = {
   TAB: 'Meta Campaigns', RAW: 'Meta Campaigns Raw', EVERY_MS: 3 * 3600000, FRESH_MS: 30 * 60000, AT_KEY: 'MCAMP_AT', DAY_KEY: 'MCAMP_DAY',
@@ -93,16 +93,17 @@ function mcCampRows_(W, lists) {
  * the ones in the raw tab, which has a campaign from the day after it started); the ads only these ids (there are many).
  */
 function fetchMetaBudgets_(ids) { const B = mcBudgetReqs_(); return mcBudgetsOf_(B, mcInsights_(B.reqs), ids); }
-function mcBudgetReqs_() {
+/* noAds: the campaigns and ad sets only (their budgets and statuses); the ads' statuses are the long list (1.121.0). */
+function mcBudgetReqs_(noAds) {
   const reqs = [], edges = [];
   const live = JSON.stringify(['ACTIVE', 'PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES', 'PENDING_REVIEW', 'DISAPPROVED', 'PREAPPROVED',
     'PENDING_BILLING_INFO']);
-  accounts_('META').forEach(a => ['campaigns', 'adsets', 'ads'].forEach(edge => {
+  accounts_('META').forEach(a => (noAds ? ['campaigns', 'adsets'] : ['campaigns', 'adsets', 'ads']).forEach(edge => {
     reqs.push({ path: 'act_' + a.id + '/' + edge,
       params: { fields: edge === 'ads' ? 'id,status' : 'id,daily_budget,lifetime_budget,status', effective_status: live, limit: 500 } });
     edges.push(edge);
   }));
-  return { reqs: reqs, edges: edges };
+  return { reqs: reqs, edges: edges, ads: !noAds };
 }
 function mcBudgetsOf_(B, lists, ids) {
   const want = new Set(ids.map(String)), out = {}, status = {};
@@ -335,25 +336,28 @@ function ensureMcToggleTrigger_(have) {
 }
 
 /*
- * EXT.live: the windows every 3 hours and when the day changes (reads outside the lock, the raw tab inside it); budgets
- * every update. force = the menu button: the windows too when their read is older than MC.FRESH_MS (they're whole past
- * days, so a read of a few minutes ago is still right), and the other reads the same as an update (the period in B2,
- * the others when an hour old; the catalog kinds once a day and the new ones), so the button doesn't read it all again.
+ * analysisTick: the windows every 3 hours and when the day changes (reads outside the lock, the raw tab inside it); budgets
+ * every update (the ads' own statuses every half hour). force = the menu button: the windows too when their read is older
+ * than MC.FRESH_MS (they're whole past days, so a read of a few minutes ago is still right), the ads' statuses, and the
+ * other reads the same as an update (the period in B2, the others when 3 hours old; the catalog kinds once a day and the
+ * new ones), so the button doesn't read it all again.
  */
 function refreshMetaCamps_(force) {
-  const props = PropertiesService.getDocumentProperties(), stateDue = k => force || Date.now() - Number(props.getProperty(k) || 0) >= MCP.STATE_MS;
-  if (accounts_('TIKTOK').length && tiktokToken_() && stateDue(MCP.TT_AT) && (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000)) {
-    try { propSetBig_(MCP.TT_STATE, JSON.stringify(fetchTikTokStates_())); props.setProperty(MCP.TT_AT, String(Date.now())); } catch (e) { console.error('tiktok states: ' + errText_(e)); }
+  const props = PropertiesService.getDocumentProperties();
+  if (accounts_('TIKTOK').length && tiktokToken_() && (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000)) {
+    try { propSetBig_(MCP.TT_STATE, JSON.stringify(fetchTikTokStates_())); } catch (e) { console.error('tiktok states: ' + errText_(e)); }
   }
   if (!accounts_('META').length) return false;
   const at = Number(props.getProperty(MC.AT_KEY) || 0), today = todayKey_();
+  const adsDue = force || Date.now() - Number(props.getProperty(MCP.ADS_AT) || 0) >= MCP.ADS_MS;
   const room = ms => force || !DEADLINE_ || DEADLINE_ - Date.now() > ms, day = today + '|' + mcDays_(); // a new day or new decision days: new windows
-  // What's due: the windows, the periods of B2 (Hook rate, frequency and content views; the chosen one every half hour: its
+  // What's due: the windows, the periods of B2 (Hook rate, frequency and content views; the chosen one every update: its
   // numbers move all day), every campaign's spend since it started (once a day: the stopped ones that were good their whole
-  // life) and the budgets and statuses (every half hour, MCP.STATE_MS). All asked from Meta at once (in parallel).
+  // life) and the campaigns' and ad sets' budgets and statuses (every update; the ads' statuses, the long list with every
+  // paused ad, every MCP.ADS_MS). All asked from Meta at once (in parallel).
   const W = (props.getProperty(MC.DAY_KEY) !== day || Date.now() - at >= (force ? MC.FRESH_MS : MC.EVERY_MS)) && room(90000) ? mcCampReqs_() : null;
-  const D = room(60000) ? mcPeriodsDue_(force) : { due: [] }, P = D.due.length ? mcPeriodReqs_(D.due) : null;
-  const L = props.getProperty(MCP.LIFE_DAY) !== today && room(60000) ? mcLifeReqs_() : null, B = stateDue(MCP.STATE_AT) ? mcBudgetReqs_() : null;
+  const D = room(60000) ? mcPeriodsDue_() : { due: [] }, P = D.due.length ? mcPeriodReqs_(D.due) : null;
+  const L = props.getProperty(MCP.LIFE_DAY) !== today && room(60000) ? mcLifeReqs_() : null, B = mcBudgetReqs_(!adsDue);
   const groups = [W, P, L, B], lists = time_('Meta Campaigns — Meta', () => mcInsights_([].concat.apply([], groups.map(g => (g ? g.reqs : [])))));
   let at0 = 0;
   const take = g => { if (!g) return null; const x = lists.slice(at0, at0 + g.reqs.length); at0 += g.reqs.length; return x; };
@@ -407,12 +411,12 @@ function refreshMetaCamps_(force) {
     });
   } catch (e) { console.error('meta camps new ids: ' + errText_(e)); }
   propGetBig_(MC.ACTIVE_ADS).split(',').filter(Boolean).forEach(x => ids.add(String(x)));
-  if (B && ids.size && bl.some(Boolean)) { // Meta answered (a failed read keeps the last budgets, not none)
+  if (ids.size && bl.some(Boolean)) { // Meta answered (a failed read keeps the last budgets, not none)
     try {
-      const b = mcBudgetsOf_(B, bl, Array.from(ids));
+      const b = mcBudgetsOf_(B, bl, Array.from(ids)), status = B.ads ? b.status : Object.assign(mcStatuses_(), b.status); // the ads' as last read
       propSetBig_(MC.BUDGETS, JSON.stringify(b.budgets));
-      if (Object.keys(b.status).length) propSetBig_(MCP.STATUS, JSON.stringify(b.status));
-      props.setProperty(MCP.STATE_AT, String(Date.now()));
+      if (Object.keys(status).length) propSetBig_(MCP.STATUS, JSON.stringify(status));
+      if (B.ads) props.setProperty(MCP.ADS_AT, String(Date.now()));
     } catch (e) { console.error('budgets: ' + errText_(e)); }
   }
   return true;
@@ -785,9 +789,9 @@ function mcBySpend_(a, b) { return (b.w[3].spend - a.w[3].spend) || (b.w[14].spe
 /* ---------- The tab: a period chosen in B2 (today by default), Meta then TikTok ---------- */
 
 /*
- * PTAB: hidden, what Meta says for every period of B2 (Hook rate, frequency, content views), the chosen one every CHOSEN_MS
- * and the others every PERIOD_MS (1.121.0: 30 minutes and 3 hours, were every update and every hour; Google's daily
- * limit of calls ran out), the others only while the day's calls leave room for extras (netAllowed_(3)). CTAB: hidden, every period's numbers of the tab ready to write, so a new choice in B2
+ * PTAB: hidden, what Meta says for every period of B2 (Hook rate, frequency, content views), the chosen one every update
+ * and the others every PERIOD_MS (1.121.0: 3 hours, was an hour; Google's daily limit of calls ran out), and those only
+ * while the day's calls leave room for extras (netAllowed_(3)). CTAB: hidden, every period's numbers of the tab ready to write, so a new choice in B2
  * shows at once (mcApplyPeriod_). DATA: the property of 1.87 and before (one period), emptied on the first read.
  */
 const MCP = {
@@ -796,9 +800,10 @@ const MCP = {
   // The stopped campaigns that were good show the numbers of this period (الشهر ده, from 1.119.0; آخر 14 يوم before) whatever
   // B2 says; one that didn't spend this month shows its whole life (mcLifeLook_).
   GOOD_PERIOD: 'الشهر ده', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
-  PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3 * 3600000, CHOSEN_MS: 30 * 60000,
-  // The budgets and statuses (ON / OFF), and TikTok's: every STATE_MS (1.121.0; were every update, every 10 minutes).
-  STATE_MS: 30 * 60000, STATE_AT: 'MCAMP_STATE_AT', TT_AT: 'MCAMP_TT_AT',
+  PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3 * 3600000,
+  // The ads' own statuses (their ON / OFF): every ADS_MS (1.121.0; were every update, every 10 minutes: the list has every
+  // paused ad of the account). The campaigns' and ad sets' budgets and statuses, and TikTok's, still every update.
+  ADS_MS: 30 * 60000, ADS_AT: 'MCAMP_ADS_AT',
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من جوه التطبيق)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
@@ -904,14 +909,14 @@ function mcPeriodData_() {
  * every time, the others when their read is older than an hour (or their days moved).
  */
 function mcRefreshPeriods_() { const D = mcPeriodsDue_(); if (D.due.length) mcSavePeriods_(D, fetchMcPeriods_(D.due)); }
-/* The periods to read now (force = the 📊 button: the one in B2 whatever its age). */
-function mcPeriodsDue_(force) {
+/* The periods to read now: the one in B2 always, the others when 3 hours old and the day's calls leave room for extras. */
+function mcPeriodsDue_() {
   const props = PropertiesService.getDocumentProperties();
   if (props.getProperty(MCP.DATA + '_N')) { propSetBig_(MCP.DATA, ''); props.deleteProperty(MCP.DATA + '_N'); }
   const have = mcPeriodData_(), choice = mcChoice_(), now = Date.now();
   const due = MCP.PERIODS.map(mcPeriod_).filter(p => {
     const h = have[p.label], gone = !h || h.from !== p.from || h.to !== p.to;
-    if (p.label === choice) return force || gone || now - h.ms >= MCP.CHOSEN_MS;
+    if (p.label === choice) return true;
     return (gone || now - h.ms >= MCP.PERIOD_MS) && netAllowed_(3);
   });
   return { due: due, have: have, now: now };

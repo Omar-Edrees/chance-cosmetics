@@ -70,7 +70,7 @@ function todayTick() {
     step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
     const today = todayKey_();
     step_(run, 'صرف', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(today, today, true))));
-    step_(run, 'كروت', () => refreshShopCards_());
+    step_(run, 'كروت', () => netTier_(1, () => refreshShopCards_())); // Shopify's cards: essential (46_net_guard.gs)
     const w = step_(run, 'رسم', () => tryLock_(() => {
       rebuildDaily_(ADMAP_CHANGED_ || ORDERS_REREAD_ ? '' : today);
       ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false;

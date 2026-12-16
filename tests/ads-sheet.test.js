@@ -4845,15 +4845,25 @@ test('طلبات النت (1.121.0): لما حد جوجل في اليوم يخل
   assert.doesNotMatch(String(e.ss.getSheetByName('Today').getRange(5, 2).getValue()), /⚠️/);
 });
 
-test('طلبات النت (1.121.0): قبل حد جوجل بكتير، الإضافات بتستنى عند 60% منه والعادي عند 85%، والأساسي (الأوردرات وصرف النهارده والأكشنز) مابيستناش', () => {
+test('طلبات النت (1.121.0): قبل حد جوجل بكتير، الإضافات بتستنى عند 60% منه والعادي عند 85%، والأساسي (الأوردرات والصرف وكروت شوبيفاي و Meta Campaigns) وزراير المنيو مابيستنوش', () => {
   const e = scenario(), c = e.c, used = c.netUsed_();
   setCfg(e, 'sync.fetch_day_limit', Math.ceil(used / 0.7)); // 70% منه اتصرف
   assert.deepEqual([1, 2, 3].map(t => c.netAllowed_(t)), [true, true, false]);
-  const before = e.requests.length;
-  assert.throws(() => c.netTier_(3, () => c.netFetch_('meta', 'https://graph.facebook.com/v21.0/me')), e2 => e2.netOut && /^⏸ اتأجل عشان طلبات النت النهارده قربت من حد جوجل/.test(e2.message));
+  const before = e.requests.length, ask = () => c.netFetch_('meta', 'https://graph.facebook.com/v21.0/me');
+  c.netRunStart_('live'); // تحديث تلقائي
+  assert.throws(() => c.netTier_(3, ask), e2 => e2.netOut && /^⏸ اتأجل عشان طلبات النت النهارده قربت من حد جوجل/.test(e2.message));
   assert.equal(e.requests.length, before, 'ماتبعتش');
-  c.netTier_(1, () => c.netFetch_('meta', 'https://graph.facebook.com/v21.0/me'));
+  c.netTier_(1, ask);
   assert.equal(e.requests.length, before + 1, 'الأساسي اتبعت');
+  c.netRunEnd_();
+  c.netRunStart_('menu'); // زرار من المنيو: انت اللي طالبه، فبيتبعت
+  c.netTier_(3, ask);
+  assert.equal(e.requests.length, before + 2, 'الزرار اتبعت');
+  c.netRunEnd_();
+  // كروت شوبيفاي في Today و Meta Campaigns أساسيين
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'ads-sheet', 'src', '45_today_fast.gs'), 'utf8');
+  assert.match(src, /netTier_\(1, \(\) => refreshShopCards_\(\)\)/);
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'ads-sheet', 'src', '39_analysis_tab.gs'), 'utf8'), /netTier_\(1, \(\) => refreshMetaCamps_\(false\)\)/);
   setCfg(e, 'sync.fetch_day_limit', used); // 100%: العادي كمان بيستنى، والأساسي لأ (مابيقفش غير لما جوجل نفسه يقول لأ)
   assert.deepEqual([1, 2, 3].map(t => c.netAllowed_(t)), [true, false, false]);
 });
@@ -4893,4 +4903,31 @@ test('طلبات النت (1.121.0): كل طلب للنت بيعدّي على 46
   const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..', 'ads-sheet', 'src');
   const out = fs.readdirSync(dir).filter(f => f.endsWith('.gs') && f !== '46_net_guard.gs' && /UrlFetchApp\s*\./.test(fs.readFileSync(path.join(dir, f), 'utf8')));
   assert.deepEqual(out, [], 'UrlFetchApp بره الحارس');
+});
+
+test('Meta Campaigns (1.121.0): ميزانيات وحالات الكامبينات والأد سيتس بتتقري كل تحديث زي الأول، وحالات الإعلانات (اللستة الطويلة بكل الواقف) كل نص ساعة واللي اتقرا بيفضل', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId, impressions: '1000', inline_link_clicks: '20' });
+  const rows = [];
+  [1, 2, 3].forEach(n => { rows.push(ad(n, 'C8', '1200000000811', 100), ad(n, 'C9', '1200000000911', 100)); });
+  const e = env({ ads: { [A1]: rows }, activeAds: { [A1]: ['1200000000811', '1200000000911'] },
+    creatives: { 1200000000811: 'https://chance-cosmetics.com/products/lip-oil', 1200000000911: 'https://chance-cosmetics.com/products/lip-oil' },
+    budgets: { C8: { daily_budget: '30000', status: 'ACTIVE' }, C9: { daily_budget: '15000', status: 'PAUSED' } }, adStatus: { 1200000000911: 'ACTIVE' } });
+  e.c.setupAll();
+  liveAll(e);
+  const lists = from => e.requests.slice(from).map(u => (u.match(/graph\.facebook\.com\/v[\d.]+\/act_\d+\/(campaigns|adsets|ads)\?/) || [])[1]).filter(Boolean).sort();
+  assert.equal(e.c.mcStatuses_()['1200000000911'], 'ACTIVE');
+  let from = e.requests.length;
+  e.c.refreshMetaCamps_(false);
+  assert.deepEqual(Array.from(new Set(lists(from))), ['adsets', 'campaigns'], 'الكامبينات والأد سيتس بس');
+  assert.equal(e.c.mcStatuses_()['1200000000911'], 'ACTIVE', 'حالة الإعلان اللي اتقرت بتفضل');
+  assert.equal(e.c.mcStatuses_().C9, 'PAUSED');
+  e.doc.MCAMP_ADS_AT = String(Date.now() - 31 * 60000);
+  from = e.requests.length;
+  e.c.refreshMetaCamps_(false);
+  assert.deepEqual(Array.from(new Set(lists(from))), ['ads', 'adsets', 'campaigns'], 'بعد نص ساعة الإعلانات كمان');
+  from = e.requests.length;
+  e.c.refreshMetaCamps_(true);
+  assert.ok(lists(from).includes('ads'), 'زرار 📊 بيقرا كله');
 });

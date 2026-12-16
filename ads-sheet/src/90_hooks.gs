@@ -28,7 +28,7 @@ function chanceLive_() {
     props.setProperty('STOCK_DAY', today);
     try { if (autoAddProducts_()) withLock_(() => refreshAdMap_([], {}, false)); } catch (e) { setStatus_('STOCK', '✗ ' + errText_(e)); }
   }
-  try { refreshActive_(); } catch (e) { setStatus_('ACTIVE', '✗ ' + errText_(e)); }
+  try { netTier_(1, () => refreshActive_()); } catch (e) { setStatus_('ACTIVE', '✗ ' + errText_(e)); } // which campaigns run: essential
   try { refreshBalances_(); } catch (e) { setStatus_('BALANCE', '✗ ' + errText_(e)); }
 }
 /* slow (once a day, and 📦): the heavy period tabs, each on its own so one error doesn't stop the others; the result goes to Health. */
@@ -68,14 +68,15 @@ const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
-  // Each with its tier of Google's daily calls (46_net_guard.gs): 1 = the numbers decisions are on (an order's status and
-  // where it came from), 2 = the rest, 3 = extras that wait first when the day's calls run low.
+  // Each with its tier of Google's daily calls (46_net_guard.gs): 1 = the numbers quick decisions are taken on (an order's
+  // status and where it came from, Today's numbers per account, which campaigns run), 2 = the rest, 3 = extras that wait
+  // first when the day's calls run low.
   live: [() => settingsAddMissing_(), () => netTier_(1, () => syncShopifyStatus_()), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(),
     () => netTier_(1, () => fillOrderJourney_()), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => netTier_(3, () => syncShopifyCollections_()),
-    () => netTier_(3, () => refreshAccountNames_()), () => netTier_(3, () => discoverAccounts_()), () => chanceLive_(), () => refreshTodayFunnel_(),
+    () => netTier_(3, () => refreshAccountNames_()), () => netTier_(3, () => discoverAccounts_()), () => chanceLive_(), () => netTier_(1, () => refreshTodayFunnel_()),
     () => refreshFunnel_(false), () => netTier_(3, () => refreshShopTab_(false)), () => refreshShopNet_(), () => netTier_(3, () => refreshTaskMeta_()),
     () => netTier_(3, () => refreshChecklist_(false)), () => syncBeRoasCell_()],
-  today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
+  today: [() => netTier_(1, () => refreshTodayFunnel_()), () => refreshBalances_(), () => netTier_(1, () => refreshShopCards_()), () => refreshShopNet_()],
   menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]
 };

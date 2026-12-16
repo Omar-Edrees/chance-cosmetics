@@ -302,7 +302,8 @@ function analysisTick() {
   netRunStart_('analysis');
   const took = [], t0 = () => Date.now(), secs = t => Math.round((Date.now() - t) / 1000) + 'ث';
   try {
-    if (mcDue()) { const t = t0(); try { refreshMetaCamps_(false); } catch (e) { setStatus_('MCAMP', '✗ ' + errText_(e)); } took.push('Meta ' + secs(t)); }
+    // Meta Campaigns' reads are essential (46_net_guard.gs): the campaigns' numbers quick decisions are taken on.
+    if (mcDue()) { const t = t0(); try { netTier_(1, () => refreshMetaCamps_(false)); } catch (e) { setStatus_('MCAMP', '✗ ' + errText_(e)); } took.push('Meta ' + secs(t)); }
     LOCK_UNTIL_ = Math.min(Date.now() + 120000, DEADLINE_ - 60000); // an update writing its tabs: wait, but leave time to draw
     const w = tryLock_(() => {
       if (mcDue() && timeLeft_()) {
