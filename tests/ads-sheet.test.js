@@ -761,24 +761,25 @@ test('شيت المشتريات: 🛒 بيعمله، والكامبينز على
   assert.match(e.alerts.pop(), /اتعمل شيت المشتريات ✅[\s\S]*Share/);
   assert.match(String(st.getRange(keys().indexOf('purchasing.sheet_url') + 1, 2).getValue()), /^https:\/\/docs\.google\.com\/spreadsheets\/d\//, 'اللينك اتكتب في Settings');
   const book = made[0], rows = n => book.getSheetByName(n).getDataRange().getValues();
-  assert.deepEqual(book.getSheets().map(s => s.getName()), ['الكامبينز', 'الأكثر مبيعًا', 'الألوان'], 'Sheet1 بقى الكامبينز');
+  assert.deepEqual(book.getSheets().map(s => s.getName()), ['الكامبينز', 'الأكثر مبيعًا', 'الألوان', 'بيانات الألوان'], 'Sheet1 بقى الكامبينز');
   const c = rows('الكامبينز');
   assert.match(String(c[0][0]), /^الكامبينز على منتجات دايركت — /);
-  assert.deepEqual(c[2], ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات', 'ROAS']);
+  assert.deepEqual(c[2], ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS']);
   // إعلان 222 كتالوج: مش هنا. الأوردر 3 اتلغى: مش محسوب.
   assert.deepEqual(c.slice(3), [
     ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 1, 0.5],
     ['TOTAL', '1 كامبين', '', '', 600, 1, 0.5]]);
   const t = rows('الأكثر مبيعًا');
-  assert.deepEqual(t[2].slice(2, 5), ['القطع المتباعة الشهر ده', 'منها من إعلانات المنتج', 'منها من غير إعلاناته (جوجل، بايو، مسجات، إعلان منتج تاني ...)']);
+  assert.deepEqual(t[2].slice(2, 6), ['القطع المتباعة الشهر ده', 'منها من إعلاناته (أكيد + تقديري)', 'منها من إعلانات تانية (منتج تاني، هوم، كوليكشن)',
+    'منها أورجانيك (جوجل، بايو، مانيوال، دايركت)']);
   // Lip Oil عليه سعر و Blush لا: الأوردر 1 بيتقسم بالقطع. الصرف: Lip Oil 600 دايركت + 153 كتالوج (ومعاه الـ 3 الصغيرين من Lip Oil - Red، اتقروا
-  // من Meta للشهر كله)، Blush 200 كتالوج. قطعتين Blush جم من إعلان Lip Oil: مش من إعلاناتها. القطعة اللي من الكتالوج من إعلاناتها.
+  // من Meta للشهر كله)، Blush 200 كتالوج. قطعتين Blush جم من إعلان Lip Oil: من إعلانات تانية. القطعة اللي من الكتالوج من إعلاناتها.
   // ROAS الإعلانات = مبيعات القطع اللي جت من إعلانات المنتج ÷ الصرف. Satin Collection مش منتج، وصرف Meta اللي ماتقسمش: تحت TOTAL.
   assert.deepEqual(t.slice(3), [
-    [1, 'Blush', 3, 1, 2, 450, 200, 1.25],
-    [2, 'Lip Oil', 1, 1, 0, 100, 753, 0.13],
-    ['', 'TOTAL', 4, 2, 2, 550, 953, 0.37],
-    ['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', 47, '']]);
+    [1, 'Blush', 3, 1, 2, 0, 450, 200, 1.25],
+    [2, 'Lip Oil', 1, 1, 0, 0, 100, 753, 0.13],
+    ['', 'TOTAL', 4, 2, 2, 0, 550, 953, 0.37],
+    ['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', '', 47, '']]);
   assert.match(String(t[1][0]), /نصيبه من الكتالوج \(من Meta\)/);
   // الكامبين اتقفلت: لسه ظاهرة (صرفت الشهر ده)، رمادي
   e.doc.ACTIVE_CAMPAIGNS = '{}';
@@ -788,7 +789,7 @@ test('شيت المشتريات: 🛒 بيعمله، والكامبينز على
   assert.match(e.doc.STATUS_PURCH, /✓ 1 كامبين، 2 منتج/);
 });
 
-test('شيت المشتريات: تاب الألوان، كل ألوان المنتج اللي اتباع الشهر ده من الأكتر للأقل والستوك، وفلتر (سلايسر) على المنتج بيفضل زي ما هو', () => {
+test('شيت المشتريات: تاب الألوان، كل ألوان المنتج اللي اتباع الشهر ده من الأكتر للأقل والستوك، وخانة بحث باسم المنتج (أو أكتر) بتفضل زي ما هي', () => {
   const probe = env(), today = probe.c.todayKey_();
   const variant = (id, handle, product, title, qty) => ({ id: 'gid://shopify/ProductVariant/' + id, title, inventoryQuantity: qty, product: { handle, title: product } });
   const variants = [variant(11, 'lip-oil', 'Lip Oil', 'Red', 2), variant(12, 'lip-oil', 'Lip Oil', 'Pink', 15), variant(13, 'lip-oil', 'Lip Oil', 'Nude', 0),
@@ -805,18 +806,27 @@ test('شيت المشتريات: تاب الألوان، كل ألوان الم�
   e.c.setupAll(); e.c.liveTick(); e.c.liveTick();
   const made = purchBookFake(e);
   e.c.purchasingNow();
-  const sh = made[0].getSheetByName('الألوان'), v = sh.getDataRange().getValues();
-  assert.deepEqual(v[2], ['المنتج', 'اللون / النوع', 'القطع المتباعة الشهر ده', 'الستوك دلوقتي']);
-  // Lip Oil (11 قطعة) قبل Blush. Nude مااتباعش (أوردره رجع) بس ظاهر في الآخر. Brush مااتباعش خالص: مش ظاهر.
-  assert.deepEqual(v.slice(3), [['Lip Oil', 'Red', 6, 2], ['Lip Oil', 'Pink', 5, 15], ['Lip Oil', 'Nude', 0, 0], ['Blush', '— (نوع واحد)', 1, 1]]);
-  assert.equal(sh.attr(6, 4).fc, '#b91c1c', 'الستوك صفر أحمر');
-  assert.equal(sh.slicers.length, 1);
-  const sl = sh.slicers[0];
-  assert.deepEqual([sl.range.row, sl.range.col, sl.range.rows, sl.range.cols, sl.row, sl.col, sl.col0], [3, 1, 5, 4, 3, 6, 1], 'الفلتر على عمود المنتج من العناوين لآخر صف');
-  // تحديث تاني: نفس السلايسر، والرينج على الصفوف الجديدة
+  const book = made[0], sh = book.getSheetByName('الألوان'), ds = book.getSheetByName('بيانات الألوان'), v = () => sh.getDataRange().getValues();
+  // الصفوف في تاب مخفي: Lip Oil (11 قطعة) قبل Blush. Nude مااتباعش (أوردره رجع) بس ظاهر في الآخر. Brush مااتباعش خالص: مش ظاهر.
+  assert.equal(ds.isSheetHidden(), true, 'تاب البيانات مخفي');
+  assert.deepEqual(ds.getDataRange().getValues(), [['المنتج', 'اللون / النوع', 'القطع', 'الستوك'],
+    ['Lip Oil', 'Red', 6, 2], ['Lip Oil', 'Pink', 5, 15], ['Lip Oil', 'Nude', 0, 0], ['Blush', '— (نوع واحد)', 1, 1]]);
+  // خانة البحث فوق الجدول، والجدول معادلة FILTER على اللي مكتوب فيها
+  assert.deepEqual(v()[2], ['🔎 اكتب اسم المنتج:', '', '', 'مثال: concealer, lip']);
+  assert.deepEqual(v()[3], ['المنتج', 'اللون / النوع', 'القطع المتباعة الشهر ده', 'الستوك دلوقتي']);
+  assert.ok((sh.merges || []).some(m => m.join() === '3,2,1,2'), 'خانة البحث B3:C3');
+  assert.equal(sh.getRange(5, 1).getFormula(), "=IF(LEN(TRIM($B$3))=0, FILTER('بيانات الألوان'!A2:D5, 'بيانات الألوان'!A2:A5<>\"\"), " +
+    "IFERROR(FILTER('بيانات الألوان'!A2:D5, BYROW('بيانات الألوان'!A2:A5, LAMBDA(x, SUMPRODUCT((TRIM(SPLIT($B$3, \",،\" & CHAR(10)))<>\"\")*" +
+    "ISNUMBER(SEARCH(TRIM(SPLIT($B$3, \",،\" & CHAR(10))), x)))>0))), \"مفيش منتج بالاسم ده: اكتب جزء من الاسم بس، أو امسح الخانة\"))");
+  assert.equal(sh.cfRules.length, 1, 'الستوك صفر أحمر (تنسيق شرطي)');
+  assert.equal(sh.cfRules[0].map(x => x[0]).join(), 'whenFormulaSatisfied,setFontColor,setRanges');
+  // اللي اتكتب في خانة البحث بيفضل بعد التحديث، وسلايسر النسخة القديمة بيتشال
+  sh.getRange(3, 2).setValue('lip, blush');
+  sh.slicers = [{ remove: () => { sh.slicers = []; } }];
   e.c.purchasingSync_();
-  assert.equal(sh.slicers.length, 1, 'مااتعملش سلايسر تاني');
-  assert.equal(sh.slicers[0], sl);
+  assert.equal(sh.getRange(3, 2).getValue(), 'lip, blush');
+  assert.equal(sh.slicers.length, 0, 'السلايسر القديم اتشال');
+  assert.equal(book.getSheets().length, 4, 'مااتعملش تاب تاني');
 });
 
 test('شيت المشتريات: صرف صفحة الباندل بيتقسم على المنتجات اللي جواه (والهدية مابتاخدش صرف ولا مبيعات)، وقطع الباندل من إعلاناته', () => {
@@ -847,9 +857,48 @@ test('شيت المشتريات: صرف صفحة الباندل بيتقسم ع�
   const t = made[0].getSheetByName('الأكثر مبيعًا').getDataRange().getValues();
   // الـ 500 كلهم على Lip Oil (Brush هدية)، والـ 400 كلهم مبيعات Lip Oil. Brush: قطعة من الباندل (من إعلاناته) وقطعة من جوجل.
   assert.deepEqual(t.slice(3), [
-    [1, 'Brush', 2, 1, 1, 100, 0, ''],
-    [2, 'Lip Oil', 1, 1, 0, 400, 500, 0.8],
-    ['', 'TOTAL', 3, 2, 1, 500, 500, 0.8]]);
+    [1, 'Brush', 2, 1, 0, 1, 100, 0, ''],
+    [2, 'Lip Oil', 1, 1, 0, 0, 400, 500, 0.8],
+    ['', 'TOTAL', 3, 2, 0, 1, 500, 500, 0.8]]);
+});
+
+test('شيت المشتريات: التقديري (من جوه التطبيق من غير إعلان) في أوردرات الإعلانات، والكامبين من UTM ID، وإعلان منتج تاني مش أورجانيك', () => {
+  const probe = env(), today = probe.c.todayKey_(), at = hm => ' ' + today + 'T' + hm + ':00+03:00', B = '(blank)', D = 'Direct(Chancestoreegy)';
+  const flow = (id, hm, total, a, products, x) => ['gid://shopify/Order/' + id, ' #' + id, ' Name', B, total, at(hm), B, B, B, B, B].concat(a, [products, '4655075'], x || ['', '', '-']);
+  const blush = Object.assign(adRow(today, '333', 100), { campaign_id: 'C2', campaign_name: 'Blush Camp', adset_id: 'S2', adset_name: 'Set 2' });
+  const e = env({ orderHead: FLOW_HEAD.concat(['Journey']),
+    ads: { [A1]: [adRow(today, '111', 600), blush] },
+    creatives: { 111: 'https://chance-cosmetics.com/products/lip-oil', 333: 'https://chance-cosmetics.com/products/blush' },
+    shop: { 'lip-oil': { title: 'Lip Oil', handle: 'lip-oil', price: 30000 }, blush: { title: 'Blush', handle: 'blush', price: 15000 } },
+    activeAds: { [A1]: ['111'] }, // كامبين Blush اتقفلت
+    orders: [
+      flow(1, '10:00', 300, ['Camp', 'Ad 111', 'fb', 'Facebook'], 'Lip Oil x1'), // أكيد: إعلان 111
+      flow(2, '10:30', 150, ['facebook', B, B, 'Facebook'], 'Blush x1', ['C2', '', '-']), // أكيد: الكامبين بس (UTM ID)
+      flow(3, '11:00', 200, [B, B, B, D], 'Lip Oil x1', ['', '', 'ua=FB']), // تقديري: Lip Oil عليه صرف النهارده
+      flow(4, '11:30', 100, [B, B, B, D], 'Serum x1', ['', '', 'ua=IG']), // تقديري: Serum مالوش صرف، بيتقسم على كل اللي صرف
+      flow(5, '12:00', 300, [B, B, B, 'Google'], 'Lip Oil x1'), // أورجانيك
+      flow(6, '12:30', 450, ['Camp', 'Ad 111', 'fb', 'Facebook'], 'Lip Oil x1 | Blush x1'), // Blush جت من إعلان Lip Oil
+    ] });
+  e.c.setupAll();
+  const st = e.ss.getSheetByName('Settings'), keys = st.getDataRange().getValues().map(r => r[0]);
+  st.getRange(keys.indexOf('business.store_domains') + 1, 2).setValue('chance-cosmetics.com');
+  e.c.liveTick(); e.c.liveTick();
+  const made = purchBookFake(e);
+  e.c.purchasingNow();
+  const rows = n => made[0].getSheetByName(n).getDataRange().getValues();
+  // الكامبينز: Lip Oil = 1 + 1 (تقديري كله ليه) + 600/700 من Serum + 1 = 3.9، و Blush = 1 من UTM ID + 100/700 = 1.1. المبيعات معاهم بنفس النصيب.
+  assert.deepEqual(rows('الكامبينز').slice(3), [
+    ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 3.9, 1.73],
+    ['مقفولة', 'Blush Camp', 'Blush', 'https://chance-cosmetics.com/products/blush', 100, 1.1, 1.64],
+    ['TOTAL', '2 كامبين', '', '', 700, 5, 1.71]]);
+  // الأكثر مبيعًا: Lip Oil 3 من إعلاناته (منها 1 تقديري) و 1 جوجل. Blush: 1 من كامبينه و 1 من إعلان Lip Oil. Serum: تقديري بس مالوش صرف: من إعلانات تانية.
+  const t = rows('الأكثر مبيعًا');
+  assert.deepEqual(t.slice(3), [
+    [1, 'Lip Oil', 4, 3, 0, 1, 1100, 600, 1.33],
+    [2, 'Blush', 2, 1, 1, 0, 300, 100, 1.5],
+    [3, 'Serum', 1, 0, 1, 0, 100, 0, ''],
+    ['', 'TOTAL', 7, 4, 2, 1, 1500, 700, 1.36]]);
+  assert.match(String(t[1][0]), /التقديري \(أوردر فيه أثر إعلان من غير ما نعرف الإعلان: 1 قطعة الشهر ده\)/);
 });
 
 test('صرف الكتالوج بيتسحب على 7 أيام في المرة، ولو Meta قالت فترة أصغر بيتقسم لحد يوم واحد', () => {

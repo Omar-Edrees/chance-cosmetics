@@ -4,22 +4,27 @@
  * catalog split from Meta (a few calls); openById isn't a URL fetch. With every 🔄 (every 3 hours) and from the menu (🛒).
  * Its link: Settings purchasing.sheet_url. Empty: 🛒 makes the sheet in the Drive of who runs it and writes the link there.
  * This month (from the 1st to today), every order but the cancelled and the returned ones (orderKept_, like توب 100).
+ * An order's ad, as in Meta Campaigns (1.125.0): its UTMs' ad, else its ad set's ads, else its campaign's (purchOrderAds_);
+ * a Meta order with no ad of ours known is the estimate (التقديري). Google, the bio, direct and manual orders: organic.
  *   الكامبينز: every Meta campaign whose ads go to a product's own page (Ad Map: a product in Products), one row per
  *     campaign and product. Not catalog / Advantage+ ads, not collection or home pages, not the messages accounts (their
- *     orders don't come with the ad). Status now, the campaign, the product, its Shopify link, spend, orders (from those
- *     ads) and ROAS (their orders' totals ÷ the spend). Running ones first, then by spend.
- *   الأكثر مبيعًا (1.124.0): pieces sold per product (every line of every order, whatever brought it), most first, and how
- *     many of them came from the product's own ads. Spend = the ads on its own page + its part of the catalog ads (Meta's
- *     split of the month, every product however small) + its part of a bundle page's ads (purchSpend_). ROAS الإعلانات =
- *     the sales of the pieces from its own ads ÷ that spend (not every sale: most pieces of many products come from Google,
- *     the bio, messages or another product's ad). Under TOTAL: the spend that's on none of these products.
+ *     orders don't come with the ad). Status now, the campaign, the product, its Shopify link, spend, orders (the sure ones
+ *     + the estimate: an order from inside the app, shared by spend over the Meta ads on its product that day, like dupData_)
+ *     and ROAS (their orders' totals ÷ the spend). Running ones first, then by spend.
+ *   الأكثر مبيعًا (1.124.0): pieces sold per product (every line of every order, whatever brought it), most first: from its own
+ *     ads (sure + estimate), from other ads (another product's, home, a collection), organic. Spend = the ads on its own page
+ *     + its part of the catalog ads (Meta's split of the month, every product however small) + its part of a bundle page's
+ *     ads (purchSpend_). ROAS الإعلانات = the sales of the pieces from its own ads ÷ that spend. Under TOTAL: the spend that's
+ *     on none of these products.
  *   الألوان: the colors / sizes of every product that sold this month, pieces sold (Shopify Orders' Variants column) and
- *     the stock now, the products in the order of الأكثر مبيعًا and their variants from the most sold. A slicer on the
- *     product column picks one product or several (with a search box).
+ *     the stock now, the products in the order of الأكثر مبيعًا and their variants from the most sold. A search box on top
+ *     (1.125.0): a product's name or part of it, several with commas; the table (a FILTER of a hidden tab) shows only those.
  */
 const PURCH = {
   KEY: 'purchasing.sheet_url', NAME: 'Chance — المشتريات', CAMPS: 'الكامبينز', TOP: 'الأكثر مبيعًا', VARS: 'الألوان',
-  MONEY: '#,##0', COUNT: '#,##0', RATIO: '0.00', DARK: '#1f2937', HEAD: '#fff200', TOTAL: '#e5e7eb', ON: '#137333', OFF: '#6b7280'
+  VDATA: 'بيانات الألوان', SEARCH: '🔎 اكتب اسم المنتج:', NONE: 'مفيش منتج بالاسم ده: اكتب جزء من الاسم بس، أو امسح الخانة',
+  MONEY: '#,##0', COUNT: '#,##0', ORDERS: '#,##0.0', RATIO: '0.00', DARK: '#1f2937', HEAD: '#fff200', TOTAL: '#e5e7eb', ON: '#137333',
+  OFF: '#6b7280', BOX: '#fef9c3', RED: '#b91c1c'
 };
 
 /* The purchasing spreadsheet from Settings, or null (not set). A link that doesn't open throws. */
@@ -70,67 +75,70 @@ function purchWrite_(book) {
   const today = todayKey_(), month0 = today.slice(0, 8) + '01', p = today.split('-').map(Number);
   const month = Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'MMM-yyyy');
   const at = 'اتحدث ' + nowText_() + ' — من أول الشهر لحد النهارده، من غير الأوردرات اللي اتلغت أو رجعت';
-  const bundles = purchBundles_(), spend = purchSpend_(month0, today, bundles), sales = purchSales_(month0, today, bundles, spend.tiktok);
-  const camps = purchCamps_(month0, today), top = purchTop_(sales, spend);
+  const bundles = purchBundles_(), X = purchAdsIndex_(), spend = purchSpend_(month0, today, bundles);
+  const sales = purchSales_(month0, today, bundles, spend, X), camps = purchCamps_(month0, today, X), top = purchTop_(sales, spend);
   const vars = purchVariants_(sales.ids, top.map(t => t.name));
   const first = book.getSheets()[0], fresh = book.getSheets().length === 1 && !book.getSheetByName(PURCH.CAMPS) && first.getLastRow() === 0;
   if (fresh) first.setName(PURCH.CAMPS); // a new sheet: its empty first tab is the first one here
+  const one = v => Math.round(v * 10) / 10;
 
   // الكامبينز
   const link = purchLinks_();
-  const campRows = camps.map(c => [c.running ? 'شغالة 🟢' : 'مقفولة', c.name, c.product, link[c.product] || '', round2_(c.spend), c.orders,
+  const campRows = camps.map(c => [c.running ? 'شغالة 🟢' : 'مقفولة', c.name, c.product, link[c.product] || '', round2_(c.spend), one(c.orders),
     ratioOrBlank_(c.revenue, c.spend, 2)]);
   const ct = camps.reduce((t, c) => { t.spend += c.spend; t.orders += c.orders; t.revenue += c.revenue; return t; }, { spend: 0, orders: 0, revenue: 0 });
   purchTab_(book, PURCH.CAMPS, 0, {
-    title: 'الكامبينز على منتجات دايركت — ' + month, note: at + '. من غير الكتالوج وصفحات الكوليكشن والمسجات.',
-    headers: ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات', 'ROAS'],
+    title: 'الكامبينز على منتجات دايركت — ' + month,
+    note: at + '. من غير الكتالوج وصفحات الكوليكشن والمسجات. الأوردرات = الأكيدة (الإعلان أو الأد سيت أو الكامبين في UTM) + التقديري ' +
+      '(أوردر من جوه فيسبوك أو إنستجرام من غير ما نعرف الإعلان: بيتقسم بالصرف على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم، زي Meta Campaigns).',
+    headers: ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS'],
     rows: campRows, empty: 'مفيش كامبينات على منتجات دايركت صرفت الشهر ده',
-    total: ['TOTAL', camps.length + ' كامبين', '', '', round2_(ct.spend), ct.orders, ratioOrBlank_(ct.revenue, ct.spend, 2)],
-    nf: ['@', '@', '@', '@', PURCH.MONEY, PURCH.COUNT, PURCH.RATIO], widths: [110, 320, 220, 300, 130, 90, 70],
+    total: ['TOTAL', camps.length + ' كامبين', '', '', round2_(ct.spend), one(ct.orders), ratioOrBlank_(ct.revenue, ct.spend, 2)],
+    nf: ['@', '@', '@', '@', PURCH.MONEY, PURCH.ORDERS, PURCH.RATIO], widths: [110, 320, 220, 300, 130, 110, 70],
     color: r => (r[0] === 'مقفولة' ? PURCH.OFF : null), colorCol: 0, bold: [0, 4, 5]
   });
 
   // الأكثر مبيعًا
-  const tt = top.reduce((t, x) => { ['units', 'adUnits', 'revenue', 'adRevenue', 'spend'].forEach(k => { t[k] += x[k]; }); return t; },
-    { units: 0, adUnits: 0, revenue: 0, adRevenue: 0, spend: 0 });
+  const tt = top.reduce((t, x) => { ['units', 'own', 'other', 'revenue', 'ownRevenue', 'spend'].forEach(k => { t[k] += x[k]; }); return t; },
+    { units: 0, own: 0, other: 0, revenue: 0, ownRevenue: 0, spend: 0 });
   const rest = spend.total - tt.spend;
   purchTab_(book, PURCH.TOP, 1, {
     title: 'الأكثر مبيعًا — ' + month,
-    note: at + '. الصرف = إعلانات صفحة المنتج + نصيبه من الكتالوج' + (spend.catalog === 'meta' ? ' (من Meta)' : ' (⚠️ من غير الصرف الصغير: Meta ماردتش)') +
-      ' + نصيبه من صفحة الباندل. ROAS الإعلانات = مبيعات القطع اللي جت من إعلانات المنتج ÷ الصرف.',
-    headers: ['#', 'المنتج', 'القطع المتباعة الشهر ده', 'منها من إعلانات المنتج', 'منها من غير إعلاناته (جوجل، بايو، مسجات، إعلان منتج تاني ...)',
-      'المبيعات (كل القطع)', 'الصرف (دايركت + كتالوج + باندل)', 'ROAS الإعلانات'],
-    rows: top.map((x, i) => [i + 1, x.name, x.units, x.adUnits, x.units - x.adUnits, round2_(x.revenue), round2_(x.spend), ratioOrBlank_(x.adRevenue, x.spend, 2)]),
+    note: at + '. من إعلاناته = الأكيد (UTM) + التقديري (أوردر فيه أثر إعلان من غير ما نعرف الإعلان: ' + sales.est + ' قطعة الشهر ده). ' +
+      'الصرف = إعلانات صفحة المنتج + نصيبه من الكتالوج' + (spend.catalog === 'meta' ? ' (من Meta)' : ' (⚠️ من غير الصرف الصغير: Meta ماردتش)') +
+      ' + نصيبه من صفحة الباندل. ROAS الإعلانات = مبيعات القطع اللي جت من إعلاناته ÷ الصرف.',
+    headers: ['#', 'المنتج', 'القطع المتباعة الشهر ده', 'منها من إعلاناته (أكيد + تقديري)', 'منها من إعلانات تانية (منتج تاني، هوم، كوليكشن)',
+      'منها أورجانيك (جوجل، بايو، مانيوال، دايركت)', 'المبيعات (كل القطع)', 'الصرف (دايركت + كتالوج + باندل)', 'ROAS الإعلانات'],
+    rows: top.map((x, i) => [i + 1, x.name, x.units, x.own, x.other, x.units - x.own - x.other, round2_(x.revenue), round2_(x.spend),
+      ratioOrBlank_(x.ownRevenue, x.spend, 2)]),
     empty: 'مفيش مبيعات الشهر ده لسه',
-    total: ['', 'TOTAL', tt.units, tt.adUnits, tt.units - tt.adUnits, round2_(tt.revenue), round2_(tt.spend), ratioOrBlank_(tt.adRevenue, tt.spend, 2)],
-    after: rest >= 1 ? [['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', round2_(rest), '']] : [],
-    nf: ['0', '@', PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.MONEY, PURCH.MONEY, PURCH.RATIO], widths: [40, 320, 110, 110, 170, 120, 150, 90], bold: [1, 2, 7]
+    total: ['', 'TOTAL', tt.units, tt.own, tt.other, tt.units - tt.own - tt.other, round2_(tt.revenue), round2_(tt.spend),
+      ratioOrBlank_(tt.ownRevenue, tt.spend, 2)],
+    after: rest >= 1 ? [['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', '', round2_(rest), '']] : [],
+    nf: ['0', '@', PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.MONEY, PURCH.MONEY, PURCH.RATIO],
+    widths: [40, 300, 100, 120, 130, 130, 110, 130, 80], bold: [1, 2, 3, 8]
   });
 
   // الألوان
-  const vt = purchTab_(book, PURCH.VARS, 2, {
-    title: 'ألوان المنتجات — ' + month, note: at + '. اختار المنتج أو أكتر من الفلتر اللي على الشمال.',
-    headers: ['المنتج', 'اللون / النوع', 'القطع المتباعة الشهر ده', 'الستوك دلوقتي'],
-    rows: vars.rows, empty: vars.why || 'مفيش ألوان اتباعت الشهر ده لسه',
-    nf: ['@', '@', PURCH.COUNT, PURCH.COUNT], widths: [320, 220, 150, 110], bold: [0, 2],
-    color: r => (r[3] === 0 ? '#b91c1c' : null), colorCol: 3
+  purchVarsTab_(book, {
+    title: 'ألوان المنتجات — ' + month,
+    note: at + '. اكتب اسم المنتج (أو جزء منه) في الخانة الصفرا، ولو أكتر من منتج افصل بينهم بفاصلة. امسح الخانة تظهر كل المنتجات.',
+    rows: vars.rows, empty: vars.why || 'مفيش ألوان اتباعت الشهر ده لسه'
   });
-  purchSlicer_(vt.sh, vt.last);
   return { camps: camps.length, products: top.length, variants: vars.rows.length };
 }
 
 /*
- * This month's kept orders: {ids (Set of order IDs), per product: units, revenue, adUnits, adRevenue}. Every order but the
- * cancelled and returned ones, whatever brought it. Each order's total is split over its products by their price
- * (purchPrices_; by pieces when one has none), and a bundle's gift ("free" in its title) gets none of it.
- * ad…: the pieces (and their part of the sales) that came from the product's own ads: a Meta order from an ad on its page
- * or on a bundle it's in, any product of an order from a catalog ad, and a TikTok order's products that had TikTok spend.
- * Orders from another product's ad, messages, Google, the bio, direct and manual orders aren't.
+ * This month's kept orders: {ids (Set of order IDs), per product: units, revenue, own, ownRevenue, other; est (pieces from
+ * the estimate)}. Every order but the cancelled and returned ones, whatever brought it. Each order's total is split over
+ * its products by their price (purchPrices_; by pieces when one has none), and a bundle's gift ("free" in its title) gets
+ * none of it. own…: the pieces (and their part of the sales) from the product's own ads, sure or estimated (purchSource_);
+ * other: from an ad that isn't on it (another product, home, a collection). The rest is organic.
  */
-function purchSales_(month0, today, bundles, tiktok) {
-  const out = { ids: new Set(), units: {}, revenue: {}, adUnits: {}, adRevenue: {} }, price = purchPrices_();
+function purchSales_(month0, today, bundles, spend, X) {
+  const out = { ids: new Set(), units: {}, revenue: {}, own: {}, ownRevenue: {}, other: {}, est: 0 }, price = purchPrices_();
   if (!ss_().getSheetByName(APP.T.ORDERS)) return out;
-  const idx = adMapIndex_(), catAds = catalogAdIds_(), inOrder = orderBundlesMap_(), add = (k, n, v) => { out[k][n] = (out[k][n] || 0) + v; };
+  const inOrder = orderBundlesMap_(), known = metaIdsOf_(), add = (k, n, v) => { out[k][n] = (out[k][n] || 0) + v; };
   recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, month0).forEach(o => {
     const d = asKey_(o[2]);
     if (!d || d < month0 || d > today || !orderKept_(o)) return;
@@ -145,23 +153,74 @@ function purchSales_(month0, today, bundles, tiktok) {
     (inOrder.get(String(o[0])) || []).forEach(b => { const x = bundles.byTitle[norm_(b.title)]; if (x) x.items.forEach(i => { if (i.free) free.add(i.name); }); });
     const priced = items.every(i => price[i.name]), w0 = i => (free.has(i.name) ? 0 : (priced ? price[i.name] : 1) * i.qty);
     const sum0 = items.reduce((a, i) => a + w0(i), 0), w = sum0 > 0 ? w0 : (i => i.qty), sum = sum0 > 0 ? sum0 : items.reduce((a, i) => a + i.qty, 0);
-    // The products this order's ad was on.
-    let mine = null;
-    const ad = String(o[14] || '');
-    if (o[3] === 'META' && ad) {
-      if (catAds.has('META|' + ad)) mine = { all: true };
-      else {
-        const m = idx.get(adKey_('META', ad, '', '', ''));
-        if (m) { const b = bundles.bySpend[norm_(m.product)]; mine = new Set([m.product].concat(b ? b.items.map(i => i.name) : [])); }
-      }
-    } else if (o[3] === 'TIKTOK') mine = tiktok;
+    const src = purchSource_(o, X, bundles, spend, known);
     items.forEach(i => {
       const v = sum > 0 ? num_(o[7]) * w(i) / sum : 0;
       add('units', i.name, i.qty); add('revenue', i.name, v);
-      if (mine && (mine.all || mine.has(i.name))) { add('adUnits', i.name, i.qty); add('adRevenue', i.name, v); }
+      if (!src) return;
+      if (src.own(i.name)) { add('own', i.name, i.qty); add('ownRevenue', i.name, v); if (src.est) out.est += i.qty; } else add('other', i.name, i.qty);
     });
   });
   return out;
+}
+
+/*
+ * Where an order came from, for its products: null = no ad (Google, the bio, direct, manual orders): organic. Else
+ * {own(name): that product's piece came from its own ads, est: no ad of ours known (the estimate)}.
+ *   Meta: the ads of its UTMs (purchOrderAds_): their products, and the products in the bundle of a bundle page; a catalog
+ *   ad: every product. A Meta order with no ad of ours known (ordered inside the app, a Facebook link, an ad not in the sheet
+ *   any more): the estimate, on its products that had spend this month (like orderAdProduct_: what it bought). From an ad
+ *   account that isn't in the sheet (outsideMeta_): another ad. TikTok: the products with TikTok spend.
+ */
+function purchSource_(o, X, bundles, spend, known) {
+  if (o[3] === 'TIKTOK') return { own: n => spend.tiktok.has(n), est: !o[14] };
+  if (o[3] !== 'META') return null;
+  if (outsideMeta_(o, known)) return { own: () => false, est: false };
+  const ads = purchOrderAds_(o, X);
+  if (!ads.length) return { own: n => (spend.by[n] || 0) > 0, est: true };
+  const set = new Set();
+  let all = false;
+  ads.forEach(ad => {
+    if (X.catAds.has('META|' + ad)) { all = true; return; }
+    const m = X.idx.get(adKey_('META', ad, '', '', ''));
+    if (!m) return;
+    set.add(m.product);
+    const b = bundles.bySpend[norm_(m.product)];
+    if (b) b.items.forEach(i => set.add(i.name));
+  });
+  return { own: n => all || set.has(n), est: false };
+}
+
+/*
+ * A Meta order's ads, from its UTMs, like dupData_: the ad (Ad ID, or UTM content when it's an ad's ID), else every ad of its
+ * ad set (Ad set ID), else of its campaign (Campaign ID, or the campaign's name in UTM campaign / source). [] = no ad of ours.
+ */
+function purchOrderAds_(o, X) {
+  if (o[3] !== 'META') return [];
+  const has = id => X.ads.has(id) || X.catAds.has('META|' + id) || !!X.idx.get(adKey_('META', id, '', '', ''));
+  const ad = [String(o[14] || '').trim(), String(o[13] || '').trim()].find(id => id && has(id));
+  if (ad) return [ad];
+  const s = String(o[17] || ''), c = String(o[16] || ''), byName = X.names[norm_(o[12])] || X.names[norm_(o[11])];
+  const list = (s && X.sets[s]) || (c && X.camps[c]) || (byName && X.camps[byName]);
+  return list ? Array.from(list) : [];
+}
+
+/* The Meta ads of the last 60 days (Ads Raw): {idx (Ad Map), catAds, ads (Set), sets / camps: id → Set of ads, names: campaign name → id}. */
+function purchAdsIndex_() {
+  const X = { idx: adMapIndex_(), catAds: catalogAdIds_(), ads: new Set(), sets: {}, camps: {}, names: {} };
+  const put = (m, k, ad) => { (m[k] = m[k] || new Set()).add(ad); };
+  recentRows_(APP.T.ADS, ADS_HEADERS.length, 1, asKey_, shiftKey_(todayKey_(), -60)).forEach(a => {
+    const ad = String(a[8] || '');
+    if (a[1] !== 'META' || !ad) return;
+    X.ads.add(ad);
+    if (a[6]) put(X.sets, String(a[6]), ad);
+    if (a[4]) {
+      put(X.camps, String(a[4]), ad);
+      const n = norm_(a[5]);
+      if (n && !X.names[n]) X.names[n] = String(a[4]); // the newest row first: its name wins
+    }
+  });
+  return X;
 }
 
 /* Product name → its price: Products, else the store's price (Shopify Stock). */
@@ -263,41 +322,58 @@ function purchCatalog_(month0, today) {
 
 /*
  * [{id, name, product, running, spend, orders, revenue}]: Meta campaign × product, for the ads on a product's own page.
- * Orders: this month's kept orders that came from one of those ads (UTM → ad), the order's total as its sales.
+ * Orders: this month's kept orders from one of those ads (purchOrderAds_: the ad, its ad set or its campaign; the order's
+ * total as its sales), and the estimate like dupData_: a Meta order from inside the app with no ad of ours known, shared by
+ * spend over the Meta ads on its product that day (every Meta ad that day when none was), its part of the total with it.
  */
-function purchCamps_(month0, today) {
-  const idx = adMapIndex_(), catAds = catalogAdIds_(), running = activeCampaigns_(), prods = new Set(products_().map(p => p.name));
-  const msg = msgAccounts_(), rows = new Map(), adOf = {};
+function purchCamps_(month0, today, X) {
+  const running = activeCampaigns_(), prods = new Set(products_().map(p => p.name)), msg = msgAccounts_(), rows = new Map(), adOf = {}, dayAds = {};
   recentRows_(APP.T.ADS, ADS_HEADERS.length, 1, asKey_, month0).forEach(a => {
-    const d = asKey_(a[0]), ad = String(a[8] || '');
-    if (a[1] !== 'META' || !ad || d < month0 || d > today || catAds.has('META|' + ad) || msg.has(String(a[2]).replace(/^act_/i, ''))) return;
-    const m = idx.get(adKey_('META', ad, '', '', ''));
-    if (!m || !prods.has(m.product)) return;
-    const id = String(a[4] || a[5]), k = id + '|' + m.product;
-    if (!rows.has(k)) rows.set(k, { id: id, name: String(a[5] || id), product: m.product, running: !!running[id], spend: 0, orders: 0, revenue: 0 });
-    rows.get(k).spend += num_(a[10]);
-    adOf[ad] = k;
+    const d = asKey_(a[0]), ad = String(a[8] || ''), s = num_(a[10]);
+    if (a[1] !== 'META' || !ad || d < month0 || d > today) return;
+    const cat = X.catAds.has('META|' + ad), m = cat ? null : X.idx.get(adKey_('META', ad, '', '', ''));
+    let k = null;
+    if (m && prods.has(m.product) && !msg.has(String(a[2]).replace(/^act_/i, ''))) {
+      const id = String(a[4] || a[5]);
+      k = id + '|' + m.product;
+      if (!rows.has(k)) rows.set(k, { id: id, name: String(a[5] || id), product: m.product, running: !!running[id], spend: 0, orders: 0, revenue: 0 });
+      rows.get(k).spend += s;
+      adOf[ad] = k;
+    }
+    if (s > 0 && a[4]) (dayAds[d] = dayAds[d] || []).push({ k: k, spend: s, product: cat ? APP.CATALOG : m ? m.product : '' });
   });
-  if (ss_().getSheetByName(APP.T.ORDERS)) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, month0).forEach(o => {
-    const d = asKey_(o[2]), k = o[3] === 'META' && o[14] ? adOf[String(o[14])] : null;
-    if (!k || !d || d < month0 || d > today || !orderKept_(o)) return;
-    const x = rows.get(k);
-    x.orders++; x.revenue += num_(o[7]);
-  });
+  if (ss_().getSheetByName(APP.T.ORDERS)) {
+    const known = metaIdsOf_();
+    recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, month0).forEach(o => {
+      const d = asKey_(o[2]);
+      if (o[3] !== 'META' || !d || d < month0 || d > today || !orderKept_(o) || outsideMeta_(o, known)) return;
+      const ads = purchOrderAds_(o, X), total = num_(o[7]);
+      if (ads.length) {
+        const ks = Array.from(new Set(ads.map(ad => adOf[ad]).filter(Boolean))).sort((x, y) => rows.get(y).spend - rows.get(x).spend);
+        const k = ks.find(x => rows.get(x).product === o[5]) || ks[0];
+        if (k) { rows.get(k).orders++; rows.get(k).revenue += total; }
+        return;
+      }
+      if (!metaTrace_(o)) return;
+      const list = dayAds[d] || [], same = list.filter(y => y.product && y.product === o[5]), use = same.length ? same : list;
+      const tot = use.reduce((t, y) => t + y.spend, 0);
+      if (tot > 0) use.forEach(y => { if (!y.k) return; const x = rows.get(y.k), f = y.spend / tot; x.orders += f; x.revenue += f * total; });
+    });
+  }
   return Array.from(rows.values()).filter(x => x.spend > 0 || x.orders)
     .sort((a, b) => (b.running - a.running) || (b.spend - a.spend) || (b.orders - a.orders));
 }
 
 /*
- * [{name, units, adUnits, revenue, adRevenue, spend}] most pieces first: every product that sold this month, and the
+ * [{name, units, own, other, revenue, ownRevenue, spend}] most pieces first: every product that sold this month, and the
  * products in Products that had spend and sold nothing (at the end).
  */
 function purchTop_(sales, spend) {
   const prods = new Set(products_().map(p => p.name)), names = new Set(Object.keys(sales.units));
   Object.keys(spend.by).forEach(n => { if (prods.has(n) && spend.by[n] > 0) names.add(n); });
   const v = (k, n) => sales[k][n] || 0;
-  return Array.from(names).map(n => ({ name: n, units: v('units', n), adUnits: v('adUnits', n), revenue: v('revenue', n), adRevenue: v('adRevenue', n),
-    spend: spend.by[n] || 0 })).sort((a, b) => (b.units - a.units) || (b.spend - a.spend) || (a.name < b.name ? -1 : 1));
+  return Array.from(names).map(n => ({ name: n, units: v('units', n), own: v('own', n), other: v('other', n), revenue: v('revenue', n),
+    ownRevenue: v('ownRevenue', n), spend: spend.by[n] || 0 })).sort((a, b) => (b.units - a.units) || (b.spend - a.spend) || (a.name < b.name ? -1 : 1));
 }
 
 /*
@@ -370,15 +446,69 @@ function purchTab_(book, name, index, t) {
 }
 
 /*
- * The variants tab's filter: a slicer on the product column (one product or several, with a search box), next to the
- * table. Made once; then only its range follows the rows, so the products picked stay picked.
+ * The variants tab (1.125.0): a search box on top (row 3), the table under it (from row 5) a FILTER of the rows written in
+ * a hidden tab, so what's typed shows at once with no script. Empty box: every row. A product's name or part of it, any
+ * case; several with a comma (, or ،) or a new line between them. What's typed stays through every update. The slicer of
+ * 1.123–1.124 goes.
  */
-function purchSlicer_(sh, last) {
-  try {
-    const range = sh.getRange(3, 1, Math.max(last, 4) - 2, 4), have = sh.getSlicers ? sh.getSlicers() : [];
-    if (have.length) { have[0].setRange(range); return; }
-    const s = sh.insertSlicer(range, 3, 6);
-    s.setTitle('اختار المنتج (أو أكتر)');
-    try { s.setColumnFilterCriteria(1, null); } catch (e) { s.setColumnFilterCriteria(1, SpreadsheetApp.newFilterCriteria().setHiddenValues([]).build()); }
-  } catch (e) { console.error('purchasing slicer: ' + errText_(e)); }
+function purchVarsTab_(book, t) {
+  const W = 4, n = t.rows.length;
+  let sh = book.getSheetByName(PURCH.VARS);
+  if (!sh) sh = book.insertSheet(PURCH.VARS, Math.min(2, book.getSheets().length));
+  let ds = book.getSheetByName(PURCH.VDATA);
+  if (!ds) ds = book.insertSheet(PURCH.VDATA, book.getSheets().length);
+
+  // The rows, in the hidden tab.
+  const data = [['المنتج', 'اللون / النوع', 'القطع', 'الستوك']].concat(t.rows);
+  if (data.length > ds.getMaxRows()) ds.insertRowsAfter(ds.getMaxRows(), data.length - ds.getMaxRows());
+  ds.getRange(1, 1, Math.max(ds.getLastRow(), data.length), W).clearContent();
+  ds.getRange(1, 1, data.length, W).setNumberFormats(data.map((r, i) => (i ? ['@', '@', '0', '0'] : ['@', '@', '@', '@']))).setValues(data);
+  try { if (!ds.isSheetHidden()) ds.hideSheet(); } catch (e) { /* مش مهم */ }
+
+  // The tab: what's in the search box now, then everything again.
+  const typed = String(sh.getRange(3, 1).getValue()) === PURCH.SEARCH ? String(sh.getRange(3, 2).getValue()) : '';
+  try { (sh.getSlicers ? sh.getSlicers() : []).forEach(x => x.remove()); } catch (e) { console.error('purchasing slicer: ' + errText_(e)); }
+  const R = 4 + Math.max(n, 1), old = Math.max(sh.getLastRow(), R), oldW = Math.max(sh.getLastColumn(), W);
+  if (R > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), R - sh.getMaxRows());
+  sh.getRange(1, 1, old, oldW).breakApart().clearContent().clearFormat();
+  sh.setConditionalFormatRules([]);
+  const head = [[t.title, '', '', ''], [t.note, '', '', ''], [PURCH.SEARCH, typed, '', 'مثال: concealer, lip'],
+    ['المنتج', 'اللون / النوع', 'القطع المتباعة الشهر ده', 'الستوك دلوقتي']];
+  sh.getRange(1, 1, 4, W).setNumberFormat('@').setValues(head).setVerticalAlignment('middle');
+  sh.getRange(1, 1, 1, W).setBackground(PURCH.DARK).setFontColor('#ffffff').setFontWeight('bold');
+  sh.getRange(1, 1).setFontSize(15);
+  sh.getRange(2, 1, 1, W).setFontColor(PURCH.OFF);
+  sh.getRange(3, 1).setFontWeight('bold').setFontSize(12);
+  sh.getRange(3, 2, 1, 2).merge().setBackground(PURCH.BOX).setFontWeight('bold').setFontSize(12)
+    .setBorder(true, true, true, true, null, null, '#f59e0b', (SpreadsheetApp.BorderStyle || {}).SOLID_MEDIUM);
+  sh.getRange(3, 4).setFontColor(PURCH.OFF);
+  sh.getRange(4, 1, 1, W).setBackground(PURCH.HEAD).setFontWeight('bold').setWrap(true).setHorizontalAlignment('center');
+
+  // The table: the rows of the products in the box.
+  sh.getRange(5, 1, Math.max(n, 1), W).setVerticalAlignment('middle');
+  sh.getRange(5, 3, Math.max(n, 1), 2).setNumberFormat(PURCH.COUNT); // not A5: a formula in a text (@) cell stays text
+  sh.getRange(5, 1, Math.max(n, 1), 1).setFontWeight('bold');
+  sh.getRange(5, 3, Math.max(n, 1), 1).setFontWeight('bold');
+  if (n) {
+    sh.getRange(5, 1).setFormula(purchSearchFormula_(n));
+    sh.setConditionalFormatRules([SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND(ISNUMBER($D5),$D5=0)')
+      .setFontColor(PURCH.RED).setRanges([sh.getRange(5, 4, n, 1)]).build()]);
+  } else sh.getRange(5, 1).setValue(t.empty);
+  sh.setRightToLeft(true);
+  sh.setFrozenRows(4);
+  [300, 220, 150, 160].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.setRowHeight(1, 34);
+  sh.setRowHeight(3, 36);
+  return sh;
+}
+
+/*
+ * The table's formula: every row when the box (B3) is empty; else the rows whose product has one of the words typed (split
+ * on , ، or a new line, each trimmed, any case: SEARCH), or a line that says none.
+ */
+function purchSearchFormula_(n) {
+  const tab = "'" + PURCH.VDATA + "'!", rows = tab + 'A2:D' + (n + 1), names = tab + 'A2:A' + (n + 1);
+  const words = 'TRIM(SPLIT($B$3, ",،" & CHAR(10)))';
+  return '=IF(LEN(TRIM($B$3))=0, FILTER(' + rows + ', ' + names + '<>""), IFERROR(FILTER(' + rows + ', BYROW(' + names +
+    ', LAMBDA(x, SUMPRODUCT((' + words + '<>"")*ISNUMBER(SEARCH(' + words + ', x)))>0))), "' + PURCH.NONE + '"))';
 }
