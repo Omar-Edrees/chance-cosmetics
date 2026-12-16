@@ -4114,6 +4114,32 @@ test('Today OFFERS & NEW TESTING: الاختيار والشيل بيرسموا �
   edit(rowOf('Solo'), 1, true);
   assert.equal(full, 1);
   assert.equal(rowOf('Solo'), 0);
+  // كذا اختيار ورا بعض (مفيش وقت للرسم الكامل): الجروبات المقفولة بتتشال على طول عشان ماتغطيش الرصيد والتشيك ليست والستوك
+  // اللي نزلوا، وTodayكله بيترسم لوحده بعد دقيقة (todayPickFull)
+  const g0 = balAt() + 3;
+  td.getRange(g0, 1, 2, 1).shiftRowGroupDepth(1);
+  td.getRowGroup(g0, 1).collapse();
+  e.doc.TODAY_STOCK_GROUPS = JSON.stringify([['Lip Oil', g0, 2]]);
+  const at = Number(Object.keys(cells().add).find(r => cells().add[r] === 'offers'));
+  td.getRange(at, 2).setValue('Solo');
+  e.c.todayPickApply_(at, 2, 'Solo');
+  e.triggers.splice(0, e.triggers.length);
+  let wrote = 0;
+  e.c.writeToday_ = (...a) => { wrote++; return realWrite(...a); };
+  try {
+    assert.equal(e.c.todayPickDraw_(e.c.todayPickSeq_(), Date.now() - 10 * 60000), 'table');
+    assert.equal(wrote, 0);
+    assert.ok(rowOf('Solo') > 0);
+    assert.deepEqual([td.getRowGroupDepth(g0), td.getRowGroupDepth(g0 + 1), e.doc.TODAY_STOCK_GROUPS], [0, 0, '[]'], 'مفيش جروب مقفول على صفوف اتحركت');
+    assert.deepEqual(e.triggers.map(t => t.getHandlerFunction()), ['todayPickFull'], 'Today كله بعد دقيقة');
+    assert.ok(e.doc.TODAY_PICK_FULL_DUE);
+    e.c.todayPickFull();
+    assert.equal(wrote, 1, 'اترسم كله');
+    assert.equal(e.doc.TODAY_PICK_FULL_DUE, undefined);
+    assert.deepEqual(e.triggers.map(t => t.getHandlerFunction()), []);
+    e.c.todayPickFull();
+    assert.equal(wrote, 1, 'مرة واحدة بس');
+  } finally { e.c.writeToday_ = realWrite; }
 });
 
 test('Today: التشيك ليست في عمود G جنب الرصيد: الـ UTMs في كل كامبين شغالة، أخضر لو تمام، وأحمر وتحته عدد الكامبينات الناقصة', () => {

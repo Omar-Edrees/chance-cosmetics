@@ -110,7 +110,7 @@ function lowVariants_(orderIds) {
  * Today is drawn in place, so when the colors' rows moved the old groups are taken off and made again, closed, and the ones
  * that were open (by product) opened again. The same when the groups on the sheet aren't what was drawn last time.
  */
-const TODAY_GROUPS = 'TODAY_STOCK_GROUPS';
+const TODAY_GROUPS = 'TODAY_STOCK_GROUPS', TODAY_GROUPS_OPEN = 'TODAY_STOCK_GROUPS_OPEN';
 function todayStockGroups_(sh, g) {
   const props = PropertiesService.getDocumentProperties(), want = (g.groups || []).map(x => [x.name, x.row, x.n]);
   let old = [];
@@ -123,6 +123,8 @@ function todayStockGroups_(sh, g) {
     return;
   }
   const open = new Set();
+  try { JSON.parse(props.getProperty(TODAY_GROUPS_OPEN) || '[]').forEach(n => open.add(n)); } catch (e) { /* مش مهم */ }
+  props.deleteProperty(TODAY_GROUPS_OPEN);
   old.forEach(x => {
     try { const grp = sh.getRowGroup(x[1], 1); if (grp && !grp.isCollapsed()) open.add(x[0]); } catch (e) { /* مفيش جروب */ }
   });

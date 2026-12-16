@@ -23,7 +23,7 @@ const REST = {
 };
 const FAST = { EVERY_H: 1, FRESH_MS: 20 * 60000, RETRY_MS: 3 * 60000 };
 /* The clock triggers of the runs (installTriggers, pauseTriggers, ensureTriggers_). */
-const RUN_TRIGGERS = ['fastTick', 'fastRetry', 'restStep', 'dailySync'];
+const RUN_TRIGGERS = ['fastTick', 'fastRetry', 'restStep', 'dailySync', 'todayPickFull'];
 const OLD_TRIGGERS = ['liveTick', 'todayTick', 'analysisTick'];
 
 /* A one-time trigger for fn in ms, instead of any left for it. */

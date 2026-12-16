@@ -361,7 +361,7 @@ function createGoogle() {
         getProjectTriggers: () => triggers.slice(),
         deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1),
         newTrigger: fn => {
-          const b = { timeBased: () => b, everyDays: () => b, atHour: () => b, inTimezone: () => b,
+          const b = { timeBased: () => b, after: () => b, everyDays: () => b, atHour: () => b, inTimezone: () => b,
             create: () => { const t = { getHandlerFunction: () => fn }; triggers.push(t); return t; } };
           return b;
         },

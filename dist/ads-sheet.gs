@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.129.0',
+  VERSION: '1.130.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -3540,7 +3540,8 @@ const TODAY_OFFERS = {
   // 1.128.0: the owner's picks counted (SEQ) and the last one drawn (DRAWN), for the quick draw after a pick
   // (todayOffersRedraw_); how long a pick waits for a running update (WAIT_MS), and until when after the pick the whole
   // tab may still be drawn in the same run (FULL_MS: the edit trigger has 6 minutes, and the drawing takes 2-3).
-  TITLE: 'OFFERS & NEW TESTING — ', SEQ: 'TODAY_PICK_SEQ', DRAWN: 'TODAY_PICK_DRAWN', WAIT_MS: 150000, FULL_MS: 120000
+  TITLE: 'OFFERS & NEW TESTING — ', SEQ: 'TODAY_PICK_SEQ', DRAWN: 'TODAY_PICK_DRAWN', WAIT_MS: 150000, FULL_MS: 120000,
+  DUE: 'TODAY_PICK_FULL_DUE', LATER_MS: 60000
 };
 /* The table's title on Today's day (the month, and up to today). */
 function todayOffersTitle_(today) {
@@ -3800,9 +3801,10 @@ function todayPickEdit(e) {
     try { SpreadsheetApp.flush(); } catch (err) { /* مش مهم */ }
     const seq = todayPickSeq_(), run = tryLock_(() => todayPickDraw_(seq, entered), TODAY_OFFERS.WAIT_MS);
     const took = Math.round((Date.now() - entered) / 1000) + 'ث';
-    if (run.skipped) setStatus_('TODAY_PICKS', '⏳ ' + what + ' — كان في تحديث شغال، هتظهر في التحديث الجاي');
+    if (run.skipped) todayPickFullLater_();
+    if (run.skipped) setStatus_('TODAY_PICKS', '⏳ ' + what + ' — كان في تحديث شغال، هتظهر بعد دقيقة');
     else setStatus_('TODAY_PICKS', '✓ ' + what + ' — ' + ({ table: 'الجدول اترسم لوحده', full: 'Today كله اترسم', 'table+full': 'الجدول، وبعده Today كله (جروبات الستوك)',
-      drawn: 'كانت اترسمت قبلها', later: 'مع الاختيار اللي بعدها', next: 'ماكانش في وقت، هتظهر في التحديث الجاي' }[run.value] || run.value) + ' في ' + took);
+      drawn: 'كانت اترسمت قبلها', later: 'مع الاختيار اللي بعدها', next: 'ماكانش في وقت، هتظهر بعد دقيقة' }[run.value] || run.value) + ' في ' + took);
     mcToast_(run.skipped ? 'هتظهر في التحديث الجاي' : what, run.skipped ? what : 'Today اتحدث');
   } catch (err) {
     console.log('todayPickEdit: ' + errText_(err));
@@ -3826,8 +3828,8 @@ function todayPickDraw_(seq, entered) {
   let how = 'full';
   try { how = todayOffersRedraw_(); } catch (err) { console.error('today offers redraw: ' + errText_(err)); gridReset_(APP.T.TODAY); how = 'full'; }
   if (how === 'done') return 'table';
-  if (how === 'groups' && (Date.now() - entered > TODAY_OFFERS.FULL_MS || todayPickSeq_() > seq)) return 'table';
-  if (how === 'full' && Date.now() - entered > TODAY_OFFERS.FULL_MS) return 'next'; // no time left: the next update draws it
+  if (how === 'groups' && (Date.now() - entered > TODAY_OFFERS.FULL_MS || todayPickSeq_() > seq)) { todayPickFullLater_(); return 'table'; }
+  if (how === 'full' && Date.now() - entered > TODAY_OFFERS.FULL_MS) { todayPickFullLater_(); return 'next'; } // no time left
   writeToday_();
   return how === 'groups' ? 'table+full' : 'full';
 }
@@ -3845,6 +3847,11 @@ function todayOffersRedraw_() {
   const title = todayOffersTitle_(today);
   const g = todayGrid_(), from = at.from, oldTo = at.to, end = todayOffers_(g, from, title, today, today), delta = end - oldTo;
   // The old table off: its merges and its boxes / lists.
+  // The stock colors' row groups are whole rows: the left side moving under them would hide balances / checklist / stock rows
+  // in a closed group. Off first (rows shown, which were open kept), the whole drawing after this makes them again.
+  let groups = [];
+  try { groups = JSON.parse(props.getProperty(TODAY_GROUPS) || '[]'); } catch (e) { groups = []; }
+  if (delta !== 0 && groups.length) todayGroupsOff_(sh, groups);
   const old = sh.getRange(from, 1, oldTo - from + 1, W);
   old.breakApart();
   old.setDataValidation(null);
@@ -3880,9 +3887,44 @@ function todayOffersRedraw_() {
   // The next whole drawing writes these rows' left side again (they moved), and knows this pick is on the sheet.
   gridForget_(APP.T.TODAY, from, Math.max(sh.getLastRow(), oldTo));
   props.setProperty(TODAY_OFFERS.DRAWN, String(g.pickSeq));
-  let groups = [];
-  try { groups = JSON.parse(props.getProperty(TODAY_GROUPS) || '[]'); } catch (e) { groups = []; }
   return delta !== 0 && groups.length ? 'groups' : 'done';
+}
+/*
+ * The stock colors' row groups taken off, opened first so no row stays hidden (TODAY_GROUPS: none on the sheet now). The
+ * products whose group was open are kept (TODAY_GROUPS_OPEN) for todayStockGroups_ to open again.
+ */
+function todayGroupsOff_(sh, groups) {
+  const props = PropertiesService.getDocumentProperties();
+  let open = [];
+  try { open = JSON.parse(props.getProperty(TODAY_GROUPS_OPEN) || '[]'); } catch (e) { open = []; }
+  groups.forEach(x => {
+    try {
+      const grp = sh.getRowGroup(x[1], 1);
+      if (!grp) return;
+      if (!grp.isCollapsed() && open.indexOf(x[0]) < 0) open.push(x[0]);
+      grp.expand();
+      grp.remove();
+    } catch (e) { /* اتشال */ }
+  });
+  props.setProperty(TODAY_GROUPS_OPEN, JSON.stringify(open));
+  props.setProperty(TODAY_GROUPS, '[]');
+}
+/*
+ * One-time trigger (TODAY_OFFERS.LATER_MS after a pick): the whole of Today drawn when a pick's table moved the stock
+ * groups and there was no time to draw it then, or the pick waited on a running update. Busy: tries again a minute later.
+ */
+function todayPickFull() {
+  dropTriggers_('todayPickFull');
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty('TRIGGERS_PAUSED') || !props.getProperty(TODAY_OFFERS.DUE)) return;
+  const run = tryLock_(() => { resetCaches_(); writeToday_(); props.deleteProperty(TODAY_OFFERS.DUE); }, 60000);
+  if (run.skipped) { runLater_('todayPickFull', TODAY_OFFERS.LATER_MS); return; }
+  setStatus_('TODAY_PICKS', '✓ Today كله اترسم بعد الاختيارات (الستوك والرصيد في مكانهم)');
+}
+/* Today drawn whole a little later (todayPickFull). */
+function todayPickFullLater_() {
+  PropertiesService.getDocumentProperties().setProperty(TODAY_OFFERS.DUE, String(Date.now()));
+  try { runLater_('todayPickFull', TODAY_OFFERS.LATER_MS); } catch (e) { console.error('today pick later: ' + errText_(e)); }
 }
 /* The table on Today: {from: its title's row, to: the row of its last ➕ (one under each part)}, or null. Column A only. */
 function todayOffersFind_(sh) {
@@ -4159,6 +4201,7 @@ function writeToday_(opt) {
   props.setProperty(TODAY_FAST.SHAPE_KEY, topShape);
   if (offers) props.setProperty(TODAY_OFFERS.DRAWN, String(g.pickSeq));
   try { todayStockGroups_(sh, g); } catch (e) { console.error('today groups: ' + errText_(e)); }
+  props.deleteProperty(TODAY_OFFERS.DUE); // a pick's later whole drawing (todayPickFull) isn't needed now
   // The problem cards are rich text the page can't hold: written again when their rows were written (or anything on them changed).
   const cardsHit = !g.kept && g.wrote.some(b => b[0] <= TPROB.LAST_ROW && b[1] >= TPROB.ROW);
   try { todayProblemLinks_(sh, cardsHit); } catch (e) { setStatus_('TODAY_CARDS', '✗ كروت المشاكل: ' + errText_(e)); }
@@ -4766,7 +4809,7 @@ function lowVariants_(orderIds) {
  * Today is drawn in place, so when the colors' rows moved the old groups are taken off and made again, closed, and the ones
  * that were open (by product) opened again. The same when the groups on the sheet aren't what was drawn last time.
  */
-const TODAY_GROUPS = 'TODAY_STOCK_GROUPS';
+const TODAY_GROUPS = 'TODAY_STOCK_GROUPS', TODAY_GROUPS_OPEN = 'TODAY_STOCK_GROUPS_OPEN';
 function todayStockGroups_(sh, g) {
   const props = PropertiesService.getDocumentProperties(), want = (g.groups || []).map(x => [x.name, x.row, x.n]);
   let old = [];
@@ -4779,6 +4822,8 @@ function todayStockGroups_(sh, g) {
     return;
   }
   const open = new Set();
+  try { JSON.parse(props.getProperty(TODAY_GROUPS_OPEN) || '[]').forEach(n => open.add(n)); } catch (e) { /* مش مهم */ }
+  props.deleteProperty(TODAY_GROUPS_OPEN);
   old.forEach(x => {
     try { const grp = sh.getRowGroup(x[1], 1); if (grp && !grp.isCollapsed()) open.add(x[0]); } catch (e) { /* مفيش جروب */ }
   });
@@ -13220,7 +13265,7 @@ const REST = {
 };
 const FAST = { EVERY_H: 1, FRESH_MS: 20 * 60000, RETRY_MS: 3 * 60000 };
 /* The clock triggers of the runs (installTriggers, pauseTriggers, ensureTriggers_). */
-const RUN_TRIGGERS = ['fastTick', 'fastRetry', 'restStep', 'dailySync'];
+const RUN_TRIGGERS = ['fastTick', 'fastRetry', 'restStep', 'dailySync', 'todayPickFull'];
 const OLD_TRIGGERS = ['liveTick', 'todayTick', 'analysisTick'];
 
 /* A one-time trigger for fn in ms, instead of any left for it. */
