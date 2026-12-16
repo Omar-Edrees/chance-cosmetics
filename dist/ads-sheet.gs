@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.120.0',
+  VERSION: '1.121.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -93,6 +93,7 @@ const SETTINGS_SPEC = [
   ['sync.backfill_days', '30', 'أول سحب كام يوم (لو sync.backfill_from فاضي)'],
   ['sync.live_minutes', '15', 'التحديث خلال اليوم كل كام دقيقة (1,5,10,15,30)'],
   ['sync.fast_off_hours', '3-15', 'كروت Today وجدول الحسابات بيتحدثوا كل 5 دقايق، إلا من الساعة دي لحد الساعة دي (من 0 لـ 23) بيتحدثوا كل 15 دقيقة بس. 0-0 = كل 5 دقايق طول اليوم'],
+  ['sync.fetch_day_limit', '20000', 'حد جوجل لطلبات النت (UrlFetch) في 24 ساعة لكل الشيتات على نفس الأكونت. لما الطلبات توصل 60% منه الحاجات الإضافية بتستنى، و 85% العادية بتستنى، والأساسية (الأوردرات وصرف النهارده والأكشنز) بتفضل شغالة. 100000 لأكونت Google Workspace'],
   ['intraday.hours', '3,6,9,12,15,18,21,0', 'مواعيد لقطات اليوم (كل 3 ساعات، و 0 = 12 بالليل آخر اليوم)'],
   ['admap.multi_mode', 'separate', 'separate | split_by_orders'],
   ['rules.kill_spend_x_be', '2', 'إيقاف لو صرف كذا ضعف نقطة التعادل من غير أوردر'],
@@ -510,7 +511,7 @@ function metaUrl_(path, params) {
 function metaFetch_(url) {
   const token = metaToken_();
   for (let a = 0; a < 3; a++) {
-    const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } });
+    const r = netFetch_('meta', url, { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } });
     const status = r.getResponseCode();
     let p;
     try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Meta رجعت رد مش مفهوم (HTTP ' + status + ').'); }
@@ -538,7 +539,7 @@ function metaMany_(paths) {
   const token = metaToken_();
   let res = [];
   try {
-    res = UrlFetchApp.fetchAll(paths.map(p => ({ url: metaUrl_(p.path, p.params), muteHttpExceptions: true,
+    res = netFetchAll_('meta', paths.map(p => ({ url: metaUrl_(p.path, p.params), muteHttpExceptions: true,
       headers: { Authorization: 'Bearer ' + token } })));
   } catch (e) { res = []; }
   return paths.map((p, i) => {
@@ -553,7 +554,7 @@ function metaMany_(paths) {
 function metaPages_(urls) {
   const token = metaToken_();
   let res = [];
-  try { res = UrlFetchApp.fetchAll(urls.map(u => ({ url: u, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } }))); } catch (e) { res = []; }
+  try { res = netFetchAll_('meta', urls.map(u => ({ url: u, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } }))); } catch (e) { res = []; }
   return urls.map((u, i) => {
     try {
       const r = res[i];
@@ -753,9 +754,16 @@ function mergeRaw_(sheetName, headers, fresh, since, until, accountKeys, keyCols
  * Read everything first (no lock), then write inside the lock: only the pulled days change (mergeRaw_).
  * quick = spend only (the ⚡ button): no catalog split, which the 15-minute update brings.
  */
-function syncAds_(since, until, quick) {
-  const meta = time_('Meta — قراءة', () => fetchMetaAds_(since, until));
-  const tt = time_('TikTok — قراءة', () => fetchTikTokTab_(since, until));
+/*
+ * fresh (the 15-minute update): when the 5-minute run read today's Meta and TikTok less than ADS_FRESH_MS ago, those rows
+ * are the ones it just wrote, so only the catalog split is read (1.121.0: Google's daily limit of calls).
+ */
+const ADS_FRESH = { KEY: 'ADS_TODAY_AT', MS: 4 * 60000 };
+function syncAds_(since, until, quick, fresh) {
+  const props = PropertiesService.getDocumentProperties(), today = todayKey_(), isToday = since === today && until === today;
+  const skip = !!fresh && isToday && Date.now() - Number(props.getProperty(ADS_FRESH.KEY) || 0) < ADS_FRESH.MS, none = { ads: [], acc: [], accounts: [], links: {} };
+  const meta = skip ? none : time_('Meta — قراءة', () => fetchMetaAds_(since, until));
+  const tt = skip ? none : time_('TikTok — قراءة', () => fetchTikTokTab_(since, until));
   const cat = quick ? null : time_('Meta كتالوج — قراءة', () => syncCatalog_(since, until));
   const ads = meta.ads.concat(tt.ads), acc = meta.acc.concat(tt.acc), keys = meta.accounts.concat(tt.accounts);
   withLock_(() => {
@@ -763,8 +771,9 @@ function syncAds_(since, until, quick) {
     mergeRaw_(APP.T.ACC_RAW, ACC_HEADERS, acc, since, until, keys, [0, 1, 2], [2]);
     if (cat) mergeCatalog_(cat.rows, since, until, cat.keys);
   });
+  if (isToday && quick && meta.accounts.length) props.setProperty(ADS_FRESH.KEY, String(Date.now())); // the 5-minute run's read
   time_('Ad Map', () => updateAdMap_(ads, tt.links, false));
-  return { ads: ads.length, since: since, until: until };
+  return { ads: ads.length, since: since, until: until, fresh: skip };
 }
 
 /* ======== 04_admap.gs ======== */
@@ -1651,13 +1660,16 @@ function writeHealth_() {
   const o = ss_().getSheetByName(APP.T.ORDERS), unk = { p: 0, pr: 0 };
   if (o) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, todayKey_().slice(0, 8) + '01').filter(r => asKey_(r[2]) >= todayKey_().slice(0, 8) + '01')
     .forEach(r => { if (r[3] === APP.UNKNOWN_PLATFORM) unk.p++; if (r[5] === APP.UNKNOWN_PRODUCT) unk.pr++; });
-  const rows = [['نسخة الكود', APP.VERSION], ['مصدر الأوردرات', cfgStr_('orders.method') === 'pixel' ? '⚠️ مشتريات البيكسل' : appOrdersReady_() ? 'أبليكيشن شوبيفاي ✓' : cfgStr_('orders.method')], ['أول سحب', getStatus_('BACKFILL')], ['آخر مزامنة كاملة', getStatus_('FULL')], ['آخر تحديث خلال اليوم', getStatus_('LIVE')], ['آخر تحديث سريع ⚡', getStatus_('QUICK')], ['كروت Today وجدول الحسابات (كل 5 دقايق)', getStatus_('TODAY_FAST')],
+  const rows = [['نسخة الكود', APP.VERSION], ['طلبات النت (حد جوجل في اليوم)', netHealthCalls_()], ['التحديثات النهارده (الوقت والطلبات)', netHealthRuns_()],
+    ['آخر مرة طلبات النت وقفت', getStatus_('NET')], ['صرف النهارده لما الطلبات وقفت', getStatus_('LIVE_META')], ['مصدر الأوردرات', cfgStr_('orders.method') === 'pixel' ? '⚠️ مشتريات البيكسل' : appOrdersReady_() ? 'أبليكيشن شوبيفاي ✓' : cfgStr_('orders.method')], ['أول سحب', getStatus_('BACKFILL')], ['آخر مزامنة كاملة', getStatus_('FULL')], ['آخر تحديث خلال اليوم', getStatus_('LIVE')], ['آخر تحديث سريع ⚡', getStatus_('QUICK')], ['كروت Today وجدول الحسابات (كل 5 دقايق)', getStatus_('TODAY_FAST')],
     ['الأوردرات', getStatus_('ORDERS')], ['أوردرات من غير تاريخ مفهوم', getStatus_('ORDERS_NODATE')], ['ربط الإعلانات', getStatus_('ADMAP')],
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
     ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['تاب Meta Campaigns و Actions (كل 10 دقايق)', getStatus_('MC_TICK')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
-  writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
+  const sh2 = ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']);
+  writeRows_(sh2, rows, 2, []);
+  sh2.getRange(2, 2, 4, 1).setWrap(true).setVerticalAlignment('top'); // the calls and the runs: one thing a line
 }
 
 /* Intraday snapshots at intraday.hours (first 20 minutes after each hour). Taken by writeToday_ so the slot shows at once. */
@@ -1852,11 +1864,13 @@ function fullSync_(days) {
 }
 function dailySync() {
   DEADLINE_ = Date.now() + 5 * 60000;
+  netRunStart_('daily');
   try {
     fullSync_(cfgNum_('sync.refresh_days') || 3);
     PropertiesService.getDocumentProperties().setProperty('SYNCED_THROUGH', shiftKey_(todayKey_(), -1));
     updateAdMap_(recentRows_(APP.T.ADS, ADS_HEADERS.length, 1, asKey_, shiftKey_(todayKey_(), -7)), {}, true);
   } catch (e) { setStatus_('FULL', '✗ ' + errText_(e)); console.error(errText_(e)); }
+  finally { netRunEnd_(); }
 }
 /*
  * First pull in small pieces (one Meta account × 3 days per piece) so no run hits the 6-minute limit.
@@ -1924,6 +1938,10 @@ function ensureTriggers_() {
   if (have.indexOf('dailySync') < 0) ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
 }
 function backfillStep() {
+  netRunStart_('backfill');
+  try { backfillStep_(); } finally { netRunEnd_(); }
+}
+function backfillStep_() {
   const props = PropertiesService.getDocumentProperties();
   const st = JSON.parse(props.getProperty('BACKFILL') || 'null');
   const stopTrigger = () => ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'backfillStep').forEach(t => ScriptApp.deleteTrigger(t));
@@ -2006,9 +2024,10 @@ function liveTick(manual) {
   try {
     // First, not last: a run Apps Script stops at 6 minutes never reached the end, so a new trigger (todayTick) never got made.
     try { ensureTriggers_(); } catch (e) { console.error('triggers: ' + errText_(e)); }
-    step_(run, 'أوردرات', () => syncOrders_());
+    // The orders and today's spend first, at the top tier of Google's daily calls (46_net_guard.gs): the numbers decisions are on.
+    step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
     const today = todayKey_();
-    step_(run, 'Meta', () => syncAds_(today, today));
+    step_(run, 'Meta', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(today, today, false, !manual))));
     const extLeft = step_(run, 'إضافات', () => runLiveExt_(LIVE_EXT_RESERVE_MS));
     const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_(), live: true }), manual ? 120000 : 5000));
     if (!r.skipped && !TODAY_KEPT_) todayTopRead_(run.start); // the top left as the 5-minute run drew it: not read now
@@ -2016,7 +2035,7 @@ function liveTick(manual) {
     const note = left.length ? ' — الوقت خلص قبل: ' + left.join(' و ') + ' (أول حاجة في التحديث الجاي)' : '';
     setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + note);
     try { catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
-    if (timeLeft_()) try { runSpendCheck_(manual); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
+    if (timeLeft_()) try { netTier_(manual ? 2 : 3, () => runSpendCheck_(manual)); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
   } catch (e) { setStatus_('LIVE', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
   finally { endRun_(run); }
 }
@@ -2033,6 +2052,7 @@ function startRun_(manual, fast) {
   if (fast) props.setProperty(TODAY_FAST.FAST_KEY, String(start));
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
   resetCaches_();
+  netRunStart_(fast ? 'today' : manual ? 'menu' : 'live');
   return { start: start, took: [], props: props };
 }
 function step_(run, label, fn) {
@@ -2040,7 +2060,10 @@ function step_(run, label, fn) {
   run.took.push(label + ' ' + Math.round((Date.now() - t) / 1000) + 'ث');
   return v;
 }
-function endRun_(run) { if (run.props.getProperty('LIVE_AT') === String(run.start)) run.props.deleteProperty('LIVE_AT'); }
+function endRun_(run) {
+  try { netRunEnd_(); } catch (e) { console.error('net: ' + errText_(e)); }
+  if (run.props.getProperty('LIVE_AT') === String(run.start)) run.props.deleteProperty('LIVE_AT');
+}
 /*
  * EXT.live, one after the other. reserve (the 15-minute update): a new one starts only while the run has more than that left
  * before its deadline, so Today, Health and Closing still get their turn after them; the first one left starts the next update (LIVE_EXT_NEXT),
@@ -2081,8 +2104,8 @@ function refreshNow() {
 function quickRefresh() {
   const run = startRun_(true);
   try {
-    step_(run, 'أوردرات', () => syncOrders_());
-    step_(run, 'صرف', () => syncAds_(todayKey_(), todayKey_(), true));
+    step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
+    step_(run, 'صرف', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(todayKey_(), todayKey_(), true))));
     step_(run, 'البنشمارك والرصيد', () => EXT.today.forEach(f => { try { f(); } catch (e) { console.error('ext today: ' + errText_(e)); } }));
     step_(run, 'Today', () => withLock_(() => rebuildViews_({ quick: true }), 120000));
     todayTopRead_(run.start);
@@ -2624,7 +2647,7 @@ function addProductsFromLinks_(slugs) {
   const ask = slugs.filter(s => miss[s] !== today && !/\//.test(s)).slice(0, 40);
   let res = [];
   try {
-    res = UrlFetchApp.fetchAll(ask.map(slug => ({ url: 'https://' + domain + '/products/' + encodeURIComponent(slug) + '.js', muteHttpExceptions: true })));
+    res = netFetchAll_('store', ask.map(slug => ({ url: 'https://' + domain + '/products/' + encodeURIComponent(slug) + '.js', muteHttpExceptions: true })));
   } catch (e) { res = []; }
   ask.forEach((slug, i) => {
     try {
@@ -3264,6 +3287,17 @@ function gridBlocks_(rows, R) {
   });
   return out.length > GRID.MAX_BLOCKS ? [[1, R]] : out;
 }
+/*
+ * What a tab puts on after writeGrid_ (its boxes, lists, groups): due from before the page is written until it's all on
+ * (1.121.0). A run Apps Script cut in between (6 minutes) left FALSE where the boxes were, and the next run, seeing the
+ * page the same, never put them back: now it does. gridAfterStart_ returns whether the last run left them due.
+ */
+function gridAfterStart_(name) {
+  const props = PropertiesService.getDocumentProperties(), due = !!props.getProperty('GA_' + name);
+  if (!due) props.setProperty('GA_' + name, '1');
+  return due;
+}
+function gridAfterDone_(name) { PropertiesService.getDocumentProperties().deleteProperty('GA_' + name); }
 function writeGrid_(sh, g) {
   const R = Math.max(g.rows.length, 1), W = g.width || TODAY.WIDTH, props = PropertiesService.getDocumentProperties(), name = sh.getName();
   const pick = k => { const out = []; for (let r = 0; r < R; r++) { const line = []; for (let c = 0; c < W; c++) { const x = (g.rows[r] || [])[c]; line.push(x ? x[k] : (k === 'v' ? '' : k === 'fc' ? '#000000' : k === 'b' ? 'normal' : k === 'nf' ? 'General' : k === 'al' ? 'left' : null)); } out.push(line); } return out; };
@@ -3378,7 +3412,7 @@ function todayClosing_(g, today, sum, rows, gap) {
   g.fill(1, 2, 6, { bg: S.DARK });
   g.merge(1, 1, 1, 7);
   const p = today.split('-').map(Number), shown = Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'dd-MMM-yyyy');
-  [['Closing Date', shown], ['Status', 'LIVE — بيتحدث لوحده (نسخة الكود ' + APP.VERSION + ')'], ['Last Update', nowText_()],
+  [['Closing Date', shown], ['Status', 'LIVE — بيتحدث لوحده (نسخة الكود ' + APP.VERSION + ')'], ['Last Update', netStaleNote_() || nowText_()],
     ['Orders Source', pixel ? '⚠️ مشتريات البيكسل (مش أوردرات حقيقية)' : 'Shopify (UTM)']].forEach((x, i) => {
     g.set(3 + i, 1, x[0], { bg: S.LABEL, b: 'bold' });
     g.set(3 + i, 2, x[1], { al: 'right' });
@@ -5104,7 +5138,7 @@ function shopifyCallback_(p) {
   if (!p.state || p.state !== up.getProperty('SHOPIFY_STATE')) throw new Error('الطلب ده قديم أو مش من الشيت. ابدأ الربط من المنيو تاني.');
   if (String(p.shop || '').toLowerCase() !== shopifyDomain_()) throw new Error('المتجر ' + p.shop + ' مش متجر الشيت (' + shopifyDomain_() + ').');
   if (!shopifyHmacOk_(p, secret)) throw new Error('توقيع شوبيفاي مش مطابق. اتأكد إن الـ Client secret صح، وابدأ الربط تاني.');
-  const r = UrlFetchApp.fetch('https://' + shopifyDomain_() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
+  const r = netFetch_('shopify', 'https://' + shopifyDomain_() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
     payload: { client_id: clientId, client_secret: secret, code: p.code, expiring: '1' } });
   const body = shopifyJson_(r);
   if (r.getResponseCode() !== 200 || !body.access_token) throw new Error('شوبيفاي رفض الكود (' + r.getResponseCode() + '): ' + String(r.getContentText()).slice(0, 200));
@@ -5129,7 +5163,7 @@ function shopifyToken_() {
   if (!token) return '';
   const exp = Number(up.getProperty('SHOPIFY_TOKEN_EXP') || 0);
   if (!exp || Date.now() < exp - 600000) return token;
-  const r = UrlFetchApp.fetch('https://' + shopifyDomain_() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
+  const r = netFetch_('shopify', 'https://' + shopifyDomain_() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
     payload: { client_id: up.getProperty('SHOPIFY_CLIENT_ID'), client_secret: up.getProperty('SHOPIFY_CLIENT_SECRET'),
       grant_type: 'refresh_token', refresh_token: up.getProperty('SHOPIFY_REFRESH') || '' } });
   const body = shopifyJson_(r);
@@ -5143,7 +5177,7 @@ function shopifyToken_() {
 /* One GraphQL Admin API query (read-only), with retries when Shopify says slow down. */
 function shopifyGql_(query, variables) {
   for (let i = 0; ; i++) {
-    const r = UrlFetchApp.fetch('https://' + shopifyDomain_() + '/admin/api/' + SHOPIFY.API + '/graphql.json', { method: 'post',
+    const r = netFetch_('shopify', 'https://' + shopifyDomain_() + '/admin/api/' + SHOPIFY.API + '/graphql.json', { method: 'post',
       contentType: 'application/json', muteHttpExceptions: true, headers: { 'X-Shopify-Access-Token': shopifyToken_() },
       payload: JSON.stringify({ query: query, variables: variables || {} }) });
     const code = r.getResponseCode(), body = shopifyJson_(r);
@@ -7212,7 +7246,7 @@ function todayCampaignWarning_(g, r) {
  *
  * Meta (read-only): spend, impressions, reach, link clicks and 3-second video plays per campaign, ad set and ad for each
  * window (reach doesn't add up, so each level is read on its own), every 3 hours and when the day changes, kept in the
- * hidden tab "Meta Campaigns Raw". Budgets every update. Running = has an ACTIVE ad now (11_active_ads.gs).
+ * hidden tab "Meta Campaigns Raw". Budgets and statuses every half hour. Running = has an ACTIVE ad now (11_active_ads.gs).
  */
 const MC = {
   TAB: 'Meta Campaigns', RAW: 'Meta Campaigns Raw', EVERY_MS: 3 * 3600000, FRESH_MS: 30 * 60000, AT_KEY: 'MCAMP_AT', DAY_KEY: 'MCAMP_DAY',
@@ -7318,7 +7352,7 @@ function mcStatuses_() {
  */
 function metaPost_(path, params, ask) {
   if (!confirmAct_(ask)) { const c = new Error('اتلغى: ماوافقتش على التغيير في Meta، فمااتبعتش حاجة.'); c.cancelled = true; throw c; }
-  const r = UrlFetchApp.fetch(metaUrl_(path, {}), { method: 'post', payload: params, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + metaToken_() } });
+  const r = netTier_(1, () => netFetch_('meta', metaUrl_(path, {}), { method: 'post', payload: params, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + metaToken_() } }));
   let p = {};
   try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Meta رجعت رد مش مفهوم (HTTP ' + r.getResponseCode() + ').'); }
   if (r.getResponseCode() < 300 && !p.error) return p;
@@ -7344,8 +7378,8 @@ function tiktokPost_(path, body, ask) {
   if (!confirmAct_(ask)) { const c = new Error('اتلغى: ماوافقتش على التغيير في TikTok، فمااتبعتش حاجة.'); c.cancelled = true; throw c; }
   const token = tiktokToken_();
   if (!token) throw new Error('TikTok مش متربط. من المنيو: الإعدادات ← ربط TikTok.');
-  const r = UrlFetchApp.fetch(TT.BASE + path, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body),
-    muteHttpExceptions: true, headers: { 'Access-Token': token } });
+  const r = netTier_(1, () => netFetch_('tiktok', TT.BASE + path, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body),
+    muteHttpExceptions: true, headers: { 'Access-Token': token } }));
   let p = {};
   try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('TikTok رجع رد مش مفهوم (HTTP ' + r.getResponseCode() + ').'); }
   if (r.getResponseCode() < 300 && Number(p.code) === 0) return p.data || {};
@@ -7532,18 +7566,19 @@ function ensureMcToggleTrigger_(have) {
  * the others when an hour old; the catalog kinds once a day and the new ones), so the button doesn't read it all again.
  */
 function refreshMetaCamps_(force) {
-  if (accounts_('TIKTOK').length && tiktokToken_() && (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000)) {
-    try { propSetBig_(MCP.TT_STATE, JSON.stringify(fetchTikTokStates_())); } catch (e) { console.error('tiktok states: ' + errText_(e)); }
+  const props = PropertiesService.getDocumentProperties(), stateDue = k => force || Date.now() - Number(props.getProperty(k) || 0) >= MCP.STATE_MS;
+  if (accounts_('TIKTOK').length && tiktokToken_() && stateDue(MCP.TT_AT) && (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000)) {
+    try { propSetBig_(MCP.TT_STATE, JSON.stringify(fetchTikTokStates_())); props.setProperty(MCP.TT_AT, String(Date.now())); } catch (e) { console.error('tiktok states: ' + errText_(e)); }
   }
   if (!accounts_('META').length) return false;
-  const props = PropertiesService.getDocumentProperties(), at = Number(props.getProperty(MC.AT_KEY) || 0), today = todayKey_();
+  const at = Number(props.getProperty(MC.AT_KEY) || 0), today = todayKey_();
   const room = ms => force || !DEADLINE_ || DEADLINE_ - Date.now() > ms, day = today + '|' + mcDays_(); // a new day or new decision days: new windows
-  // What's due: the windows, the periods of B2 (Hook rate, frequency and content views; the chosen one every update: its
+  // What's due: the windows, the periods of B2 (Hook rate, frequency and content views; the chosen one every half hour: its
   // numbers move all day), every campaign's spend since it started (once a day: the stopped ones that were good their whole
-  // life) and the budgets and statuses (every update). All asked from Meta at once (in parallel), not one after the other.
+  // life) and the budgets and statuses (every half hour, MCP.STATE_MS). All asked from Meta at once (in parallel).
   const W = (props.getProperty(MC.DAY_KEY) !== day || Date.now() - at >= (force ? MC.FRESH_MS : MC.EVERY_MS)) && room(90000) ? mcCampReqs_() : null;
-  const D = room(60000) ? mcPeriodsDue_() : { due: [] }, P = D.due.length ? mcPeriodReqs_(D.due) : null;
-  const L = props.getProperty(MCP.LIFE_DAY) !== today && room(60000) ? mcLifeReqs_() : null, B = mcBudgetReqs_();
+  const D = room(60000) ? mcPeriodsDue_(force) : { due: [] }, P = D.due.length ? mcPeriodReqs_(D.due) : null;
+  const L = props.getProperty(MCP.LIFE_DAY) !== today && room(60000) ? mcLifeReqs_() : null, B = stateDue(MCP.STATE_AT) ? mcBudgetReqs_() : null;
   const groups = [W, P, L, B], lists = time_('Meta Campaigns — Meta', () => mcInsights_([].concat.apply([], groups.map(g => (g ? g.reqs : [])))));
   let at0 = 0;
   const take = g => { if (!g) return null; const x = lists.slice(at0, at0 + g.reqs.length); at0 += g.reqs.length; return x; };
@@ -7597,11 +7632,12 @@ function refreshMetaCamps_(force) {
     });
   } catch (e) { console.error('meta camps new ids: ' + errText_(e)); }
   propGetBig_(MC.ACTIVE_ADS).split(',').filter(Boolean).forEach(x => ids.add(String(x)));
-  if (ids.size && bl.some(Boolean)) { // Meta answered (a failed read keeps the last budgets, not none)
+  if (B && ids.size && bl.some(Boolean)) { // Meta answered (a failed read keeps the last budgets, not none)
     try {
       const b = mcBudgetsOf_(B, bl, Array.from(ids));
       propSetBig_(MC.BUDGETS, JSON.stringify(b.budgets));
       if (Object.keys(b.status).length) propSetBig_(MCP.STATUS, JSON.stringify(b.status));
+      props.setProperty(MCP.STATE_AT, String(Date.now()));
     } catch (e) { console.error('budgets: ' + errText_(e)); }
   }
   return true;
@@ -7940,23 +7976,30 @@ function mcShownTarget_(n, s) {
 }
 
 /*
- * The stopped good ones (🔁) show the numbers of mcGoodPeriod_() (الشهر ده): one whose numbers there are under the
- * break-even the row shows there (mcShownTarget_: its own orders of those days, else its 21 days), with enough spent
- * there to say (MIN_ORDERS orders or one break-even order's cost), isn't shown as good (⏸, with the numbers), so what the
- * row says and its red / green never disagree.
+ * The stopped good ones (🔁) are shown with the numbers of mcGoodPeriod_() (الشهر ده), or their whole life when they didn't
+ * spend this month (life: mcLifeLook_). Shown only when those numbers say they make money before the fixed costs
+ * (1.121.0, the owner's rule): the row's own كسبان / خسران (econProfit_, the same number the row shows) above 0, however
+ * little was spent. One that loses there isn't good (⏸, with the numbers), so a stopped campaign that loses money is never
+ * offered back. A row with no كسبان / خسران (a break-even with no order value): its ROAS against the break-even before the
+ * fixed costs. One with no numbers at all (TikTok that didn't spend this month) stays as the 21 days said.
  */
-function mcRecheckGood_(list, plat, look) {
+function mcRecheckGood_(list, plat, look, life) {
   list.forEach(c => {
     if (c.active || !c.verdict || c.verdict.code !== '🔁') return;
-    const s = look.get(plat + '|campaign|' + c.id);
+    const key = plat + '|campaign|' + c.id, m = look.get(key), month = !!(m && m.spend > 0), s = month ? m : life && life.get(key);
     if (!s || !(s.spend > 0)) return;
-    const tg = mcShownTarget_(c, s).tg, P = mcPre_(tg), T = P.v || (P.loss ? Infinity : null), tax = 1 + taxRate_();
-    const cpa = T && isFinite(T) ? (tg.aov || 0) * tax / T : 0;
+    const shown = mcShownTarget_(c, s), tg = shown.tg, P = mcPre_(tg), T = P.v || (P.loss ? Infinity : null);
+    const pf = shown.be ? econProfit_(s, plat, tg, shown.N) : null, profit = pf && typeof pf.pre === 'number' && isFinite(pf.pre) ? pf.pre : null;
+    const where = month ? mcGoodPeriod_() : 'طول عمرها', nums = 'صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend);
+    if (profit !== null) {
+      if (profit > 0) return;
+      c.verdict = { code: '⏸', word: MC.WORDS.campaign['⏸'], metric: '',
+        reason: where + ' خسرانة قبل المصاريف الثابتة ' + econF_(profit) + ' (' + nums + ')' };
+      return;
+    }
     if (!T || s.rev / s.spend >= T) return;
-    if (s.utm < MC.MIN_ORDERS && !(cpa > 0 && s.spend * tax >= cpa)) return; // too little spent there to say (one break-even order's cost)
     c.verdict = { code: '⏸', word: MC.WORDS.campaign['⏸'], metric: '',
-      reason: mcGoodPeriod_() + ' تحت التعادل (صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend) + '، و' +
-        (isFinite(T) ? mcPreText_(tg) : 'التعادل ∞: أوردراتها بتخسر حتى من غير إعلان') + ')' };
+      reason: where + ' تحت التعادل (' + nums + '، و' + (isFinite(T) ? mcPreText_(tg) : 'التعادل ∞: أوردراتها بتخسر حتى من غير إعلان') + ')' };
   });
   return list.filter(c => c.active || c.verdict.code === '🔁');
 }
@@ -7967,8 +8010,9 @@ function mcBySpend_(a, b) { return (b.w[3].spend - a.w[3].spend) || (b.w[14].spe
 /* ---------- The tab: a period chosen in B2 (today by default), Meta then TikTok ---------- */
 
 /*
- * PTAB: hidden, what Meta says for every period of B2 (Hook rate, frequency, content views), the chosen one every update
- * and the others every PERIOD_MS. CTAB: hidden, every period's numbers of the tab ready to write, so a new choice in B2
+ * PTAB: hidden, what Meta says for every period of B2 (Hook rate, frequency, content views), the chosen one every CHOSEN_MS
+ * and the others every PERIOD_MS (1.121.0: 30 minutes and 3 hours, were every update and every hour; Google's daily
+ * limit of calls ran out), the others only while the day's calls leave room for extras (netAllowed_(3)). CTAB: hidden, every period's numbers of the tab ready to write, so a new choice in B2
  * shows at once (mcApplyPeriod_). DATA: the property of 1.87 and before (one period), emptied on the first read.
  */
 const MCP = {
@@ -7977,7 +8021,9 @@ const MCP = {
   // The stopped campaigns that were good show the numbers of this period (الشهر ده, from 1.119.0; آخر 14 يوم before) whatever
   // B2 says; one that didn't spend this month shows its whole life (mcLifeLook_).
   GOOD_PERIOD: 'الشهر ده', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
-  PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000,
+  PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3 * 3600000, CHOSEN_MS: 30 * 60000,
+  // The budgets and statuses (ON / OFF), and TikTok's: every STATE_MS (1.121.0; were every update, every 10 minutes).
+  STATE_MS: 30 * 60000, STATE_AT: 'MCAMP_STATE_AT', TT_AT: 'MCAMP_TT_AT',
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من جوه التطبيق)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
@@ -8083,13 +8129,15 @@ function mcPeriodData_() {
  * every time, the others when their read is older than an hour (or their days moved).
  */
 function mcRefreshPeriods_() { const D = mcPeriodsDue_(); if (D.due.length) mcSavePeriods_(D, fetchMcPeriods_(D.due)); }
-function mcPeriodsDue_() {
+/* The periods to read now (force = the 📊 button: the one in B2 whatever its age). */
+function mcPeriodsDue_(force) {
   const props = PropertiesService.getDocumentProperties();
   if (props.getProperty(MCP.DATA + '_N')) { propSetBig_(MCP.DATA, ''); props.deleteProperty(MCP.DATA + '_N'); }
   const have = mcPeriodData_(), choice = mcChoice_(), now = Date.now();
   const due = MCP.PERIODS.map(mcPeriod_).filter(p => {
-    const h = have[p.label];
-    return p.label === choice || !h || h.from !== p.from || h.to !== p.to || now - h.ms >= MCP.PERIOD_MS;
+    const h = have[p.label], gone = !h || h.from !== p.from || h.to !== p.to;
+    if (p.label === choice) return force || gone || now - h.ms >= MCP.CHOSEN_MS;
+    return (gone || now - h.ms >= MCP.PERIOD_MS) && netAllowed_(3);
   });
   return { due: due, have: have, now: now };
 }
@@ -8352,9 +8400,12 @@ function writeMetaCamps_() {
     ['META', 'TIKTOK'].forEach(p => { const walk = n => { look.set(p + '|' + n.level + '|' + n.id, n.sum); n.kids.forEach(walk); }; dup[p].camps.forEach(walk); });
     return look;
   });
-  // The stopped good ones are shown with the numbers of آخر 14 يوم: under break-even there = not good (mcRecheckGood_).
-  const gi = MCP.PERIODS.indexOf(mcGoodPeriod_()), lifeGood = hasMeta ? mcRecheckGood_(mcLifeGood_(tree.camps, prods), 'META', looks[gi]) : [];
-  mcRecheckGood_(tree.camps, 'META', looks[gi]); mcRecheckGood_(tt, 'TIKTOK', looks[gi]);
+  // The stopped good ones are shown with the numbers of this month (or their whole life when they didn't spend this month):
+  // losing money there before the fixed costs = not good (mcRecheckGood_).
+  const gi = MCP.PERIODS.indexOf(mcGoodPeriod_()), lifeAll = hasMeta ? mcLifeGood_(tree.camps, prods) : [];
+  const lifeLook = hasMeta ? mcLifeLook_(tree.camps.concat(lifeAll), looks[gi]) : new Map();
+  const lifeGood = hasMeta ? mcRecheckGood_(lifeAll, 'META', looks[gi], lifeLook) : [];
+  mcRecheckGood_(tree.camps, 'META', looks[gi], lifeLook); mcRecheckGood_(tt, 'TIKTOK', looks[gi]);
   const pall = mcPeriodData_(), pdataOf = pi => { const x = pall[pers[pi].label]; return x && x.from === pers[pi].from && x.to === pers[pi].to ? x : null; };
 
   const g = todayGrid_(), wins = tree.wins, props = PropertiesService.getDocumentProperties(), readAt = Number(props.getProperty(MC.AT_KEY) || 0);
@@ -8487,7 +8538,7 @@ function writeMetaCamps_() {
     run.sort((a, b) => (MC.ORDER[a.verdict.code] - MC.ORDER[b.verdict.code]) ||
       ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(c => draw(c));
     if (!run.length) { g.set(r, 1, 'مفيش كامبينات ' + label + ' شغالة دلوقتي', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
-    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر ' + dayWord_(mcSpan_()) + ' مع بعض ومن ' + mcGoodMin_() + ' أوردرات' + (plat === 'META' ? '، أو طول عمرها' : '') + '، ومش تحت التعادل في ' + mcGoodPeriod_() + '): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات والرؤاس والتعادل وكسبان / خسران) مجموع ' + mcGoodPeriod_() +
+    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر ' + dayWord_(mcSpan_()) + ' مع بعض ومن ' + mcGoodMin_() + ' أوردرات' + (plat === 'META' ? '، أو طول عمرها' : '') + '، وكسبانة قبل المصاريف الثابتة في أرقامها اللي تحت): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات والرؤاس والتعادل وكسبان / خسران) مجموع ' + mcGoodPeriod_() +
       ' كله، مش الفترة اللي في B2' + (plat === 'META' ? '؛ واللي ماصرفتش الشهر ده أرقامها طول عمرها (الصرف والأوردرات والمبيعات)' : ''), '#0e7490');
     // One that spent this month: that month's numbers (with its ad sets and ads). One that didn't: its whole life, the
     // campaign's row only (its ad sets' lives aren't read), and the reason says so.
@@ -8500,7 +8551,7 @@ function writeMetaCamps_() {
     if (!good.length) { g.set(r, 1, 'مفيش', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
     g.set(r, 1, ''); ids.push(['#' + r, 0, 0]); r++;
   };
-  if (hasMeta) table('META', 'META', tree.camps, lifeGood, mcLifeLook_(tree.camps.concat(lifeGood), looks[gi]));
+  if (hasMeta) table('META', 'META', tree.camps, lifeGood, lifeLook);
   if (hasTT) table('TIKTOK', 'TIKTOK', tt);
 
   // Everything that changes with B2, for period pi: put(row, column, value, style). The dates (row 2), the note (row 3),
@@ -8652,7 +8703,7 @@ function writeMetaCamps_() {
   });
   propSetBig_(MCP.LINKS, JSON.stringify({ gid: sh.getSheetId(), rows: campRows }));
   try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
-  const drew = writeGrid_(sh, g);
+  const after = gridAfterStart_(MC.TAB), drew = writeGrid_(sh, g);
   // The notes of each row (of the period shown; the other periods' notes are in the cache, for B2): تعادل ROAS and تعادل
   // CPP before the fixed costs and how, short; كسبان / خسران and بعد المصاريف الثابتة: what's in them.
   if (drew) try {
@@ -8679,7 +8730,7 @@ function writeMetaCamps_() {
     sh.getRange(5, 1, Math.max(sh.getLastRow() - 4, 1), 1).setFontSize(10);
     cardRows.forEach(x => sh.getRange(x, 1).setFontSize(12));
   } catch (e) { console.error('card titles: ' + errText_(e)); }
-  if (!drew && same) return;
+  if (!drew && same && !after) { gridAfterDone_(MC.TAB); return; }
   if (!same) {
     try { sh.setRowGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE); } catch (e) { /* قديم */ }
     ids.forEach((x, i) => {
@@ -8706,6 +8757,7 @@ function writeMetaCamps_() {
   sh.getRange(3, 1, 1, W).setWrap(true);
   // Freezing the first 4 columns fails while a title merged across the whole width crosses them: then nothing is frozen.
   try { sh.setFrozenColumns(MCP.NAME_COL); } catch (e) { /* عنوان مدموج على العرض كله */ }
+  gridAfterDone_(MC.TAB);
 }
 
 /*
@@ -8915,7 +8967,7 @@ function tiktokCall_(path, params, body) {
   const opt = { muteHttpExceptions: true, headers: token ? { 'Access-Token': token } : {} };
   if (body) { opt.method = 'post'; opt.contentType = 'application/json'; opt.payload = JSON.stringify(body); }
   for (let a = 0; a < 3; a++) {
-    const r = UrlFetchApp.fetch(TT.BASE + path + q, opt), status = r.getResponseCode();
+    const r = netFetch_('tiktok', TT.BASE + path + q, opt), status = r.getResponseCode();
     let p;
     try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('TikTok رجع رد مش مفهوم (HTTP ' + status + ').'); }
     if (status >= 200 && status < 300 && Number(p.code) === 0) return p.data || {};
@@ -10411,6 +10463,7 @@ function analysisTick() {
   if (props.getProperty('TRIGGERS_PAUSED') || (!mcDue() && !anaDue())) return;
   DEADLINE_ = start + 4.5 * 60000;
   resetCaches_();
+  netRunStart_('analysis');
   const took = [], t0 = () => Date.now(), secs = t => Math.round((Date.now() - t) / 1000) + 'ث';
   try {
     if (mcDue()) { const t = t0(); try { refreshMetaCamps_(false); } catch (e) { setStatus_('MCAMP', '✗ ' + errText_(e)); } took.push('Meta ' + secs(t)); }
@@ -10425,7 +10478,7 @@ function analysisTick() {
     }, lockWait_());
     setStatus_('MC_TICK', (w.skipped ? 'اتأجل (تحديث تاني بيكتب)' : '✓ ' + secs(start)) + (took.length ? ' — ' + took.join('، ') : ''));
   } catch (e) { setStatus_('MC_TICK', '✗ ' + errText_(e)); console.error('analysisTick: ' + errText_(e)); }
-  finally { LOCK_UNTIL_ = 0; }
+  finally { LOCK_UNTIL_ = 0; netRunEnd_(); }
 }
 
 /* What a task made from an action is called: what to do, then the campaign or product on its own line. */
@@ -10534,13 +10587,13 @@ function anaDrawActions_(sh, today, manual, F, M, errors, frozen) {
   let oldFinds = [];
   try { oldFinds = JSON.parse(propGetBig_(ANA.FIND_KEY) || '[]'); } catch (e) { oldFinds = []; }
   if (props.getProperty(ANA.LAYOUT_KEY) === '3') anaGridStale_(sh, g, first, R, Math.max(N, oldN), C);
-  const drew = writeGrid_(sh, g), relaid = props.getProperty(ANA.LAYOUT_KEY) !== '3';
+  const after = gridAfterStart_(ANA.TAB), drew = writeGrid_(sh, g), relaid = props.getProperty(ANA.LAYOUT_KEY) !== '3';
   props.setProperty(ANA.ROWS_KEY, String(N));
   props.setProperty(ANA.LAYOUT_KEY, '3');
   propSetBig_(ANA.FIND_KEY, JSON.stringify(findRows));
   anaDrawDone_(manual.tasks.filter(done), nums);
   propSetBig_(ANA.TASK_FROZEN_KEY, JSON.stringify(nums.keep));
-  if (!drew && !relaid) return rows;
+  if (!drew && !relaid && !after) { gridAfterDone_(ANA.TAB); return rows; }
   // The ➕ boxes and the lists to choose from, where the rows are now.
   const lastOld = Math.max(oldFinds.length ? oldFinds[oldFinds.length - 1].row : 0, sh.getLastRow());
   if (lastOld >= ANA.TOP) sh.getRange(ANA.TOP, 5, lastOld - ANA.TOP + 1, 1).setDataValidation(null);
@@ -10558,6 +10611,7 @@ function anaDrawActions_(sh, today, manual, F, M, errors, frozen) {
   sh.getRange(ANA.TOP + 2, 1, Math.max(r - ANA.TOP - 2, 1), 5).setVerticalAlignment('middle');
   bands.forEach(b => sh.getRange(b, 1, 1, 5).setFontSize(13)); // the sections' titles bigger than the rows under them
   sh.getRange(first, R, N, C).setVerticalAlignment('middle');
+  gridAfterDone_(ANA.TAB);
   return rows;
 }
 
@@ -12686,9 +12740,9 @@ function todayTick() {
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
   LOCK_UNTIL_ = run.start + T.LOCK_MS; // Actions & Analysis writing: wait for it, not 60 seconds
   try {
-    step_(run, 'أوردرات', () => syncOrders_());
+    step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
     const today = todayKey_();
-    step_(run, 'صرف', () => syncAds_(today, today, true));
+    step_(run, 'صرف', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(today, today, true))));
     step_(run, 'كروت', () => refreshShopCards_());
     const w = step_(run, 'رسم', () => tryLock_(() => {
       rebuildDaily_(ADMAP_CHANGED_ || ORDERS_REREAD_ ? '' : today);
@@ -12744,6 +12798,243 @@ function writeTodayTop_() {
   gridForget_(APP.T.TODAY, from, end); // these rows only: the next draw of the whole page writes them again
   if (cards) todayCardCharts_(sh, view);
   return 'top';
+}
+
+/* ======== 46_net_guard.gs ======== */
+/*
+ * Every call the sheet makes to the internet (Meta, TikTok, Shopify, the store's pages) goes through here (1.121.0).
+ *
+ * Why: Google lets one account make about 20,000 such calls a day, all its scripts together. On Dec 14 and 15 that ran
+ * out: from then on every call waited 5 minutes for nothing ("Script delayed ... waiting for quota for URLFETCH") and every
+ * run died at 6 minutes ("Exceeded maximum execution time"), so nothing in the sheet updated and a Meta Campaigns or
+ * Actions draw cut in the middle left FALSE where its boxes should be.
+ *
+ * - Counted: the calls of the last 24 hours, by hour, run and source (NET.LOG), in Health.
+ * - Priority: each call has a tier (netTier_): 1 = the numbers decisions are taken on (orders and their status, today's
+ *   spend, the Shopify key, a change you confirmed), 2 = the rest of the tabs, 3 = extras (Hook rate and frequency of
+ *   the periods not shown, the Shopify dashboard, the checklist ...). When the last 24 hours reach NET.SHARE[tier] of
+ *   sync.fetch_day_limit, the calls of that tier wait (the tab keeps what it read last), so the essential ones have room;
+ *   those never wait for the count.
+ * - Out: when Google says the day's calls are used up, no call goes for NET.PAUSE_MS (then one try): the runs end at once,
+ *   drawing the tabs from the numbers the sheet already has, instead of waiting 5 minutes and dying.
+ * - Runs: how long each kind of run took and how many calls it made, and how many were cut at the 6-minute limit
+ *   (a run that started and never ended), in Health.
+ */
+const NET = {
+  LOG: 'NET_LOG', OUT: 'NET_OUT', OK_AT: 'NET_OK_AT', RUNS: 'NET_RUNS', OPEN: 'NET_OPEN_', PAUSE_MS: 60 * 60000, FLUSH_EVERY: 25,
+  LIMIT: 20000, SHARE: { 2: 0.85, 3: 0.6 }, // tier 1 has no share: it stops only when Google itself says no
+  RUN_NAMES: { live: 'كل 15 دقيقة', today: 'كروت Today (كل 5 دقايق)', analysis: 'Meta Campaigns و Actions', daily: 'المزامنة الليلية', backfill: 'السحب', menu: 'زرار من المنيو' }
+};
+let NET_RUN_ = 'menu', NET_TIER_ = 2, NET_N_ = {}, NET_UNSAVED_ = 0, NET_STATE_ = null, NET_RUN_AT_ = 0, NET_RUN_CALLS_ = 0;
+
+/* The run that's going (its name in NET.RUN_NAMES): its calls are counted under it. Returns false when it's not new. */
+function netRunStart_(name) {
+  NET_RUN_ = name; NET_RUN_AT_ = Date.now(); NET_RUN_CALLS_ = 0; NET_STATE_ = null;
+  const props = PropertiesService.getDocumentProperties(), open = props.getProperty(NET.OPEN + name);
+  // The last run of this kind started more than 6 minutes ago and never ended: Apps Script stopped it (6 minutes) or it
+  // crashed. One that started less than that ago may still be going (two at once): not counted.
+  if (open && NET_RUN_AT_ - Number(open) > 6.5 * 60000) netRunSave_(name, null, Number(open));
+  props.setProperty(NET.OPEN + name, String(NET_RUN_AT_));
+  return true;
+}
+/* The run ended: its time and calls (Health), and the calls counted so far saved. */
+function netRunEnd_() {
+  try { netFlush_(); } catch (e) { console.error('net flush: ' + errText_(e)); }
+  const name = NET_RUN_;
+  if (!NET_RUN_AT_) return;
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty(NET.OPEN + name) === String(NET_RUN_AT_)) props.deleteProperty(NET.OPEN + name);
+  netRunSave_(name, (Date.now() - NET_RUN_AT_) / 1000, NET_RUN_AT_);
+  NET_RUN_AT_ = 0; NET_RUN_ = 'menu';
+}
+/* One run's line in NET.RUNS: {name: {day, last, max, calls, n, cut}}. secs null = cut. */
+function netRunSave_(name, secs, at) {
+  const props = PropertiesService.getDocumentProperties(), today = todayKey_();
+  let all = {};
+  try { all = JSON.parse(props.getProperty(NET.RUNS) || '{}'); } catch (e) { all = {}; }
+  const x = all[name] && all[name].day === today ? all[name] : { day: today, last: 0, max: 0, calls: 0, n: 0, cut: 0 };
+  if (secs === null) x.cut++;
+  else { x.last = Math.round(secs); x.max = Math.max(x.max, x.last); x.calls = NET_RUN_CALLS_; x.n++; x.at = Utilities.formatDate(new Date(at), tz_(), 'HH:mm'); }
+  all[name] = x;
+  props.setProperty(NET.RUNS, JSON.stringify(all));
+}
+
+/* fn with its calls at this tier (1 essential, 2 normal, 3 extra). */
+function netTier_(tier, fn) {
+  const old = NET_TIER_;
+  NET_TIER_ = tier;
+  try { return fn(); } finally { NET_TIER_ = old; }
+}
+
+/* The hour's key ('2026-12-16 09') of a time in ms. */
+function netHour_(ms) { return Utilities.formatDate(new Date(ms), tz_(), 'yyyy-MM-dd HH'); }
+/* What's saved: {log: {hour: {'run|src': n}}, out: ms until no call goes (0 = none)}, read once a run and at each save. */
+function netState_() {
+  if (NET_STATE_) return NET_STATE_;
+  const props = PropertiesService.getDocumentProperties();
+  let log = {};
+  try { log = JSON.parse(propGetBig_(NET.LOG) || '{}'); } catch (e) { log = {}; }
+  NET_STATE_ = { log: log, out: Number(props.getProperty(NET.OUT) || 0) };
+  return NET_STATE_;
+}
+/* The calls of the last 24 hours (saved and not saved yet), all together or by 'run|src'. */
+function netUsed_() {
+  const st = netState_(), from = netHour_(Date.now() - 23 * 3600000);
+  let n = 0;
+  Object.keys(st.log).forEach(h => { if (h >= from) Object.keys(st.log[h]).forEach(k => { n += st.log[h][k]; }); });
+  Object.keys(NET_N_).forEach(k => { n += NET_N_[k]; });
+  return n;
+}
+function netLimit_() { return cfgNum_('sync.fetch_day_limit') || NET.LIMIT; }
+/*
+ * Calls of this tier may go now: not out, and the last 24 hours under the tier's share. The essential ones (tier 1) go
+ * whatever this sheet counted (other sheets on the account count too, and a Workspace account has more): only Google's
+ * own "no" stops them.
+ */
+function netAllowed_(tier) {
+  const st = netState_(), t = tier || NET_TIER_;
+  if (st.out > Date.now()) return false;
+  return t === 1 || netUsed_() < netLimit_() * (NET.SHARE[t] || 1);
+}
+/* Before n calls: throws when they may not go. */
+function netCheck_(src, n) {
+  const st = netState_();
+  if (st.out > Date.now()) {
+    const e = new Error('⛔ حد جوجل لطلبات النت في اليوم خلص، فمفيش طلبات لـ ' + src + ' لحد ' + Utilities.formatDate(new Date(st.out), tz_(), 'HH:mm') +
+      ' (بعدها بيجرّب تاني لوحده). الأرقام اللي في الشيت من آخر تحديث.');
+    e.netOut = true;
+    throw e;
+  }
+  if (!netAllowed_(NET_TIER_)) {
+    const e = new Error('⏸ اتأجل عشان طلبات النت النهارده قربت من حد جوجل (' + netUsed_() + ' من ' + netLimit_() + ')، والمهم الأول (الأوردرات وصرف النهارده).');
+    e.netOut = true;
+    throw e;
+  }
+}
+/* After calls: counted, and saved every NET.FLUSH_EVERY. */
+function netCount_(src, n) {
+  const k = NET_RUN_ + '|' + src;
+  NET_N_[k] = (NET_N_[k] || 0) + n;
+  NET_UNSAVED_ += n; NET_RUN_CALLS_ += n;
+  if (NET_UNSAVED_ >= NET.FLUSH_EVERY) { try { netFlush_(); } catch (e) { console.error('net flush: ' + errText_(e)); } }
+}
+/* Google's "too many times for one day" (or bandwidth): nothing goes for NET.PAUSE_MS. */
+function netQuotaError_(e) {
+  return /too many times for one day|Bandwidth quota exceeded|quota for URLFETCH/i.test(String(e && e.message ? e.message : e));
+}
+function netGoOut_(e) {
+  const until = Date.now() + NET.PAUSE_MS, st = netState_();
+  st.out = until;
+  PropertiesService.getDocumentProperties().setProperty(NET.OUT, String(until));
+  setStatus_('NET', '⛔ ' + errText_(e) + ' — مفيش طلبات لحد ' + Utilities.formatDate(new Date(until), tz_(), 'HH:mm'));
+}
+/* A call that went through: the sheet's numbers are fresh up to now (Today's Last Update says so when they stop). */
+function netOk_() {
+  const st = netState_();
+  if (st.out) { st.out = 0; PropertiesService.getDocumentProperties().deleteProperty(NET.OUT); setStatus_('NET', '✓ رجعت تشتغل'); }
+  if (NET_TIER_ === 1) NET_OK_ESSENTIAL_ = Date.now();
+}
+let NET_OK_ESSENTIAL_ = 0;
+
+/* UrlFetchApp.fetch through the guard. src: meta, tiktok, shopify, store. */
+function netFetch_(src, url, opt) {
+  netCheck_(src, 1);
+  let r;
+  try { r = UrlFetchApp.fetch(url, opt || {}); } catch (e) {
+    netCount_(src, 1);
+    if (netQuotaError_(e)) { netGoOut_(e); e.netOut = true; }
+    throw e;
+  }
+  netCount_(src, 1);
+  netOk_();
+  return r;
+}
+/* UrlFetchApp.fetchAll through the guard (each request counts as one call, like Google counts them). */
+function netFetchAll_(src, reqs) {
+  if (!reqs.length) return [];
+  netCheck_(src, reqs.length);
+  let r;
+  try { r = UrlFetchApp.fetchAll(reqs); } catch (e) {
+    netCount_(src, reqs.length);
+    if (netQuotaError_(e)) { netGoOut_(e); e.netOut = true; }
+    throw e;
+  }
+  netCount_(src, reqs.length);
+  netOk_();
+  return r;
+}
+
+/* The counted calls into NET.LOG (the last 25 hours kept), and the "out" read again (another run may have hit it). */
+function netFlush_() {
+  const props = PropertiesService.getDocumentProperties();
+  let lock = null;
+  try { lock = LockService.getDocumentLock(); if (lock && !lock.tryLock(3000)) return; } catch (e) { lock = null; }
+  try {
+    let log = {};
+    try { log = JSON.parse(propGetBig_(NET.LOG) || '{}'); } catch (e) { log = {}; }
+    const h = netHour_(Date.now()), keep = netHour_(Date.now() - 25 * 3600000);
+    if (Object.keys(NET_N_).length) {
+      const b = log[h] = log[h] || {};
+      Object.keys(NET_N_).forEach(k => { b[k] = (b[k] || 0) + NET_N_[k]; });
+    }
+    Object.keys(log).forEach(k => { if (k < keep) delete log[k]; });
+    propSetBig_(NET.LOG, JSON.stringify(log));
+    if (NET_OK_ESSENTIAL_) props.setProperty(NET.OK_AT, String(NET_OK_ESSENTIAL_));
+    NET_N_ = {}; NET_UNSAVED_ = 0;
+    NET_STATE_ = { log: log, out: Math.max(Number(props.getProperty(NET.OUT) || 0), NET_STATE_ ? NET_STATE_.out : 0) };
+  } finally { if (lock) try { lock.releaseLock(); } catch (e) { /* مش مهم */ } }
+}
+
+/* Health: the calls of the last 24 hours by source and by run, against the limit. */
+function netHealthCalls_() {
+  try { netFlush_(); } catch (e) { /* the next time */ }
+  const st = netState_(), from = netHour_(Date.now() - 23 * 3600000), bySrc = {}, byRun = {};
+  let n = 0;
+  Object.keys(st.log).forEach(h => {
+    if (h < from) return;
+    Object.keys(st.log[h]).forEach(k => {
+      const p = k.split('|'), v = st.log[h][k];
+      n += v; bySrc[p[1]] = (bySrc[p[1]] || 0) + v; byRun[p[0]] = (byRun[p[0]] || 0) + v;
+    });
+  });
+  const name = { meta: 'Meta', tiktok: 'TikTok', shopify: 'Shopify', store: 'صفحات المتجر' };
+  const top = (o, nm) => Object.keys(o).sort((a, b) => o[b] - o[a]).map(k => (nm[k] || k) + ' ' + o[k]).join('\n');
+  const out = st.out > Date.now() ? '⛔ خلص: مفيش طلبات لحد ' + Utilities.formatDate(new Date(st.out), tz_(), 'HH:mm') + '\n' : '';
+  return out + n + ' طلب من الشيت ده في آخر 24 ساعة من ' + netLimit_() + ' (حد جوجل في اليوم لكل الشيتات والسكريبتات اللي على نفس حساب جوجل مع بعض)\n' +
+    top(bySrc, name) + '\n—\n' + top(byRun, NET.RUN_NAMES);
+}
+/* Health: each kind of run today: the last one's time and calls, the longest, and how many were cut at 6 minutes. */
+function netHealthRuns_() {
+  let all = {};
+  try { all = JSON.parse(PropertiesService.getDocumentProperties().getProperty(NET.RUNS) || '{}'); } catch (e) { all = {}; }
+  const today = todayKey_(), lines = Object.keys(NET.RUN_NAMES).filter(k => all[k] && all[k].day === today).map(k => {
+    const x = all[k];
+    return NET.RUN_NAMES[k] + ': آخر مرة ' + (x.at || '') + ' خدت ' + x.last + 'ث و ' + x.calls + ' طلب، أطول مرة ' + x.max + 'ث، اشتغل ' + x.n + ' مرة' +
+      (x.cut ? '، ⚠️ اتقطع ' + x.cut + ' مرة (6 دقايق)' : '');
+  });
+  return lines.length ? lines.join('\n') : 'لسه مفيش النهارده';
+}
+/* An error because the calls stopped or waited (netCheck_, or Google's own), even wrapped in another message. */
+function netOutError_(e) {
+  return !!(e && e.netOut) || netQuotaError_(e) || /⛔ حد جوجل|⏸ اتأجل عشان طلبات النت/.test(String(e && e.message ? e.message : e));
+}
+/*
+ * fn, but when it fails only because the calls stopped (or wait for the essential ones), the run goes on with what the
+ * sheet already has (status says so) instead of stopping before the tabs are drawn. Any other error is thrown as before.
+ */
+function netSoft_(key, fn) {
+  try { return fn(); } catch (e) {
+    if (!netOutError_(e)) throw e;
+    setStatus_(key, errText_(e));
+    return null;
+  }
+}
+/* Today's Last Update when the calls stopped: the time of the last fresh numbers, and why. '' when they're fresh. */
+function netStaleNote_() {
+  const st = netState_();
+  if (!(st.out > Date.now())) return '';
+  const at = Number(PropertiesService.getDocumentProperties().getProperty(NET.OK_AT) || 0);
+  return '⚠️ الأرقام لحد ' + (at ? Utilities.formatDate(new Date(at), tz_(), 'HH:mm') : 'آخر تحديث') + ': حد جوجل للطلبات خلص، بيرجع لوحده';
 }
 
 /* ======== 90_hooks.gs ======== */
@@ -12817,8 +13108,13 @@ const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
-  live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => fillOrderJourney_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
-    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
+  // Each with its tier of Google's daily calls (46_net_guard.gs): 1 = the numbers decisions are on (an order's status and
+  // where it came from), 2 = the rest, 3 = extras that wait first when the day's calls run low.
+  live: [() => settingsAddMissing_(), () => netTier_(1, () => syncShopifyStatus_()), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(),
+    () => netTier_(1, () => fillOrderJourney_()), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => netTier_(3, () => syncShopifyCollections_()),
+    () => netTier_(3, () => refreshAccountNames_()), () => netTier_(3, () => discoverAccounts_()), () => chanceLive_(), () => refreshTodayFunnel_(),
+    () => refreshFunnel_(false), () => netTier_(3, () => refreshShopTab_(false)), () => refreshShopNet_(), () => netTier_(3, () => refreshTaskMeta_()),
+    () => netTier_(3, () => refreshChecklist_(false)), () => syncBeRoasCell_()],
   today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
   menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]

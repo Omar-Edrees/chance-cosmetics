@@ -189,13 +189,16 @@ function writeHealth_() {
   const o = ss_().getSheetByName(APP.T.ORDERS), unk = { p: 0, pr: 0 };
   if (o) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, todayKey_().slice(0, 8) + '01').filter(r => asKey_(r[2]) >= todayKey_().slice(0, 8) + '01')
     .forEach(r => { if (r[3] === APP.UNKNOWN_PLATFORM) unk.p++; if (r[5] === APP.UNKNOWN_PRODUCT) unk.pr++; });
-  const rows = [['نسخة الكود', APP.VERSION], ['مصدر الأوردرات', cfgStr_('orders.method') === 'pixel' ? '⚠️ مشتريات البيكسل' : appOrdersReady_() ? 'أبليكيشن شوبيفاي ✓' : cfgStr_('orders.method')], ['أول سحب', getStatus_('BACKFILL')], ['آخر مزامنة كاملة', getStatus_('FULL')], ['آخر تحديث خلال اليوم', getStatus_('LIVE')], ['آخر تحديث سريع ⚡', getStatus_('QUICK')], ['كروت Today وجدول الحسابات (كل 5 دقايق)', getStatus_('TODAY_FAST')],
+  const rows = [['نسخة الكود', APP.VERSION], ['طلبات النت (حد جوجل في اليوم)', netHealthCalls_()], ['التحديثات النهارده (الوقت والطلبات)', netHealthRuns_()],
+    ['آخر مرة طلبات النت وقفت', getStatus_('NET')], ['صرف النهارده لما الطلبات وقفت', getStatus_('LIVE_META')], ['مصدر الأوردرات', cfgStr_('orders.method') === 'pixel' ? '⚠️ مشتريات البيكسل' : appOrdersReady_() ? 'أبليكيشن شوبيفاي ✓' : cfgStr_('orders.method')], ['أول سحب', getStatus_('BACKFILL')], ['آخر مزامنة كاملة', getStatus_('FULL')], ['آخر تحديث خلال اليوم', getStatus_('LIVE')], ['آخر تحديث سريع ⚡', getStatus_('QUICK')], ['كروت Today وجدول الحسابات (كل 5 دقايق)', getStatus_('TODAY_FAST')],
     ['الأوردرات', getStatus_('ORDERS')], ['أوردرات من غير تاريخ مفهوم', getStatus_('ORDERS_NODATE')], ['ربط الإعلانات', getStatus_('ADMAP')],
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
     ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['تاب Meta Campaigns و Actions (كل 10 دقايق)', getStatus_('MC_TICK')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
-  writeRows_(ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']), rows, 2, []);
+  const sh2 = ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']);
+  writeRows_(sh2, rows, 2, []);
+  sh2.getRange(2, 2, 4, 1).setWrap(true).setVerticalAlignment('top'); // the calls and the runs: one thing a line
 }
 
 /* Intraday snapshots at intraday.hours (first 20 minutes after each hour). Taken by writeToday_ so the slot shows at once. */

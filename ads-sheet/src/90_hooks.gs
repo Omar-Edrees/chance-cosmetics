@@ -68,8 +68,13 @@ const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
   edit: [(name, a1) => chanceEdit_(name, a1), (name, a1) => campaignMapEdit_(name, a1), (name, a1) => mcEdit_(name, a1), (name, a1, e) => anaEdit_(name, a1, e)],
   setup: [() => chanceSetup_()],
-  live: [() => settingsAddMissing_(), () => syncShopifyStatus_(), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(), () => fillOrderJourney_(), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => syncShopifyCollections_(), () => refreshAccountNames_(), () => discoverAccounts_(), () => chanceLive_(), () => refreshTodayFunnel_(), () => refreshFunnel_(false),
-    () => refreshShopTab_(false), () => refreshShopNet_(), () => refreshTaskMeta_(), () => refreshChecklist_(false), () => syncBeRoasCell_()],
+  // Each with its tier of Google's daily calls (46_net_guard.gs): 1 = the numbers decisions are on (an order's status and
+  // where it came from), 2 = the rest, 3 = extras that wait first when the day's calls run low.
+  live: [() => settingsAddMissing_(), () => netTier_(1, () => syncShopifyStatus_()), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(),
+    () => netTier_(1, () => fillOrderJourney_()), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => netTier_(3, () => syncShopifyCollections_()),
+    () => netTier_(3, () => refreshAccountNames_()), () => netTier_(3, () => discoverAccounts_()), () => chanceLive_(), () => refreshTodayFunnel_(),
+    () => refreshFunnel_(false), () => netTier_(3, () => refreshShopTab_(false)), () => refreshShopNet_(), () => netTier_(3, () => refreshTaskMeta_()),
+    () => netTier_(3, () => refreshChecklist_(false)), () => syncBeRoasCell_()],
   today: [() => refreshTodayFunnel_(), () => refreshBalances_(), () => refreshShopCards_(), () => refreshShopNet_()],
   menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]

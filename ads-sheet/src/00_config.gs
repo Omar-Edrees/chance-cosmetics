@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.120.0',
+  VERSION: '1.121.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -87,6 +87,7 @@ const SETTINGS_SPEC = [
   ['sync.backfill_days', '30', 'أول سحب كام يوم (لو sync.backfill_from فاضي)'],
   ['sync.live_minutes', '15', 'التحديث خلال اليوم كل كام دقيقة (1,5,10,15,30)'],
   ['sync.fast_off_hours', '3-15', 'كروت Today وجدول الحسابات بيتحدثوا كل 5 دقايق، إلا من الساعة دي لحد الساعة دي (من 0 لـ 23) بيتحدثوا كل 15 دقيقة بس. 0-0 = كل 5 دقايق طول اليوم'],
+  ['sync.fetch_day_limit', '20000', 'حد جوجل لطلبات النت (UrlFetch) في 24 ساعة لكل الشيتات على نفس الأكونت. لما الطلبات توصل 60% منه الحاجات الإضافية بتستنى، و 85% العادية بتستنى، والأساسية (الأوردرات وصرف النهارده والأكشنز) بتفضل شغالة. 100000 لأكونت Google Workspace'],
   ['intraday.hours', '3,6,9,12,15,18,21,0', 'مواعيد لقطات اليوم (كل 3 ساعات، و 0 = 12 بالليل آخر اليوم)'],
   ['admap.multi_mode', 'separate', 'separate | split_by_orders'],
   ['rules.kill_spend_x_be', '2', 'إيقاف لو صرف كذا ضعف نقطة التعادل من غير أوردر'],

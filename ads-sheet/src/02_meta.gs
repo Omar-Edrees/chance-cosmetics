@@ -12,7 +12,7 @@ function metaUrl_(path, params) {
 function metaFetch_(url) {
   const token = metaToken_();
   for (let a = 0; a < 3; a++) {
-    const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } });
+    const r = netFetch_('meta', url, { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } });
     const status = r.getResponseCode();
     let p;
     try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Meta رجعت رد مش مفهوم (HTTP ' + status + ').'); }
@@ -40,7 +40,7 @@ function metaMany_(paths) {
   const token = metaToken_();
   let res = [];
   try {
-    res = UrlFetchApp.fetchAll(paths.map(p => ({ url: metaUrl_(p.path, p.params), muteHttpExceptions: true,
+    res = netFetchAll_('meta', paths.map(p => ({ url: metaUrl_(p.path, p.params), muteHttpExceptions: true,
       headers: { Authorization: 'Bearer ' + token } })));
   } catch (e) { res = []; }
   return paths.map((p, i) => {
@@ -55,7 +55,7 @@ function metaMany_(paths) {
 function metaPages_(urls) {
   const token = metaToken_();
   let res = [];
-  try { res = UrlFetchApp.fetchAll(urls.map(u => ({ url: u, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } }))); } catch (e) { res = []; }
+  try { res = netFetchAll_('meta', urls.map(u => ({ url: u, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + token } }))); } catch (e) { res = []; }
   return urls.map((u, i) => {
     try {
       const r = res[i];

@@ -113,11 +113,13 @@ function fullSync_(days) {
 }
 function dailySync() {
   DEADLINE_ = Date.now() + 5 * 60000;
+  netRunStart_('daily');
   try {
     fullSync_(cfgNum_('sync.refresh_days') || 3);
     PropertiesService.getDocumentProperties().setProperty('SYNCED_THROUGH', shiftKey_(todayKey_(), -1));
     updateAdMap_(recentRows_(APP.T.ADS, ADS_HEADERS.length, 1, asKey_, shiftKey_(todayKey_(), -7)), {}, true);
   } catch (e) { setStatus_('FULL', '✗ ' + errText_(e)); console.error(errText_(e)); }
+  finally { netRunEnd_(); }
 }
 /*
  * First pull in small pieces (one Meta account × 3 days per piece) so no run hits the 6-minute limit.
@@ -185,6 +187,10 @@ function ensureTriggers_() {
   if (have.indexOf('dailySync') < 0) ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
 }
 function backfillStep() {
+  netRunStart_('backfill');
+  try { backfillStep_(); } finally { netRunEnd_(); }
+}
+function backfillStep_() {
   const props = PropertiesService.getDocumentProperties();
   const st = JSON.parse(props.getProperty('BACKFILL') || 'null');
   const stopTrigger = () => ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'backfillStep').forEach(t => ScriptApp.deleteTrigger(t));
@@ -267,9 +273,10 @@ function liveTick(manual) {
   try {
     // First, not last: a run Apps Script stops at 6 minutes never reached the end, so a new trigger (todayTick) never got made.
     try { ensureTriggers_(); } catch (e) { console.error('triggers: ' + errText_(e)); }
-    step_(run, 'أوردرات', () => syncOrders_());
+    // The orders and today's spend first, at the top tier of Google's daily calls (46_net_guard.gs): the numbers decisions are on.
+    step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
     const today = todayKey_();
-    step_(run, 'Meta', () => syncAds_(today, today));
+    step_(run, 'Meta', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(today, today, false, !manual))));
     const extLeft = step_(run, 'إضافات', () => runLiveExt_(LIVE_EXT_RESERVE_MS));
     const r = step_(run, 'تابات', () => tryLock_(() => rebuildViews_({ slow: slowViewsDue_(), live: true }), manual ? 120000 : 5000));
     if (!r.skipped && !TODAY_KEPT_) todayTopRead_(run.start); // the top left as the 5-minute run drew it: not read now
@@ -277,7 +284,7 @@ function liveTick(manual) {
     const note = left.length ? ' — الوقت خلص قبل: ' + left.join(' و ') + ' (أول حاجة في التحديث الجاي)' : '';
     setStatus_('LIVE', (r.skipped ? 'اتأجل (تحديث تاني شغال)' : '✓ OK') + ' — ' + run.took.join('، ') + note);
     try { catchUpGap_(); } catch (e) { console.error('catch-up: ' + errText_(e)); }
-    if (timeLeft_()) try { runSpendCheck_(manual); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
+    if (timeLeft_()) try { netTier_(manual ? 2 : 3, () => runSpendCheck_(manual)); } catch (e) { setStatus_('SPEND_CHECK', '✗ ' + errText_(e)); }
   } catch (e) { setStatus_('LIVE', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); console.error(errText_(e)); }
   finally { endRun_(run); }
 }
@@ -294,6 +301,7 @@ function startRun_(manual, fast) {
   if (fast) props.setProperty(TODAY_FAST.FAST_KEY, String(start));
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
   resetCaches_();
+  netRunStart_(fast ? 'today' : manual ? 'menu' : 'live');
   return { start: start, took: [], props: props };
 }
 function step_(run, label, fn) {
@@ -301,7 +309,10 @@ function step_(run, label, fn) {
   run.took.push(label + ' ' + Math.round((Date.now() - t) / 1000) + 'ث');
   return v;
 }
-function endRun_(run) { if (run.props.getProperty('LIVE_AT') === String(run.start)) run.props.deleteProperty('LIVE_AT'); }
+function endRun_(run) {
+  try { netRunEnd_(); } catch (e) { console.error('net: ' + errText_(e)); }
+  if (run.props.getProperty('LIVE_AT') === String(run.start)) run.props.deleteProperty('LIVE_AT');
+}
 /*
  * EXT.live, one after the other. reserve (the 15-minute update): a new one starts only while the run has more than that left
  * before its deadline, so Today, Health and Closing still get their turn after them; the first one left starts the next update (LIVE_EXT_NEXT),
@@ -342,8 +353,8 @@ function refreshNow() {
 function quickRefresh() {
   const run = startRun_(true);
   try {
-    step_(run, 'أوردرات', () => syncOrders_());
-    step_(run, 'صرف', () => syncAds_(todayKey_(), todayKey_(), true));
+    step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
+    step_(run, 'صرف', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(todayKey_(), todayKey_(), true))));
     step_(run, 'البنشمارك والرصيد', () => EXT.today.forEach(f => { try { f(); } catch (e) { console.error('ext today: ' + errText_(e)); } }));
     step_(run, 'Today', () => withLock_(() => rebuildViews_({ quick: true }), 120000));
     todayTopRead_(run.start);

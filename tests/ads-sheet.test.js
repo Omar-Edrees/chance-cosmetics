@@ -1038,6 +1038,7 @@ test('الرسم (1.120.0): الصفوف اللي اتغيرت بس، والتن
     assert.notEqual(e.c.getStatus_('LIVE'), '');
     // تحديث الـ 5 دقايق وقف (مارسمش من 25 دقيقة): التحديث العادي بيرسمهم بداله
     e.doc.TODAY_TOP_AT = String(Date.now() - 26 * 60000);
+    e.doc.ADS_TODAY_AT = String(Date.now() - 26 * 60000); // وصرف النهارده اللي قراه من 26 دقيقة (1.121.0)
     e.c.liveTick();
     assert.equal(todayRow(e, 'Chance 26', 2)[2], 650, 'التحديث العادي رسم الجدول لما الـ 5 دقايق وقف');
     assert.ok(Date.now() - Number(e.doc.TODAY_TOP_AT) < 60000, 'وعدّها إنه قراه');
@@ -2417,8 +2418,9 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
     if (n >= 11) { rows.push(ad(n, 'C3', 'S3', '1200000000311', 100)); orders.push(flow(oid++, n, '1200000000311')); } // كانت كويسة ووقفت
   }
   rows.push(ad(3, 'C3', 'S3', '1200000000311', 100));
-  // C7: واقفة، وآخر مرة صرفت من غير أوردرات، بس طول عمرها رؤاسها كويس (أوردرات قديمة)
-  rows.push(ad(12, 'C7', 'S7', '1200000000711', 100));
+  // C7: واقفة، وآخر مرة صرفت من غير أوردرات (يوم 15: قبل آخر 14 يوم)، بس طول عمرها رؤاسها كويس (أوردرات قديمة).
+  // لو كانت صرفت جوه الفترة اللي الواقفة بتتعرض بيها من غير أوردرات، تبقى خسرانة فيها وماتظهرش (1.121.0)
+  rows.push(ad(15, 'C7', 'S7', '1200000000711', 100));
   [25, 26, 27, 28, 29].forEach(n => orders.push(flow(oid++, n, '1200000000711'))); // 5 أوردرات: أقل حاجة عشان "كانت كويسة"
   // C8: واقفة، كانت كويسة في الأول (أيام 14 لـ 17) ووقعت تحت التعادل قبل ما تقف (أيام 4 لـ 9 من غير أوردرات): مش كويسة
   for (let n = 4; n <= 17; n++) { rows.push(ad(n, 'C8', 'S8', '1200000000811', 100)); if (n >= 14) [0, 1].forEach(() => orders.push(flow(oid++, n, '1200000000811'))); }
@@ -2465,7 +2467,7 @@ test('Meta Campaigns: الكامبين وتحتها الأد سيتس وتحته
   assert.ok(rowOf('Camp C3') > stopBand && rowOf('Camp C7') > stopBand);
   assert.deepEqual([sig('Camp C3'), sig('Camp C7')], ['🔵', '🔵']);
   assert.match(v()[rowOf('Camp C3') - 1][26], /^كانت كويسة \(آخر 17 يوم: صرف 800 و 7 أوردر ورؤاس 3\.5، والتعادل 2\)$/);
-  assert.match(v()[rowOf('Camp C7') - 1][26], /^كانت كويسة على طول عمرها \(رؤاس 20 والتعادل 2، صرف 100 و 5 أوردر، وآخر 17 يوم صرفت 100 من غير أوردرات \(لسه قليل يتحكم عليه\)\)$/);
+  assert.match(v()[rowOf('Camp C7') - 1][26], /^طول عمرها، لأنها ماصرفتش آخر 14 يوم: كانت كويسة على طول عمرها \(رؤاس 20 والتعادل 2، صرف 100 و 5 أوردر، وآخر 17 يوم صرفت 100 من غير أوردرات \(لسه قليل يتحكم عليه\)\)$/);
   assert.equal(v().filter(r => String(r[4]).trim() === 'Camp C7').length, 1, 'مرة واحدة بس');
   // C8 وقعت قبل ما تقف، و C9 أوردراتها قليلة: مش تحت الواقفة الكويسة
   assert.ok(rowOf('Camp C8') === 0 || rowOf('Camp C8') < stopBand);
@@ -4314,7 +4316,7 @@ test('الواقفة الكويسة (🔁) بتتراجع على أرقام آخ
   const look = new Map([['META|campaign|K4', e.c.dupData_(d(13), today).META.camps.find(c => c.id === 'K4').sum]]);
   e.c.mcRecheckGood_([K4], 'META', look);
   assert.equal(K4.verdict.code, '⏸');
-  assert.match(K4.verdict.reason, /^آخر 14 يوم تحت التعادل \(صرف 1050 و 4 أوردر ورؤاس 1\.52، والتعادل 3\.33\)$/);
+  assert.match(K4.verdict.reason, /^آخر 14 يوم خسرانة قبل المصاريف الثابتة -570 \(صرف 1050 و 4 أوردر ورؤاس 1\.52\)$/);
   const v = e.ss.getSheetByName('Meta Campaigns').getDataRange().getValues();
   assert.equal(v.findIndex(r => String(r[4]).trim() === 'Lip Oil | K4'), -1, 'مش في الواقفة الكويسة');
 });
@@ -4804,4 +4806,91 @@ test('الواقفة الكويسة (🔁) في Meta Campaigns بأرقام ال
   assert.deepEqual(Array.from(life.keys()), ['META|campaign|L1'], 'L2 صرفت الشهر ده: بأرقام الشهر، و L3 مالهاش صرف من Meta');
   const s = life.get('META|campaign|L1');
   assert.deepEqual([s.spend, s.utm, s.rev], [5000, 30, 21000]);
+});
+
+test('طلبات النت (1.121.0): لما حد جوجل في اليوم يخلص مفيش طلبات لمدة ساعة، والتحديث بيخلص على طول ويرسم من اللي في الشيت، والعدد والوقت في Health', () => {
+  const e = scenario(), c = e.c;
+  const health = () => e.ss.getSheetByName('Health').getDataRange().getValues(), row = k => String((health().find(r => r[0] === k) || [])[1]);
+  // كل طلب اتعدّ: باسم التحديث والمصدر، وفي Health قدام حد جوجل
+  const used = c.netUsed_();
+  assert.ok(used > 0, 'الطلبات اتعدّت');
+  assert.match(row('طلبات النت (حد جوجل في اليوم)'), /^\d+ طلب من الشيت ده في آخر 24 ساعة من 20000/);
+  assert.match(row('طلبات النت (حد جوجل في اليوم)'), /\nMeta \d+/);
+  assert.match(row('التحديثات النهارده (الوقت والطلبات)'), /^كل 15 دقيقة: آخر مرة \d\d:\d\d خدت \d+ث و \d+ طلب، أطول مرة \d+ث، اشتغل \d+ مرة$/);
+  // جوجل قال إن طلبات النهارده خلصت: أول طلب بس، والباقي مابيتبعتش (كان كل طلب بيستنى 5 دقايق والتحديث بيموت عند 6)
+  const real = c.UrlFetchApp, quota = () => { calls++; throw new Error('Service invoked too many times for one day: urlfetch.'); };
+  let calls = 0;
+  c.UrlFetchApp = { fetch: quota, fetchAll: quota };
+  c.liveTick();
+  assert.equal(calls, 1, 'طلب واحد بس');
+  assert.ok(Number(e.doc.NET_OUT) > Date.now() + 55 * 60000, 'مفيش طلبات لمدة ساعة');
+  assert.equal(todayRow(e, 'META TOTAL')[3], 2, 'Today اترسم من الأرقام اللي في الشيت');
+  assert.match(row('آخر مرة طلبات النت وقفت'), /  ⛔ Service invoked too many times for one day.* — مفيش طلبات لحد \d\d:\d\d$/);
+  // التحديثات اللي بعدها جوه الساعة: ولا طلب، وبتخلص عادي، و Last Update بيقول الأرقام لحد إمتى وليه
+  calls = 0;
+  e.doc.TODAY_TOP_AT = String(Date.now() - 20 * 60000);
+  c.todayTick();
+  assert.match(String(e.ss.getSheetByName('Today').getRange(5, 2).getValue()), /^⚠️ الأرقام لحد \d\d:\d\d: حد جوجل للطلبات خلص، بيرجع لوحده$/);
+  assert.match(String(e.doc.STATUS_TODAY_FAST), /  ✓ /, 'كروت Today خلصت عادي');
+  c.liveTick(); delete e.doc.MCAMP_DRAWN_AT; delete e.doc.ANA_AT; c.analysisTick();
+  assert.equal(calls, 0, 'ولا طلب');
+  // بعد الساعة: بيجرّب تاني لوحده، ولو الطلب عدّى كل حاجة بترجع
+  c.UrlFetchApp = real;
+  e.doc.NET_OUT = String(Date.now() - 1000);
+  c.liveTick();
+  assert.equal(e.doc.NET_OUT, undefined);
+  assert.match(row('آخر مرة طلبات النت وقفت'), /  ✓ رجعت تشتغل$/);
+  e.doc.TODAY_TOP_AT = String(Date.now() - 20 * 60000);
+  c.todayTick();
+  assert.doesNotMatch(String(e.ss.getSheetByName('Today').getRange(5, 2).getValue()), /⚠️/);
+});
+
+test('طلبات النت (1.121.0): قبل حد جوجل بكتير، الإضافات بتستنى عند 60% منه والعادي عند 85%، والأساسي (الأوردرات وصرف النهارده والأكشنز) مابيستناش', () => {
+  const e = scenario(), c = e.c, used = c.netUsed_();
+  setCfg(e, 'sync.fetch_day_limit', Math.ceil(used / 0.7)); // 70% منه اتصرف
+  assert.deepEqual([1, 2, 3].map(t => c.netAllowed_(t)), [true, true, false]);
+  const before = e.requests.length;
+  assert.throws(() => c.netTier_(3, () => c.netFetch_('meta', 'https://graph.facebook.com/v21.0/me')), e2 => e2.netOut && /^⏸ اتأجل عشان طلبات النت النهارده قربت من حد جوجل/.test(e2.message));
+  assert.equal(e.requests.length, before, 'ماتبعتش');
+  c.netTier_(1, () => c.netFetch_('meta', 'https://graph.facebook.com/v21.0/me'));
+  assert.equal(e.requests.length, before + 1, 'الأساسي اتبعت');
+  setCfg(e, 'sync.fetch_day_limit', used); // 100%: العادي كمان بيستنى، والأساسي لأ (مابيقفش غير لما جوجل نفسه يقول لأ)
+  assert.deepEqual([1, 2, 3].map(t => c.netAllowed_(t)), [true, false, false]);
+});
+
+test('Meta Campaigns (1.121.0): لو الرسم اتقطع بعد ما كتب الأرقام وقبل المربعات (6 دقايق)، الرسم اللي بعده بيرجّع المربعات بدل FALSE حتى لو مفيش حاجة اتغيرت', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
+  const ad = (n, camp, adId, spend) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: 'Camp ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId, impressions: '1000', inline_link_clicks: '20' });
+  const rows = [];
+  [1, 2, 3].forEach(n => { rows.push(ad(n, 'C8', '1200000000811', 100), ad(n, 'C9', '1200000000911', 100)); });
+  const e = env({ ads: { [A1]: rows }, activeAds: { [A1]: ['1200000000811', '1200000000911'] },
+    creatives: { 1200000000811: 'https://chance-cosmetics.com/products/lip-oil', 1200000000911: 'https://chance-cosmetics.com/products/lip-oil' },
+    budgets: { C8: { daily_budget: '30000', status: 'ACTIVE' }, C9: { daily_budget: '15000', status: 'PAUSED' } } });
+  e.c.setupAll();
+  delete e.doc.BACKFILL;
+  e.c.startBackfill_(d(3), d(1));
+  for (let i = 0; i < 20 && e.doc.BACKFILL; i++) e.c.backfillStep();
+  liveAll(e); liveAll(e);
+  const sh = e.ss.getSheetByName('Meta Campaigns'), v = sh.getDataRange().getValues(), c8 = v.findIndex(r => String(r[4]).trim() === 'Camp C8') + 1;
+  const boxes = () => [sh.attr(c8, 4).dv, sh.attr(c8, 29).dv].every(Boolean);
+  assert.ok(c8 > 0 && boxes(), 'ON / OFF و ➕');
+  // الرسم اتقطع: الأرقام اتكتبت (TRUE / FALSE) والمربعات لسه
+  const proto = Object.getPrototypeOf(sh.getRange(1, 1)), many = proto.setDataValidations;
+  proto.setDataValidations = function () { throw new Error('Exceeded maximum execution time'); };
+  e.c.gridReset_('Meta Campaigns');
+  try { assert.throws(() => e.c.writeMetaCamps_(), /Exceeded maximum execution time/); } finally { proto.setDataValidations = many; }
+  sh.getRange(c8, 4).setDataValidation(null); sh.getRange(c8, 29).setDataValidation(null);
+  assert.equal(e.doc['GA_Meta Campaigns'], '1', 'فاكر إن اللي بعد الأرقام ماخلصش');
+  // الرسم اللي بعده: مفيش ولا رقم اتغير، بس بيكمّل اللي ماخلصش
+  e.c.writeMetaCamps_();
+  assert.ok(boxes(), 'المربعات رجعت');
+  assert.equal(e.doc['GA_Meta Campaigns'], undefined);
+  assert.deepEqual([sh.getRange(c8, 4).getValue(), sh.getRange(c8, 29).getValue()], [true, false]);
+});
+
+test('طلبات النت (1.121.0): كل طلب للنت بيعدّي على 46_net_guard.gs (عشان يتعد ويقف لما حد جوجل يخلص)', () => {
+  const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..', 'ads-sheet', 'src');
+  const out = fs.readdirSync(dir).filter(f => f.endsWith('.gs') && f !== '46_net_guard.gs' && /UrlFetchApp\s*\./.test(fs.readFileSync(path.join(dir, f), 'utf8')));
+  assert.deepEqual(out, [], 'UrlFetchApp بره الحارس');
 });
