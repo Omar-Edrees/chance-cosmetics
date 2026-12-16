@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.126.0',
+  VERSION: '1.127.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -3371,10 +3371,13 @@ function writeGridDv_(sh, dv) {
   try { old = JSON.parse(props.getProperty(key) || '[]'); } catch (e) { old = []; }
   if (!old.length && !dv.length) return;
   old.forEach(x => { if (x[0] <= sh.getMaxRows()) sh.getRange(x[0], x[1]).setDataValidation(null); });
-  const box = SpreadsheetApp.newDataValidation().requireCheckbox().build();
-  dv.forEach(x => sh.getRange(x[0], x[1]).setDataValidation(x[2] === 'box' ? box
-    : SpreadsheetApp.newDataValidation().requireValueInList(x[2].slice(0, 500), true).setAllowInvalid(true).build()));
+  dv.forEach(x => sh.getRange(x[0], x[1]).setDataValidation(gridDvRule_(x[2])));
   props.setProperty(key, JSON.stringify(dv.map(x => [x[0], x[1]])));
+}
+/* A box ('box') or a list to pick from ([choices], the first 500; anything else typed stays). */
+function gridDvRule_(kind) {
+  return kind === 'box' ? SpreadsheetApp.newDataValidation().requireCheckbox().build()
+    : SpreadsheetApp.newDataValidation().requireValueInList(kind.slice(0, 500), true).setAllowInvalid(true).build();
 }
 
 /* Title bar + yellow header row. Returns the first data row. */
@@ -3516,7 +3519,7 @@ function todayClosing_(g, today, sum, rows, gap) {
  * Under the accounts: OFFERS & NEW TESTING, the campaigns to follow closely. They're the owner's choice, not the sheet's:
  * under each part a yellow cell with a list of the campaigns running now (Meta and TikTok, the messages account's too) picks
  * one into it, and the box in column A next to a campaign takes it out (todayPickEdit, an installable edit trigger, draws
- * Today again at once). A campaign stopped for 24 full hours (no ACTIVE ad since: TODAY_OFFERS.OFF_MS) leaves by itself.
+ * this table alone again at once since 1.127.0: todayOffersRedraw_). A campaign stopped for 24 full hours (no ACTIVE ad since: TODAY_OFFERS.OFF_MS) leaves by itself.
  * Since 1.107.0 an ad set can be picked too (a test inside an old campaign), from the same list: under each campaign of more
  * than one ad set, its running ones, named "<ad set> (AD SET in <campaign>)" so typing part of a name finds it. Ads aren't.
  * The picks are kept in TODAY_PICKS: {offers, tests: [{key: 'META|id' (an ad set: 'META|adset:id', camp: its campaign's
@@ -3533,8 +3536,20 @@ const TODAY_OFFERS = {
   TEST_RX: /new[\s_-]*test(ing)?|new[\s_-]*products?/i, OFFER: '#fde68a', TEST: '#c7d2fe', START: '2000-01-01',
   CELLS: 'TODAY_OFFER_CELLS', SIG: 'TODAY_OFFER_SIG', LINK_FC: '#1155cc',
   PICKS: 'TODAY_PICKS', PICK_CELLS: 'TODAY_PICK_CELLS', OFF_MS: 24 * 3600000,
-  PARTS: [['offers', 'OFFERS'], ['tests', 'NEW TESTING']], ADD: '#fff2cc'
+  PARTS: [['offers', 'OFFERS'], ['tests', 'NEW TESTING']], ADD: '#fff2cc',
+  // 1.127.0: where the table is (AT), the owner's picks counted (SEQ) and the last one drawn (DRAWN), for the quick draw
+  // after a pick (todayOffersRedraw_); how long a pick waits for a running update (WAIT_MS), and until when after the pick
+  // the whole tab may still be drawn in the same run (FULL_MS: the edit trigger has 6 minutes).
+  AT: 'TODAY_OFFER_AT', SEQ: 'TODAY_PICK_SEQ', DRAWN: 'TODAY_PICK_DRAWN', WAIT_MS: 150000, FULL_MS: 200000
 };
+/* The table's title on Today's day (the month, and up to today). */
+function todayOffersTitle_(today) {
+  const p = today.split('-').map(Number), noon = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12));
+  return 'OFFERS & NEW TESTING — ' + Utilities.formatDate(noon, 'UTC', 'MMM-yyyy').toUpperCase() + ' (من أول الشهر لحد ' +
+    Utilities.formatDate(noon, 'UTC', 'dd-MMM-yyyy') + ')';
+}
+/* How many picks / removals the owner made so far (a number that only grows). */
+function todayPickSeq_() { return Number(PropertiesService.getDocumentProperties().getProperty(TODAY_OFFERS.SEQ) || 0); }
 /* [label, regex] for each word of offers.keywords: spaces / _ / - in between are the same, and so is a plural (bundle = Bundles). */
 function todayOfferWords_() {
   return cfgList_('offers.keywords').map(w => [w.toUpperCase(),
@@ -3613,7 +3628,10 @@ function todayOffers_(g, r, title, from, to) {
   }));
   const running = Array.from(byKey.values()).filter(c => c.on || spent.has(todayPickKey_(c))), runCamps = running.filter(c => c.level !== 'adset');
 
-  // The picks: the first time from the names, then the owner's; one stopped for 24 full hours goes.
+  // The picks: the first time from the names, then the owner's; one stopped for 24 full hours goes. g.pickSeq: the owner's
+  // picks this drawing has (TODAY_OFFERS.DRAWN once it's on the sheet).
+  const seq = todayPickSeq_();
+  g.pickSeq = seq;
   let picks = todayPicks_(), changed = false;
   if (!picks) { picks = todayPicksSeed_(runCamps.filter(c => !msg.has(String(c.acc)) && (c.sum.spend > 0 || c.sum.utm > 0))); changed = true; }
   const gone = [];
@@ -3626,8 +3644,11 @@ function todayOffers_(g, r, title, from, to) {
       return false;
     });
   });
-  if (changed) todayPicksSave_(picks);
-  if (gone.length) setStatus_('TODAY_PICKS', 'اتشالت لوحدها (واقفة 24 ساعة): ' + gone.join('، '));
+  // Not over a pick the owner made meanwhile (the edit trigger saves it while this runs): the next drawing does it then.
+  if (changed && todayPickSeq_() === seq) {
+    todayPicksSave_(picks);
+    if (gone.length) setStatus_('TODAY_PICKS', 'اتشالت لوحدها (واقفة 24 ساعة): ' + gone.join('، '));
+  }
 
   // This month's numbers (none this month: 0).
   const numsOf = x => { const sum = inMonth.get(x.key) || dupZero_(); return { spend: sum.spend, orders: sum.utm, rev: sum.rev }; };
@@ -3730,6 +3751,7 @@ function todayPickApply_(row, col, value) {
     TODAY_OFFERS.PARTS.forEach(x => { picks[x[0]] = picks[x[0]].filter(y => y.key !== c.key); });
     picks[part].push(Object.assign({ key: c.key, name: c.name, acc: c.acc, at: nowText_(), on: Date.now() }, c.camp ? { camp: c.camp } : {}));
     todayPicksSave_(picks);
+    todayPickSeqUp_();
     return c.name + ' اتضافت لـ ' + word(part);
   }
   if (col === 1 && map.del[row] && value === true) {
@@ -3737,21 +3759,106 @@ function todayPickApply_(row, col, value) {
     picks[x.part] = picks[x.part].filter(y => y.key !== x.key);
     if (picks[x.part].length === before) return '';
     todayPicksSave_(picks);
+    todayPickSeqUp_();
     return (item ? item.name : x.key) + ' اتشالت من ' + word(x.part);
   }
   return '';
 }
-/* Installable edit trigger: a pick or a removal in Today draws Today again at once (in the next update if another one runs). */
+function todayPickSeqUp_() {
+  const props = PropertiesService.getDocumentProperties();
+  props.setProperty(TODAY_OFFERS.SEQ, String(todayPickSeq_() + 1));
+}
+/*
+ * Installable edit trigger: a pick or a removal in Today shows in the table at once (1.127.0). Before, it waited 30 seconds at
+ * most for a running update and then drew the whole of Today (a minute or more), or, the update still running, waited for
+ * the next one (up to an hour). Now it waits for the running update (WAIT_MS) and draws the OFFERS & NEW TESTING table
+ * alone (todayPickDraw_).
+ */
 function todayPickEdit(e) {
+  const entered = Date.now();
   try {
     const rg = e && e.range;
     if (!rg || rg.getSheet().getName() !== APP.T.TODAY || rg.getNumRows() !== 1 || rg.getNumColumns() !== 1) return;
     const what = todayPickApply_(rg.getRow(), rg.getColumn(), rg.getValue());
     if (!what) return;
     if (rg.getColumn() === 2) rg.setValue('⏳ ' + what);
-    const run = tryLock_(() => { resetCaches_(); writeToday_(); }, 30000);
+    try { SpreadsheetApp.flush(); } catch (err) { /* مش مهم */ }
+    const seq = todayPickSeq_(), run = tryLock_(() => todayPickDraw_(seq, entered), TODAY_OFFERS.WAIT_MS);
     mcToast_(run.skipped ? 'هتظهر في التحديث الجاي' : what, run.skipped ? what : 'Today اتحدث');
   } catch (err) { console.log('todayPickEdit: ' + errText_(err)); }
+}
+/*
+ * Under the lock, after pick number seq: nothing when a drawing since has it (an update, or the trigger of a later pick, which
+ * will draw it too); else the table alone (todayOffersRedraw_), and the whole tab only when that can't be done, or when the
+ * colors' row groups under it moved (whole rows: the right side moves around them) and there's time. Returns what it did.
+ */
+function todayPickDraw_(seq, entered) {
+  const props = PropertiesService.getDocumentProperties();
+  if (Number(props.getProperty(TODAY_OFFERS.DRAWN) || 0) >= seq) return 'drawn';
+  if (todayPickSeq_() > seq) return 'later';
+  resetCaches_();
+  let how = 'full';
+  try { how = todayOffersRedraw_(); } catch (err) { console.error('today offers redraw: ' + errText_(err)); gridReset_(APP.T.TODAY); how = 'full'; }
+  if (how === 'done') return 'table';
+  if (how === 'groups' && (Date.now() - entered > TODAY_OFFERS.FULL_MS || todayPickSeq_() > seq)) return 'table';
+  writeToday_();
+  return how === 'groups' ? 'table+full' : 'full';
+}
+/*
+ * The OFFERS & NEW TESTING table drawn again where it is, alone (A:G), like the whole drawing would draw it: a row more or
+ * less moves what's under it on the left (A:G: the balances, the checklist, the stock) down or up with it, the right side
+ * stays. Only on the day and code version of the last whole drawing, while its title and its last row (➕) are where that
+ * drawing put them (TODAY_OFFERS.AT); else 'full' (draw the whole tab). Returns 'done', or 'groups' when it moved the stock
+ * table and that has colors' row groups (writeToday_ puts them right).
+ */
+function todayOffersRedraw_() {
+  const sh = ss_().getSheetByName(APP.T.TODAY), props = PropertiesService.getDocumentProperties(), today = todayKey_(), W = 7;
+  let at = null;
+  try { at = JSON.parse(props.getProperty(TODAY_OFFERS.AT) || 'null'); } catch (e) { at = null; }
+  const title = todayOffersTitle_(today);
+  if (!sh || !at || at.day !== today || at.ver !== APP.VERSION || !(at.from > 0 && at.to >= at.from) || sh.getLastRow() < at.to ||
+    String(sh.getRange(at.from, 1).getValue()) !== title || String(sh.getRange(at.to, 1).getValue()) !== '➕') return 'full';
+  const g = todayGrid_(), from = at.from, oldTo = at.to, end = todayOffers_(g, from, title, today, today), delta = end - oldTo;
+  // The old table off: its merges and its boxes / lists.
+  const old = sh.getRange(from, 1, oldTo - from + 1, W);
+  old.breakApart();
+  old.setDataValidation(null);
+  // What's under it on the left goes down / up with it.
+  if (delta > 0) {
+    if (sh.getLastRow() + delta > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), delta);
+    sh.getRange(oldTo + 1, 1, delta, W).insertCells(SpreadsheetApp.Dimension.ROWS);
+  } else if (delta < 0) sh.getRange(end + 1, 1, -delta, W).deleteCells(SpreadsheetApp.Dimension.ROWS);
+  // The table: formats first (a text column's '@' before its values), then the values, merges, boxes and lists.
+  const n = end - from + 1, out = { v: [], nf: [], bg: [], fc: [], b: [], al: [], va: [] };
+  const empty = { v: '', nf: 'General', bg: null, fc: '#000000', b: 'normal', al: 'left', va: 'bottom' };
+  for (let r = from; r <= end; r++) {
+    Object.keys(out).forEach(k => out[k].push([]));
+    for (let c = 1; c <= W; c++) {
+      const x = (g.rows[r - 1] || [])[c - 1];
+      Object.keys(out).forEach(k => out[k][out[k].length - 1].push(x && x[k] !== undefined && x[k] !== null ? x[k] : empty[k]));
+    }
+  }
+  const rg = sh.getRange(from, 1, n, W);
+  rg.setNumberFormats(out.nf).setBackgrounds(out.bg).setFontColors(out.fc).setFontWeights(out.b).setHorizontalAlignments(out.al)
+    .setVerticalAlignments(out.va);
+  rg.setValues(out.v);
+  g.merges.forEach(m => sh.getRange(m[0], m[1], m[2], m[3]).merge());
+  const dv = g.dv || [];
+  dv.forEach(x => sh.getRange(x[0], x[1]).setDataValidation(gridDvRule_(x[2])));
+  // The boxes' and lists' cells as writeGridDv_ keeps them: the table's new ones, and the ones under it moved with it.
+  const key = 'GV_' + sh.getName();
+  let gv = [];
+  try { gv = JSON.parse(props.getProperty(key) || '[]'); } catch (e) { gv = []; }
+  gv = gv.filter(x => !(x[1] <= W && x[0] >= from && x[0] <= oldTo)).map(x => (x[1] <= W && x[0] > oldTo ? [x[0] + delta, x[1]] : x))
+    .concat(dv.map(x => [x[0], x[1]]));
+  props.setProperty(key, JSON.stringify(gv));
+  // The next whole drawing writes these rows' left side again (they moved), and knows this pick is on the sheet.
+  gridForget_(APP.T.TODAY, from, Math.max(sh.getLastRow(), oldTo));
+  props.setProperty(TODAY_OFFERS.AT, JSON.stringify({ day: today, ver: APP.VERSION, from: from, to: end }));
+  props.setProperty(TODAY_OFFERS.DRAWN, String(g.pickSeq));
+  let groups = [];
+  try { groups = JSON.parse(props.getProperty(TODAY_GROUPS) || '[]'); } catch (e) { groups = []; }
+  return delta !== 0 && groups.length ? 'groups' : 'done';
 }
 /* The edit trigger above exists. have: the triggers' function names. */
 function ensureTodayPickTrigger_(have) {
@@ -3996,7 +4103,8 @@ function writeToday_(opt) {
   const gap = todayCardRows_(), cards = gap && todayCardsReady_(), view = cards ? todayCardCells_(g) : gap ? todayCardNote_(g) : null;
   let left = todayClosing_(g, today, sum, rows, gap) + 2;
   const topShape = todayTopShape_(g, today, left - 2, gap, cards); // for the 5-minute run (45_today_fast.gs)
-  try { left = todayOffers_(g, left, 'OFFERS & NEW TESTING — ' + month.toUpperCase() + ' (من أول الشهر لحد ' + shown + ')', today, today) + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
+  let offers = null; // where the table is, for the quick draw after a pick (todayOffersRedraw_)
+  try { const end = todayOffers_(g, left, todayOffersTitle_(today), today, today); offers = { from: left, to: end }; left = end + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
   try { todayChecklist_(g, left); } catch (e) { console.error('today checklist: ' + errText_(e)); } // column G, next to the balances
   todayCampaignWarning_(g, todayStockCover_(g, todayBalances_(g, left, today) + 1, today) + 1);
   let r = todaySlots_(g, 1, today) + 1;
@@ -4015,6 +4123,10 @@ function writeToday_(opt) {
   const drew = writeGrid_(sh, g);
   TODAY_KEPT_ = !!g.kept;
   props.setProperty(TODAY_FAST.SHAPE_KEY, topShape);
+  if (offers) {
+    props.setProperty(TODAY_OFFERS.AT, JSON.stringify({ day: today, ver: APP.VERSION, from: offers.from, to: offers.to }));
+    props.setProperty(TODAY_OFFERS.DRAWN, String(g.pickSeq));
+  } else props.deleteProperty(TODAY_OFFERS.AT);
   try { todayStockGroups_(sh, g); } catch (e) { console.error('today groups: ' + errText_(e)); }
   // The problem cards are rich text the page can't hold: written again when their rows were written (or anything on them changed).
   const cardsHit = !g.kept && g.wrote.some(b => b[0] <= TPROB.LAST_ROW && b[1] >= TPROB.ROW);

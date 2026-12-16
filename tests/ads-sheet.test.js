@@ -132,7 +132,7 @@ function env(options) {
       newTextStyle: () => { const st = {}, b = { build: () => st }; ['Bold', 'FontSize', 'ForegroundColor', 'Underline'].forEach(k => { b['set' + k] = v => { st[k] = v; return b; }; }); return b; },
       newRichTextValue: () => { const rt = { text: '', runs: [], link: null }, b = { build: () => rt, setText: t => { rt.text = t; return b; },
         setTextStyle: (from, to, st) => { rt.runs.push({ from, to, st }); return b; }, setLinkUrl: (from, to, url) => { rt.link = url; return b; } }; return b; },
-      GroupControlTogglePosition: { BEFORE: 'BEFORE', AFTER: 'AFTER' },
+      GroupControlTogglePosition: { BEFORE: 'BEFORE', AFTER: 'AFTER' }, Dimension: { ROWS: 'ROWS', COLUMNS: 'COLUMNS' },
       getUi: () => ({ alert: m => { alerts.push(m); } }),
     },
     PropertiesService: { getDocumentProperties: () => store(doc), getUserProperties: () => store(user) },
@@ -4016,6 +4016,85 @@ test('Today OFFERS & NEW TESTING: الأد سيت تتختار من نفس ال�
   assert.deepEqual(Object.keys(cells().labels), ['Old Campaign', 'Main Set (AD SET in Old Campaign)', 'Solo'], 'اتشالت من الليستة');
   const pick = JSON.parse(e.doc.TODAY_PICKS).tests[0];
   assert.deepEqual([pick.key, pick.name, pick.camp], ['META|adset:SB', 'Lip Oil Test', 'O1']);
+});
+
+test('Today OFFERS & NEW TESTING: الاختيار والشيل بيرسموا الجدول ده لوحده على طول (من غير Today كله)، وشكل التاب زي الرسم الكامل بالظبط', () => {
+  const probe = env(), today = probe.c.todayKey_(), B = '(blank)';
+  const ad = (camp, name, set, setName, adId, spend) => Object.assign(adRow(today, adId, spend), { campaign_id: camp, campaign_name: name, adset_id: set, adset_name: setName, ad_name: 'Ad ' + adId });
+  const flow = (id, adId, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + today + 'T10:00:00+03:00', B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', 'Lip Oil x1', '4655075'];
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17),
+    ads: { [A2]: [ad('O1', 'Old Campaign', 'SA', 'Main Set', '1200000000601', 300), ad('O1', 'Old Campaign', 'SB', 'Lip Oil Test', '1200000000602', 100),
+      ad('C2', 'Solo', 'SC', 'Solo Set', '1200000000603', 50), ad('C3', 'Lip Oil | New Testing', 'SD', 'Test Set', '1200000000604', 70)] },
+    activeAds: { [A2]: ['1200000000601', '1200000000602', '1200000000603', '1200000000604'] },
+    orders: [flow(1, '1200000000602', 500), flow(2, '1200000000604', 300)] });
+  e.c.setupAll(); liveAll(e); liveAll(e);
+  const td = e.ss.getSheetByName('Today'), cells = () => JSON.parse(e.c.propGetBig_('TODAY_PICK_CELLS'));
+  // اللي بيتشاف: القيم والمعادلات، والدمج، والليستات والمربعات، والألوان في A:G
+  const look = () => {
+    const rg = td.getDataRange(), bg = [];
+    for (let r = 1; r <= td.getLastRow(); r++) for (let c = 1; c <= 7; c++) { const x = td.attrs[r + ',' + c]; if (x && x.bg) bg.push([r, c, x.bg]); }
+    const dv = Object.keys(td.attrs).filter(k => td.attrs[k].dv).map(k => k).sort();
+    const trim = rows => { const out = rows.map(r => r.map(v => (v === undefined ? '' : v))); while (out.length && out[out.length - 1].every(v => v === '')) out.pop(); return out; };
+    return { v: trim(rg.getValues()), f: trim(rg.getFormulas()), m: (td.merges || []).map(m => m.join(',')).sort(), dv, bg };
+  };
+  // صف الكامبين (اسمها لينك لصفها في Meta Campaigns، أو نص لو مش ظاهرة هناك): 1-based، و 0 لو مش موجودة
+  const rowOf = name => { const x = look(); return x.v.findIndex((r, i) => r[1] === name || (x.f[i] && String(x.f[i][1]).endsWith(',"' + name + '")'))) + 1; };
+  const whole = () => { e.c.resetCaches_(); e.c.gridReset_('Today'); e.c.withLock_(() => e.c.writeToday_()); return look(); };
+  let full = 0;
+  const realWrite = e.c.writeToday_;
+  const edit = (r, c, val) => {
+    td.getRange(r, c).setValue(val);
+    full = 0;
+    e.c.writeToday_ = (...a) => { full++; return realWrite(...a); };
+    try { e.c.todayPickEdit({ range: td.getRange(r, c) }); } finally { e.c.writeToday_ = realWrite; }
+  };
+  // اختيار كامبين: الجدول بيكبر صف، والرصيد والتشيك ليست والستوك تحته بينزلوا معاه، من غير ما Today كله يترسم
+  const balAt = () => look().v.findIndex(r => /^رصيد الأكاونتات/.test(String(r[0])));
+  const bal0 = balAt(), addOffers = Number(Object.keys(cells().add).find(r => cells().add[r] === 'offers'));
+  edit(addOffers, 2, 'Solo');
+  assert.equal(full, 0, 'Today كله مااترسمش');
+  let fast = look();
+  assert.ok(fast.v.some(r => r[0] === 'OFFERS (1 CAMPAIGN)'));
+  assert.deepEqual(fast.v[fast.v.findIndex(r => r[0] === 'OFFERS (1 CAMPAIGN)') + 1].slice(2, 4), [50, 0], 'أرقامها ظهرت على طول');
+  assert.equal(balAt(), bal0 + 2, 'الرصيد نزل صفين (الكامبين والتوتال)');
+  assert.deepEqual(fast, whole(), 'زي الرسم الكامل بالظبط');
+  // أد سيت للـ NEW TESTING، وبعدين شيل كامبين بـ ✓ (الجدول بيصغر صف والباقي بيطلع)
+  const addTests = Number(Object.keys(cells().add).find(r => cells().add[r] === 'tests'));
+  edit(addTests, 2, 'Lip Oil Test (AD SET in Old Campaign)');
+  assert.equal(full, 0);
+  fast = look();
+  assert.ok(rowOf('Lip Oil Test (AD SET)') > 0);
+  assert.deepEqual(fast, whole(), 'زي الرسم الكامل بعد الأد سيت');
+  const bal1 = balAt();
+  assert.ok(rowOf('Solo') > 0);
+  edit(rowOf('Solo'), 1, true);
+  assert.equal(full, 0);
+  fast = look();
+  assert.equal(rowOf('Solo'), 0);
+  assert.ok(balAt() < bal1, 'الرصيد طلع');
+  assert.deepEqual(fast, whole(), 'زي الرسم الكامل بعد الشيل');
+  // كذا اختيار ورا بعض من غير رسم كامل في النص
+  edit(Number(Object.keys(cells().add).find(r => cells().add[r] === 'tests')), 2, 'Solo');
+  edit(rowOf('Lip Oil Test (AD SET)'), 1, true);
+  edit(Number(Object.keys(cells().add).find(r => cells().add[r] === 'offers')), 2, 'Main Set (AD SET in Old Campaign)');
+  assert.equal(full, 0);
+  assert.deepEqual([rowOf('Solo') > 0, rowOf('Lip Oil Test (AD SET)'), rowOf('Main Set (AD SET)') > 0], [true, 0, true]);
+  fast = look();
+  assert.deepEqual(fast, whole(), 'زي الرسم الكامل بعد كذا اختيار');
+  edit(rowOf('Solo'), 1, true);
+  // تحديث رسم الاختيار ده بعده: مفيش حاجة تترسم تاني
+  const seq = e.c.todayPickSeq_();
+  assert.equal(e.c.todayPickDraw_(seq, Date.now()), 'drawn');
+  // يوم جديد أو نسخة كود جديدة (أو الجدول مش في مكانه): Today كله بيترسم زي الأول
+  e.doc.TODAY_OFFER_AT = JSON.stringify(Object.assign(JSON.parse(e.doc.TODAY_OFFER_AT), { ver: '0.0.0' }));
+  edit(Number(Object.keys(cells().add).find(r => cells().add[r] === 'offers')), 2, 'Solo');
+  assert.equal(full, 1);
+  assert.ok(rowOf('Solo') > 0);
+  // الستوك تحته فيه جروبات ألوان (صفوف كاملة): الجدول الأول على طول، وبعدين Today كله عشان الجروبات والجدول اللي على اليمين
+  e.doc.TODAY_STOCK_GROUPS = JSON.stringify([['Lip Oil', 300, 2]]);
+  edit(rowOf('Solo'), 1, true);
+  assert.equal(full, 1);
+  assert.equal(rowOf('Solo'), 0);
 });
 
 test('Today: التشيك ليست في عمود G جنب الرصيد: الـ UTMs في كل كامبين شغالة، أخضر لو تمام، وأحمر وتحته عدد الكامبينات الناقصة', () => {

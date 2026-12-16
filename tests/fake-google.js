@@ -72,6 +72,8 @@ class FakeRange {
   setDataValidations(rows) { return this.each((r, c, i, j) => { this.sheet.attr(r, c).dv = rows[i][j]; }); }
   /* Range.insertCells(ROWS): خانات فاضية مكان المساحة دي، واللي تحتها في نفس الأعمدة بس بينزل (القيم والمعادلات والتنسيق) */
   insertCells() { this.sheet.insertCellsDown(this.row, this.col, this.rows, this.cols); return this; }
+  /* Range.deleteCells(ROWS): الخانات دي بتتشال، واللي تحتها في نفس الأعمدة بس بيطلع مكانها */
+  deleteCells() { this.sheet.deleteCellsUp(this.row, this.col, this.rows, this.cols); return this; }
   /* جروب صفوف (+ / −): العمق لكل صف */
   shiftRowGroupDepth(d) { const dep = this.sheet.depth = this.sheet.depth || []; for (let r = this.row; r < this.row + this.rows; r++) dep[r] = Math.max(0, (dep[r] || 0) + d); return this; }
   /* فلتر بسيط: بيفتكر المساحة والشروط بس */
@@ -149,6 +151,32 @@ class FakeSheet {
       attrs[(c >= col && c < col + cols && r >= row ? r + rows : r) + ',' + c] = this.attrs[k];
     });
     this.attrs = attrs;
+    this.shiftMerges(row, col, cols, rows);
+  }
+  deleteCellsUp(row, col, rows, cols) {
+    [this.values, this.formulas].forEach(grid => {
+      for (let r = row; r <= grid.length; r++) {
+        const to = (grid[r - 1] = grid[r - 1] || []), from = grid[r - 1 + rows] || [];
+        for (let c = col; c < col + cols; c++) to[c - 1] = from[c - 1] === undefined ? '' : from[c - 1];
+      }
+    });
+    const attrs = {};
+    Object.keys(this.attrs).forEach(k => {
+      const [r, c] = k.split(',').map(Number), inCols = c >= col && c < col + cols;
+      if (inCols && r >= row && r < row + rows) return;
+      attrs[(inCols && r >= row + rows ? r - rows : r) + ',' + c] = this.attrs[k];
+    });
+    this.attrs = attrs;
+    this.merges = (this.merges || []).filter(m => !(m[1] >= col && m[1] + m[3] <= col + cols && m[0] >= row && m[0] < row + rows));
+    this.shiftMerges(row + rows, col, cols, -rows);
+  }
+  /* زي جوجل: الدمج اللي كله جوه الأعمدة دي ومن الصف ده وتحت بيتحرك معاها، والدمج اللي نصه جوه بيوقف العملية */
+  shiftMerges(row, col, cols, by) {
+    (this.merges || []).forEach(m => {
+      const inside = m[1] >= col && m[1] + m[3] <= col + cols, out = m[1] + m[3] <= col || m[1] >= col + cols;
+      if (!inside && !out && m[0] + m[2] - 1 >= row) throw new Error('You must select all cells in a merged range to merge or unmerge them.');
+      if (inside && m[0] >= row) m[0] += by;
+    });
   }
   /* صورة كاملة للتاب (قيم + معادلات + تنسيق) عشان نقارن نسختين من الكود */
   snapshot() {
