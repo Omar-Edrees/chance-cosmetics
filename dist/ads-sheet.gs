@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.126.0',
+  VERSION: '1.127.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -13285,6 +13285,7 @@ function restRun_(manual) {
  *     + its part of the catalog ads (Meta's split of the month, every product however small) + its part of a bundle page's
  *     ads (purchSpend_). ROAS الإعلانات = the sales of the pieces from its own ads ÷ that spend. Under TOTAL: the spend that's
  *     on none of these products.
+ *   Both tabs end with الستوك المتوفر (1.127.0): the product's stock now, all its variants (variantStock_).
  *   الألوان: the colors / sizes of every product that sold this month, pieces sold (Shopify Orders' Variants column) and
  *     the stock now, the products in the order of الأكثر مبيعًا and their variants from the most sold. A search box on top
  *     (1.125.0): a product's name or part of it, several with commas; the table (a FILTER of a hidden tab) shows only those.
@@ -13349,21 +13350,23 @@ function purchWrite_(book) {
   const vars = purchVariants_(sales.ids, top.map(t => t.name));
   const first = book.getSheets()[0], fresh = book.getSheets().length === 1 && !book.getSheetByName(PURCH.CAMPS) && first.getLastRow() === 0;
   if (fresh) first.setName(PURCH.CAMPS); // a new sheet: its empty first tab is the first one here
-  const one = v => Math.round(v * 10) / 10;
+  const one = v => Math.round(v * 10) / 10, vs = variantStock_();
+  // The stock now of a product: all its variants (Shopify Stock); '' when the store has no such product.
+  const stockOf = n => (vs[n] ? vs[n].reduce((t, v) => t + v.stock, 0) : '');
 
   // الكامبينز
   const link = purchLinks_();
   const campRows = camps.map(c => [c.running ? 'شغالة 🟢' : 'مقفولة', c.name, c.product, link[c.product] || '', round2_(c.spend), one(c.orders),
-    ratioOrBlank_(c.revenue, c.spend, 2)]);
+    ratioOrBlank_(c.revenue, c.spend, 2), stockOf(c.product)]);
   const ct = camps.reduce((t, c) => { t.spend += c.spend; t.orders += c.orders; t.revenue += c.revenue; return t; }, { spend: 0, orders: 0, revenue: 0 });
   purchTab_(book, PURCH.CAMPS, 0, {
     title: 'الكامبينز على منتجات دايركت — ' + month,
     note: at + '. من غير الكتالوج وصفحات الكوليكشن والمسجات. الأوردرات = الأكيدة (الإعلان أو الأد سيت أو الكامبين في UTM) + التقديري ' +
       '(أوردر من جوه فيسبوك أو إنستجرام من غير ما نعرف الإعلان: بيتقسم بالصرف على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم، زي Meta Campaigns).',
-    headers: ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS'],
+    headers: ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر'],
     rows: campRows, empty: 'مفيش كامبينات على منتجات دايركت صرفت الشهر ده',
-    total: ['TOTAL', camps.length + ' كامبين', '', '', round2_(ct.spend), one(ct.orders), ratioOrBlank_(ct.revenue, ct.spend, 2)],
-    nf: ['@', '@', '@', '@', PURCH.MONEY, PURCH.ORDERS, PURCH.RATIO], widths: [110, 320, 220, 300, 130, 110, 70],
+    total: ['TOTAL', camps.length + ' كامبين', '', '', round2_(ct.spend), one(ct.orders), ratioOrBlank_(ct.revenue, ct.spend, 2), ''],
+    nf: ['@', '@', '@', '@', PURCH.MONEY, PURCH.ORDERS, PURCH.RATIO, PURCH.COUNT], widths: [110, 320, 220, 300, 130, 110, 70, 110],
     color: r => (r[0] === 'مقفولة' ? PURCH.OFF : null), colorCol: 0, bold: [0, 4, 5]
   });
 
@@ -13376,15 +13379,15 @@ function purchWrite_(book) {
     note: at + '. من الإعلانات = الأكيد + التقديري (' + sales.est + ' قطعة الشهر ده) + اللي جه من إعلانات تانية. ' +
       'الصرف = إعلانات صفحة المنتج + نصيبه من الكتالوج' + (spend.catalog === 'meta' ? ' (من Meta)' : ' (⚠️ من غير الصرف الصغير: Meta ماردتش)') +
       ' + نصيبه من صفحة الباندل. ROAS الإعلانات = مبيعات القطع اللي جت من إعلانات المنتج نفسه ÷ الصرف.',
-    headers: ['#', 'المنتج', 'القطع المتباعة الشهر ده', 'منها من الإعلانات', 'منها أورجانيك', 'المبيعات (كل القطع)', 'الصرف (دايركت + كتالوج + باندل)', 'ROAS الإعلانات'],
+    headers: ['#', 'المنتج', 'القطع المتباعة الشهر ده', 'منها من الإعلانات', 'منها أورجانيك', 'المبيعات (كل القطع)', 'الصرف (دايركت + كتالوج + باندل)', 'ROAS الإعلانات', 'الستوك المتوفر'],
     rows: top.map((x, i) => [i + 1, x.name, x.units, x.own + x.other, x.units - x.own - x.other, round2_(x.revenue), round2_(x.spend),
-      ratioOrBlank_(x.ownRevenue, x.spend, 2)]),
+      ratioOrBlank_(x.ownRevenue, x.spend, 2), stockOf(x.name)]),
     empty: 'مفيش مبيعات الشهر ده لسه',
     total: ['', 'TOTAL', tt.units, tt.own + tt.other, tt.units - tt.own - tt.other, round2_(tt.revenue), round2_(tt.spend),
-      ratioOrBlank_(tt.ownRevenue, tt.spend, 2)],
-    after: rest >= 1 ? [['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', round2_(rest), '']] : [],
-    nf: ['0', '@', PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.MONEY, PURCH.MONEY, PURCH.RATIO],
-    widths: [40, 300, 110, 110, 110, 120, 150, 90], bold: [1, 2, 3, 7]
+      ratioOrBlank_(tt.ownRevenue, tt.spend, 2), ''],
+    after: rest >= 1 ? [['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', round2_(rest), '', '']] : [],
+    nf: ['0', '@', PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.MONEY, PURCH.MONEY, PURCH.RATIO, PURCH.COUNT],
+    widths: [40, 300, 110, 110, 110, 120, 150, 90, 110], bold: [1, 2, 3, 7, 8]
   });
 
   // الألوان
