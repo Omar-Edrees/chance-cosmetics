@@ -7,7 +7,8 @@ const LOG_HEAD = ['Order #', 'Decision', 'Source', 'Campaign ID', 'Note', 'At'];
 const REVIEW = { DAYS: 7, FIRST: 6, W: 14, SUGG_COL: 14, RIGHT: ['✅', '❌'], OTHERS: ['Organic', 'Website', 'Follow-up / Upsell', 'Not sure'] }; // = MSG.SRC names
 const ORDERS_FIRST = 4;
 const ORDERS_HEAD = ['Order #', 'Created', 'Status', 'Platform', 'Products', 'Total', 'Mod Source', 'Ad ID / Code (Mod)', 'Final Source',
-  'Ad Code', 'Ad ID', 'Campaign ID', 'Date', 'Ad set ID', 'Suggested Campaign ID', 'Cancelled', 'Kind', 'Moderator'];
+  'Ad Code', 'Ad ID', 'Campaign ID', 'Date', 'Ad set ID', 'Suggested Campaign ID', 'Cancelled', 'Kind', 'Moderator', 'Shop Code', 'Delivered',
+  'Delivered Revenue'];
 const ORDERS_SHOWN = 12;
 
 function readLog_() {
@@ -66,6 +67,8 @@ function renderReview_(orders, md) {
   g.fill(2, 2, REVIEW.W - 1, { bg: C.HINT }); g.merge(2, 1, 1, REVIEW.W);
   g.set(3, 1, 'Pending', { bg: C.LAB, b: 'bold' }); g.set(3, 2, pending.length, { bg: C.YEL, b: 'bold', al: 'center' });
   g.set(3, 4, 'Reviewed today', { bg: C.LAB, b: 'bold' }); g.set(3, 5, recent.filter(x => x.at === today).length, { b: 'bold', al: 'center' });
+  const older = orders.filter(o => needsReview_(o) && o.key < shiftKey_(today, 1 - REVIEW.DAYS)).length;
+  if (older) g.set(3, 10, '+ ' + older + ' أوردر أقدم من ' + REVIEW.DAYS + ' أيام لسه من غير مصدر (محسوبين Pending)', { fc: '#8a5a00', b: 'bold' });
   g.set(3, 7, 'Suggestion right (30 days)', { bg: C.LAB, b: 'bold' });
   g.set(3, 8, judged ? yes / judged : '—', { b: 'bold', al: 'center', nf: MSG.NF.PCT, bg: C.GREEN });
   ['Order #', 'Date / Time', 'Moderator', 'Platform', 'Products', 'Total', 'Mod Sheet Source', 'Suggested Source (السبب)', 'Confidence',
@@ -108,7 +111,7 @@ function renderOrders_(orders) {
   const C = MSG.C, W = ORDERS_HEAD.length, g = newGrid_(W);
   g.set(1, 1, 'MANUAL ORDERS — Moderators sheet + Shopify', { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
   g.fill(1, 2, ORDERS_SHOWN - 1, { bg: C.DARK }); g.merge(1, 1, 1, ORDERS_SHOWN); g.big.push([1, 1, 1, 14]);
-  g.set(2, 1, 'صف لكل أوردر مانيوال (Draft) آخر ' + MSG.WINDOW + ' يوم. الأزرق من شوبيفاي، والبنفسجي من شيت المودريتورز (بيتربطوا برقم الأوردر)، والأخضر المصدر النهائي.',
+  g.set(2, 1, 'صف لكل أوردر مانيوال (Draft) آخر ' + MSG.WINDOW + ' يوم. الأزرق من شوبيفاي، والبنفسجي من شيت المودريتورز (بيتربطوا برقم الأوردر)، والأخضر المصدر النهائي. Status من شوبيفاي (عن طريق شيت الإعلانات)، ولو مش موجودة من شيت المودريتورز. أوردرات الموقع اللي فورم الـ COD بيعملها Draft مش هنا.',
     { bg: C.HINT, al: 'right', wr: true });
   g.fill(2, 2, ORDERS_SHOWN - 1, { bg: C.HINT }); g.merge(2, 1, 1, ORDERS_SHOWN);
   const group = [C.SHOP, C.SHOP, C.MOD, C.MOD, C.SHOP, C.SHOP, C.MOD, C.MOD, C.FINAL, C.FINAL, C.FINAL, C.FINAL];
@@ -116,12 +119,13 @@ function renderOrders_(orders) {
   orders.forEach((o, i) => {
     const r = ORDERS_FIRST + i, x = o.cancelled ? { fc: '#9aa0a6' } : {};
     const fin = o.final === MSG.SRC.PEND ? C.YEL : o.final === MSG.SRC.NOMOD ? C.RED : C.GREEN;
-    [['#' + o.ref, { b: 'bold', al: 'center' }], [o.when, { al: 'center' }], [o.status, { al: 'center', bg: o.cancelled ? C.RED : null }],
+    [['#' + o.ref, { b: 'bold', al: 'center' }], [o.when, { al: 'center' }], [o.status, { al: 'center', bg: o.cancelled ? C.RED : o.delivered ? C.GREEN : null }],
       [o.platform, { al: 'center' }], [productsList_(o.products).replace(/\n/g, ' | '), {}], [o.total, { nf: MSG.NF.MONEY }],
       [o.modSource, { al: 'center' }], [[o.ids, o.code].filter(Boolean).join(' '), { al: 'center', fc: C.LINK, b: 'bold', nf: '@' }],
       [o.final, { al: 'center', bg: fin }], [o.adCode, { al: 'center', b: 'bold', fc: C.LINK }], [o.ad_id, { al: 'center', nf: '@' }],
       [o.campaign_id, { al: 'center', nf: '@' }], [o.key, { nf: '@' }], [o.adset_id, { nf: '@' }],
-      [(o.final === MSG.SRC.PEND || o.final === MSG.SRC.NOMOD) && o.sugg ? o.sugg.campaign_id : '', { nf: '@' }], [o.cancelled ? 1 : '', {}], [o.kind, {}], [o.moderator, {}]
+      [(o.final === MSG.SRC.PEND || o.final === MSG.SRC.NOMOD) && o.sugg ? o.sugg.campaign_id : '', { nf: '@' }], [o.cancelled ? 1 : '', {}], [o.kind, {}], [o.moderator, {}],
+      [o.shop || '', {}], [o.delivered ? 1 : '', {}], [o.delivered ? o.revDelivered : '', {}]
     ].forEach((v, c) => g.set(r, c + 1, v[0], Object.assign({}, v[1], c < ORDERS_SHOWN ? x : {})));
   });
   const sh = ensureTab_(MSG.T.ORDERS);
@@ -138,5 +142,5 @@ function readOrdersTab_() {
   return sh.getRange(ORDERS_FIRST, 1, sh.getLastRow() - ORDERS_FIRST + 1, ORDERS_HEAD.length).getDisplayValues()
     .filter(r => refOf_(r[0]))
     .map(r => ({ ref: refOf_(r[0]), total: num_(r[5]), final: r[8], adCode: r[9], ad_id: r[10], campaign_id: r[11], key: r[12],
-      adset_id: r[13], suggested: r[14], cancelled: !!r[15], kind: r[16] }));
+      adset_id: r[13], suggested: r[14], cancelled: !!r[15], kind: r[16], shop: r[18] || '', delivered: !!r[19], revDelivered: num_(r[20]) }));
 }

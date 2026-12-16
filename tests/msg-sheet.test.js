@@ -5,12 +5,13 @@ const { load } = require('./harness');
 const { FakeSpreadsheet } = require('./fake-google');
 
 const MOD_ID = '15sZE1_MONGOabmEpYzMcGITEYsBLIARYOad3Xy3so4M', FLOW_ID = '15rkiOnnON-nobcGxq1ct5tHnocrvS79f454xkQQg6Ys';
+const ADS_ID = '1Atn6hJR0Hj97URPzy56kpZQMquLL2qS6b9Tpv9qmjiU';
 const A1 = '1354948596094660', A2 = '1980884485605243';
 const C1 = '23861079431450793', S1 = '23861220652650793', AD1 = '23861220652670793', AD2 = '23861220652660793';
 const C2 = '23861257554290793', S2 = '23861257554300793', AD3 = '23861257554310793';
 const C3 = '120250399209600297';
 const MOD_HEAD = ['Date', 'Ref', 'Total', 'Platform', 'Source of Order', 'Moderation', 'final', 'difference', 'delivery staut', 'note', 'Ad. ID', 'كود الإعلان'];
-const FLOW_HEAD = ['Order ID', 'Order Number', 'Customer Name', 'Total Price', 'Created At', 'Products', 'Source Name'];
+const FLOW_HEAD = ['Order ID', 'Order Number', 'Customer Name', 'Total Price', 'Created At', 'Products', 'Source Name', 'Order Referrer'];
 
 function builder() {
   const calls = [];
@@ -23,7 +24,9 @@ function env(opt) {
   const store = o => ({ getProperty: k => (k in o ? o[k] : null), setProperty: (k, v) => { o[k] = String(v); }, deleteProperty: k => { delete o[k]; } });
   const active = new FakeSpreadsheet('Messages');
   const mod = new FakeSpreadsheet('new mod version', MOD_ID), flow = new FakeSpreadsheet('Shopify Orders', FLOW_ID);
+  const ads = new FakeSpreadsheet('chance ads daily reporting', ADS_ID);
   const files = { [MOD_ID]: mod, [FLOW_ID]: flow };
+  if (opt.status) files[ADS_ID] = ads;
   let c;
   const reply = url => {
     requests.push(url);
@@ -65,7 +68,9 @@ function env(opt) {
   });
   const today = c.todayKey_(), iso = (d, h) => d + 'T' + String(h).padStart(2, '0') + ':00:00Z';
   flow.addSheet('orders', [FLOW_HEAD].concat((opt.flow || []).map(f => ['gid://shopify/Order/' + f.ref, ' #' + f.ref, 'x', String(f.total), ' ' + iso(f.date || today, f.h || 10),
-    ' ' + f.products, f.source || ' shopify_draft_order'])));
+    ' ' + f.products, f.source || ' shopify_draft_order', f.referrer || '(blank)'])));
+  if (opt.status) ads.addSheet('Order Status', [['Order ID', 'Created at', 'Updated at', 'Code', 'Revenue', 'Cross-sell', 'Units']]
+    .concat(opt.status.map(x => ['gid://shopify/Order/' + x.ref, x.created || new Date().toISOString(), x.updated || new Date().toISOString(), x.code, x.revenue === undefined ? '' : x.revenue, '', 1])));
   const md = d => { const p = (d || today).split('-'); return Number(p[1]) + '/' + Number(p[2]) + '/' + p[0]; };
   mod.addSheet('Sheet1', [MOD_HEAD].concat((opt.mod || []).map(m => [md(m.date), m.ref, String(m.total || 500), m.platform || 'Messenger', m.source,
     (m.who || 'Radwa') + '-500', '500', '', m.status || 'on hold', '', m.ids || '', m.code || ''])));
@@ -249,7 +254,7 @@ test('كل كامبين صرفت الشهر ده ظاهرة حتى لو الفت
   assert.ok(marsh > 0 && marsh < head, 'اللي صرفت النهارده فوق');
   assert.ok(pore > head, 'الواقفة تحت');
   assert.equal(rows[pore][5], '400');
-  assert.equal(rows[pore][13], 'PAUSED');
+  assert.equal(rows[pore][15], 'PAUSED');
   assert.ok(gone > head, 'كامبين ليها صرف ومش في ليستة Meta');
   assert.match(rows[gone][1], /متأرشفة أو ممسوحة/);
   assert.equal(rows[gone][5], '90');
@@ -344,4 +349,76 @@ test('شيت مش متشاف: الباقي بيكمل والرسالة بتقو�
   const res = e.c.runUpdate_();
   assert.match(res, /✗ الأوردرات/);
   assert.match(res, /✓ التابات اتحدثت/);
+});
+
+test('أوردر Draft من فورم الـ COD (ليه Order Referrer ومش في شيت المودريتورز) مش مانيوال', () => {
+  const b = base();
+  b.flow = b.flow.concat([{ ref: '1008', products: 'Sheglam Marshmallow Puff Lip Blur Pen x1', total: 575, h: 14, referrer: 'Instagram' },
+    { ref: '1009', products: 'Sheglam Sunspell Freckle & Flush Pen x1', total: 650, h: 15, referrer: 'Facebook' }]);
+  b.mod = b.mod.concat([{ ref: '1009', source: 'ad', code: 'SP1' }]);
+  const e = run(b);
+  const refs = tabRows(e, 'Manual Orders', 4).map(r => r[0]);
+  assert.ok(refs.indexOf('#1008') < 0, 'أوردر الفورم مش في الأوردرات المانيوال');
+  assert.ok(refs.indexOf('#1009') >= 0, 'المودريتورز سجلوه: يبقى مانيوال حتى لو ليه Referrer');
+  assert.ok(!tabRows(e, 'Order Review', 6).some(r => r[0] === '#1008'));
+  assert.match(e.alerts.join('\n'), /1 أوردر موقع من فورم الـ COD اتشالوا/);
+});
+
+test('حالة الأوردر من شوبيفاي (شيت الإعلانات): المتسلم ورؤاس الأوردرات ورؤاس المتسلم، والملغي في شوبيفاي مش محسوب', () => {
+  const b = base({ status: [{ ref: '1001', code: 'D', revenue: 700 }, { ref: '1002', code: 'C' }, { ref: '1003', code: 'S' }, { ref: '1005', code: 'P' }] });
+  const e = run(b);
+  const by = {};
+  tabRows(e, 'Manual Orders', 4).forEach(r => { by[r[0]] = r; });
+  assert.equal(by['#1001'][2], 'Delivered');
+  assert.equal(by['#1002'][2], 'Cancelled');
+  assert.equal(by['#1002'][15], '1', 'اتلغى في شوبيفاي');
+  assert.equal(by['#1005'][2], 'Not shipped');
+  assert.equal(by['#1005'][15], '', 'شوبيفاي بيقول لسه ماتشحنش: مش ملغي حتى لو المودريتور كاتب cancel');
+  assert.equal(by['#1001'][19], '1');
+  assert.equal(by['#1001'][20], '700', 'المتسلم بالإجمالي بعد التعديل');
+  assert.ok(!tabRows(e, 'Order Review', 6).some(r => r[0] === '#1002'), 'الملغي مش محتاج مراجعة');
+  const rows = tabRows(e, 'Msg Campaigns', 1), m = rows.find(r => r[1].indexOf('Message camp Marshmallow') === 0);
+  const head = rows.find(r => r[0] === 'Ad Code');
+  assert.deepEqual(head.slice(12, 16), ['ROAS (orders)', 'Delivered', 'Delivered ROAS', 'Status']);
+  assert.equal(m[8], '2', '1001 و 1005 (1005 مش ملغي في شوبيفاي)');
+  assert.ok(Math.abs(Number(m[12]) - (575 + 1150) / 150) < 0.01, 'رؤاس الأوردرات اللي جات كلها');
+  assert.equal(m[13], '1');
+  assert.ok(Math.abs(Number(m[14]) - 700 / 150) < 0.01, 'رؤاس المتسلم بس');
+  assert.match(rows[2][0], /حالة الأوردرات من شوبيفاي: 4 من 4/);
+  assert.equal(e.active.getSheetByName('Msg Campaigns').attr(3, 1).bg, '#d9ead3', 'كله تمام: أخضر');
+});
+
+test('شيت الإعلانات مش متشاف: الإلغاء من المودريتورز، والسطر التالت أحمر وبيقول السبب', () => {
+  const e = run(base());
+  const by = {};
+  tabRows(e, 'Manual Orders', 4).forEach(r => { by[r[0]] = r; });
+  assert.equal(by['#1005'][15], '1', 'الإلغاء من شيت المودريتورز زي الأول');
+  const rows = tabRows(e, 'Msg Campaigns', 1);
+  assert.match(rows[2][0], /✗ حالة الأوردرات من شوبيفاي/);
+  assert.equal(e.active.getSheetByName('Msg Campaigns').attr(3, 1).bg, '#f4cccc');
+});
+
+test('أوردر مش في شوبيفاي وعدى عليه يومين وشيت الإعلانات شغال: اتمسح، مش محسوب', () => {
+  const probe = env({}), old = probe.c.shiftKey_(probe.today, -3);
+  const b = base({ status: [{ ref: '1001', code: 'D' }] });
+  b.flow = b.flow.concat([{ ref: '1010', products: 'Sheglam Marshmallow Puff Lip Blur Pen x1', total: 575, date: old }]);
+  b.mod = b.mod.concat([{ ref: '1010', source: 'ad', code: 'M4', date: old }]);
+  const e = run(b);
+  const by = {};
+  tabRows(e, 'Manual Orders', 4).forEach(r => { by[r[0]] = r; });
+  assert.equal(by['#1010'][2], 'Deleted in Shopify');
+  assert.equal(by['#1010'][15], '1');
+  assert.equal(by['#1002'][15], '', 'أوردر النهارده مش في التاب لسه: مش ممسوح');
+});
+
+test('مصدر المودريتور "sit" = Website', () => {
+  const { c } = env({});
+  assert.equal(c.modSourceKind_('sit'), 'Website');
+  assert.equal(c.modSourceKind_('Message From'), 'Organic');
+});
+
+test('الإعداد بيحط لينك شيت الإعلانات في Settings لوحده', () => {
+  const e = run(base());
+  const st = tabRows(e, 'Settings', 2), row = st.find(r => r[0] === 'ads.sheet_url');
+  assert.match(row[1], /1Atn6hJR0Hj97URPzy56kpZQMquLL2qS6b9Tpv9qmjiU/);
 });

@@ -4,10 +4,10 @@
  * month's numbers. Each with its ad sets and ads under a + (row groups); then the conversion campaigns that brought messages, then the other sources.
  * A campaign that started today is yellow with NEW. Numbers: Meta Raw; orders: Manual Orders.
  */
-const CAMPS = { W: 14, PERIOD_ROW: 2, PERIOD_COL: 2, MAX_CONV: 15 };
+const CAMPS = { W: 16, PERIOD_ROW: 2, PERIOD_COL: 2, HEALTH_ROW: 3, MAX_CONV: 15 };
 
 function campaignAgg_(md, orders, from, to) {
-  const agg = {}, kids = {}, add = (k, f) => { const x = agg[k] = agg[k] || { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0 }; f(x); };
+  const agg = {}, kids = {}, add = (k, f) => { const x = agg[k] = agg[k] || { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0, del: 0, drev: 0 }; f(x); };
   md.raw.forEach(r => {
     if (r.date < from || r.date > to) return;
     const f = x => { x.spend += r.spend; x.msgs += r.msgs; };
@@ -18,7 +18,7 @@ function campaignAgg_(md, orders, from, to) {
   orders.forEach(o => {
     if (o.key < from || o.key > to || o.cancelled) return;
     if ((o.final === MSG.SRC.MSG || o.final === MSG.SRC.CONV) && o.campaign_id) {
-      const f = x => { x.orders += 1; x.rev += num_(o.total); };
+      const f = x => { x.orders += 1; x.rev += num_(o.total); if (o.delivered) { x.del += 1; x.drev += num_(o.revDelivered); } };
       add('c|' + o.campaign_id, f);
       if (o.adset_id) add('s|' + o.adset_id, f);
       if (o.ad_id) add('a|' + o.ad_id, f);
@@ -32,7 +32,7 @@ function renderCampaigns_(md, orders) {
   let period = sh.getLastRow() >= CAMPS.PERIOD_ROW ? String(sh.getRange(CAMPS.PERIOD_ROW, CAMPS.PERIOD_COL).getValue()).trim() : '';
   if (MSG.PERIODS.indexOf(period) < 0) period = 'This month';
   const pr = periodRange_(period, today), from = pr[0], to = pr[1], A = campaignAgg_(md, orders, from, to), agg = A.agg;
-  const z = { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0 }, get = k => agg[k] || z, name = id => campaignName_(md, id);
+  const z = { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0, del: 0, drev: 0 }, get = k => agg[k] || z, name = id => campaignName_(md, id);
 
   // --- header
   g.set(1, 1, 'CHANCE — MESSAGES CAMPAIGNS', { bg: C.DARK, fc: '#ffffff', b: 'bold', al: 'center' });
@@ -43,14 +43,14 @@ function renderCampaigns_(md, orders) {
   g.set(2, 3, 'Last Update', { bg: C.LAB, b: 'bold' });
   g.set(2, 4, (getStatus_('LAST') || '—') + '   ·   v' + MSG.VERSION, {}); g.merge(2, 4, 1, 3);
   g.set(2, 8, 'NEW (أصفر) = كامبين طالعة النهارده   ·   ' + shortDate_(from) + (from === to ? '' : ' → ' + shortDate_(to)), { bg: C.YEL, b: 'bold', al: 'center' });
+  healthCells_(g);
   g.fill(2, 9, W - 8, { bg: C.YEL }); g.merge(2, 8, 1, W - 7);
 
   // --- campaigns of the messages accounts that spent
   const all = msgCampaigns_(md);
   const camps = all.filter(e => (get('c|' + e.id).spend > 0 || get('c|' + e.id).msgs > 0))
     .sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : get('c|' + b.id).spend - get('c|' + a.id).spend));
-  const tot = camps.reduce((t, e) => { const x = get('c|' + e.id); t.spend += x.spend; t.msgs += x.msgs; t.orders += x.orders; t.rev += x.rev; t.pending += x.pending; return t; },
-    { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0 });
+  const tot = sumOf_(camps.map(e => get('c|' + e.id)));
   const avgCpm = div_(tot.spend, tot.msgs), avgCpo = div_(tot.spend, tot.orders);
   const inRange = orders.filter(o => o.key >= from && o.key <= to && !o.cancelled);
   const notReviewed = orders.filter(needsReview_).length;
@@ -58,7 +58,8 @@ function renderCampaigns_(md, orders) {
   // --- KPI cards
   const cards = [['SPEND', tot.spend, MSG.NF.MONEY, 1, 2], ['MESSAGES', tot.msgs, MSG.NF.MONEY, 3, 1], ['COST / MSG', avgCpm, MSG.NF.COST, 4, 2],
     ['MANUAL ORDERS', inRange.length, MSG.NF.INT, 6, 2], ['FROM MSG CAMPAIGNS', tot.orders, MSG.NF.INT, 8, 2], ['COST / ORDER', avgCpo, MSG.NF.MONEY, 10, 1],
-    ['MSG → ORDER', div_(tot.orders, tot.msgs), MSG.NF.PCT, 11, 2], ['NOT REVIEWED', notReviewed, MSG.NF.INT, 13, 2]];
+    ['MSG → ORDER', div_(tot.orders, tot.msgs), MSG.NF.PCT, 11, 2], ['NOT REVIEWED', notReviewed, MSG.NF.INT, 13, 1],
+    ['ROAS', div_(tot.rev, tot.spend), MSG.NF.RATIO, 14, 1], ['DELIVERED ROAS', div_(tot.drev, tot.spend), MSG.NF.RATIO, 15, 2]];
   cards.forEach(k => {
     g.set(4, k[3], k[0], { bg: C.LAB, b: 'bold', al: 'center' }); g.fill(4, k[3] + 1, k[4] - 1, { bg: C.LAB }); g.merge(4, k[3], 1, k[4]);
     g.set(5, k[3], k[1] === '' ? '—' : k[1], { b: 'bold', al: 'center', nf: k[2], bg: k[0] === 'NOT REVIEWED' && k[1] ? C.YEL : null });
@@ -70,7 +71,7 @@ function renderCampaigns_(md, orders) {
   g.set(r, 1, 'MESSAGE CAMPAIGNS — كل كامبين صرفت الشهر ده', { bg: C.SEC, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: C.SEC }); g.merge(r, 1, 1, W);
   r++;
   ['Ad Code', 'Campaign  ›  Ad set  ›  Ad', 'ID', 'Start Date', 'Days', 'Spend', 'Msgs', 'Cost / Msg', 'Orders ✔', 'Pending', 'Msg → Order',
-    'Cost / Order', 'ROAS', 'Status'].forEach((h, i) => g.set(r, i + 1, h, thSt_()));
+    'Cost / Order', 'ROAS (orders)', 'Delivered', 'Delivered ROAS', 'Status'].forEach((h, i) => g.set(r, i + 1, h, thSt_(i === 13 || i === 14 ? MSG.C.FINAL : null)));
   r++;
   const line = (lvl, e, x, isNew, avg) => {
     const bg = isNew ? C.YEL : lvl === 0 ? null : lvl === 1 ? '#f8fafd' : null, pre = ['', '↳ ', '      ↳ '][lvl];
@@ -82,6 +83,7 @@ function renderCampaigns_(md, orders) {
       [x.spend, { nf: MSG.NF.MONEY, b: lvl === 0 ? 'bold' : 'normal' }], [x.msgs, { nf: MSG.NF.MONEY }], [cpm === '' ? '—' : cpm, { nf: MSG.NF.COST, bg: good(cpm, avg.cpm) }],
       [x.orders, { b: 'bold' }], [x.pending || '', { bg: x.pending ? C.YEL : bg }], [x.msgs ? x.orders / x.msgs : '—', { nf: MSG.NF.PCT }],
       [cpo === '' ? '—' : cpo, { nf: MSG.NF.MONEY, bg: good(cpo, avg.cpo) }], [x.spend && x.rev ? x.rev / x.spend : '—', { nf: MSG.NF.RATIO }],
+      [x.del || (x.orders ? 0 : ''), { al: 'center', b: lvl === 0 ? 'bold' : 'normal' }], [x.spend && x.drev ? x.drev / x.spend : (x.orders ? 0 : '—'), { nf: MSG.NF.RATIO }],
       [statusText_(e.status), { al: 'center', fc: /ACTIVE/.test(e.status) && !/_/.test(e.status) ? C.FINAL : C.MUTED, b: 'bold' }]
     ];
     cells.forEach((v, c) => g.set(r, c + 1, v[0], Object.assign({ bg: bg }, v[1], v[1].bg !== undefined ? { bg: v[1].bg } : {})));
@@ -107,7 +109,8 @@ function renderCampaigns_(md, orders) {
     g.fill(r, 1, W, tb);
     g.set(r, 2, label, tb);
     [[6, t.spend, MSG.NF.MONEY], [7, t.msgs, MSG.NF.MONEY], [8, cpmAvg, MSG.NF.COST], [9, t.orders, MSG.NF.INT], [10, t.pending || '', MSG.NF.INT],
-      [11, div_(t.orders, t.msgs), MSG.NF.PCT], [12, cpoAvg, MSG.NF.MONEY], [13, div_(t.rev, t.spend), MSG.NF.RATIO]]
+      [11, div_(t.orders, t.msgs), MSG.NF.PCT], [12, cpoAvg, MSG.NF.MONEY], [13, div_(t.rev, t.spend), MSG.NF.RATIO], [14, t.del, MSG.NF.INT],
+      [15, div_(t.drev, t.spend), MSG.NF.RATIO]]
       .forEach(x => g.set(r, x[0], x[1] === '' ? '—' : x[1], Object.assign({ nf: x[2] }, tb)));
     r++;
   };
@@ -122,8 +125,7 @@ function renderCampaigns_(md, orders) {
   if (!camps.length && !monthOnly.length) { g.set(r, 2, 'مفيش كامبين مسجات صرفت في الفترة دي', { fc: C.MUTED }); r++; }
   if (camps.length || !monthOnly.length) totalRow('TOTAL — ' + camps.length + ' campaigns  (' + period + ')', tot, avgCpm, avgCpo);
   if (monthOnly.length) {
-    const M = monthOnly[0].M, mt = monthOnly.reduce((t, x) => { const v = M.agg['c|' + x.e.id]; ['spend', 'msgs', 'orders', 'rev', 'pending'].forEach(k => { t[k] += v[k]; }); return t; },
-      { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0 });
+    const M = monthOnly[0].M, mt = sumOf_(monthOnly.map(x => M.agg['c|' + x.e.id]));
     const mAvg = { cpm: div_(mt.spend, mt.msgs), cpo: div_(mt.spend, mt.orders) };
     g.set(r, 1, 'صرفت الشهر ده ومصرفتش في ' + period + '  ·  الأرقام هنا للشهر كله: ' + shortDate_(m0) + ' → ' + shortDate_(today), { bg: C.LAB, b: 'bold', fc: C.MUTED, al: 'right' });
     g.fill(r, 2, W - 1, { bg: C.LAB }); g.merge(r, 1, 1, W);
@@ -143,18 +145,20 @@ function renderCampaigns_(md, orders) {
   r++;
   g.set(r, 1, 'CONVERSION ADS THAT ALSO BRING MESSAGES  (Sales accounts)', { bg: C.CONV, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: C.CONV }); g.merge(r, 1, 1, W);
   r++;
-  ['', 'Campaign', 'ID', 'Start Date', 'Days', 'Spend', 'Msgs', '', 'Orders ✔', 'Pending', 'Msg → Order', '', '', 'Status'].forEach((h, i) => g.set(r, i + 1, h, thSt_()));
+  ['', 'Campaign', 'ID', 'Start Date', 'Days', 'Spend', 'Msgs', '', 'Orders ✔', 'Pending', 'Msg → Order', '', '', 'Delivered', '', 'Status']
+    .forEach((h, i) => g.set(r, i + 1, h, thSt_(i === 13 ? MSG.C.FINAL : null)));
   r++;
   const conv = md.ent.filter(e => e.level === 'campaign' && e.kind === 'sales' && get('c|' + e.id).msgs > 0)
     .sort((a, b) => get('c|' + b.id).msgs - get('c|' + a.id).msgs);
-  const ctot = { spend: 0, msgs: 0, orders: 0, pending: 0 };
+  const ctot = { spend: 0, msgs: 0, orders: 0, pending: 0, del: 0 };
   conv.forEach((e, i) => {
     const x = get('c|' + e.id);
-    ctot.spend += x.spend; ctot.msgs += x.msgs; ctot.orders += x.orders; ctot.pending += x.pending;
+    ctot.spend += x.spend; ctot.msgs += x.msgs; ctot.orders += x.orders; ctot.pending += x.pending; ctot.del += x.del;
     if (i >= CAMPS.MAX_CONV) return;
     [[2, e.name, {}], [3, e.id, { al: 'center', nf: '@', fc: '#555555' }], [4, shortDate_(e.start), { al: 'center' }], [5, e.start ? daysBetween_(e.start, today) : '', { al: 'center' }],
       [6, x.spend, { nf: MSG.NF.MONEY }], [7, x.msgs, { nf: MSG.NF.MONEY }], [9, x.orders, { b: 'bold' }], [10, x.pending || '', { bg: x.pending ? C.YEL : null }],
-      [11, x.orders / x.msgs, { nf: MSG.NF.PCT }], [14, statusText_(e.status), { al: 'center', b: 'bold', fc: e.status === 'ACTIVE' ? C.FINAL : C.MUTED }]]
+      [11, x.orders / x.msgs, { nf: MSG.NF.PCT }], [14, x.orders ? x.del : '', { al: 'center' }],
+      [16, statusText_(e.status), { al: 'center', b: 'bold', fc: e.status === 'ACTIVE' ? C.FINAL : C.MUTED }]]
       .forEach(v => g.set(r, v[0], v[1], v[2]));
     r++;
   });
@@ -164,14 +168,14 @@ function renderCampaigns_(md, orders) {
   g.fill(r, 1, W, tb);
   g.set(r, 2, 'TOTAL — conversion ads', tb);
   [[6, ctot.spend, MSG.NF.MONEY], [7, ctot.msgs, MSG.NF.MONEY], [9, ctot.orders, MSG.NF.INT], [10, ctot.pending || '', MSG.NF.INT],
-    [11, div_(ctot.orders, ctot.msgs), MSG.NF.PCT]].forEach(x => g.set(r, x[0], x[1] === '' ? '—' : x[1], Object.assign({ nf: x[2] }, tb)));
+    [11, div_(ctot.orders, ctot.msgs), MSG.NF.PCT], [14, ctot.del, MSG.NF.INT]].forEach(x => g.set(r, x[0], x[1] === '' ? '—' : x[1], Object.assign({ nf: x[2] }, tb)));
   r += 2;
 
   // --- other sources
   g.set(r, 1, 'ALL MANUAL ORDERS BY SOURCE', { bg: C.GRAYSEC, fc: '#ffffff', b: 'bold' }); g.fill(r, 2, W - 1, { bg: C.GRAYSEC }); g.merge(r, 1, 1, W);
   r++;
   g.set(r, 2, 'Source', thSt_()); g.set(r, 9, 'Orders', thSt_()); g.set(r, 11, 'Share', thSt_());
-  [1, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14].forEach(c => g.set(r, c, '', thSt_()));
+  [1, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 16].forEach(c => g.set(r, c, '', thSt_()));
   r++;
   [MSG.SRC.MSG, MSG.SRC.CONV, MSG.SRC.ORG, MSG.SRC.WEB, MSG.SRC.FOLLOW, MSG.SRC.PEND, MSG.SRC.NOMOD, MSG.SRC.OTHER].forEach(s => {
     const n = inRange.filter(o => o.final === s).length;
@@ -184,7 +188,7 @@ function renderCampaigns_(md, orders) {
 
   writeGrid_(sh, g);
   sh.setFrozenRows(2);
-  [60, 360, 150, 84, 50, 80, 64, 70, 70, 64, 74, 80, 60, 100].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  [60, 360, 150, 84, 50, 80, 64, 70, 70, 64, 74, 80, 70, 74, 80, 100].forEach((w, i) => sh.setColumnWidth(i + 1, w));
 }
 /*
  * The messages accounts' campaigns: Meta Entities, plus any campaign that has numbers in Meta Raw but isn't listed there
@@ -201,6 +205,34 @@ function msgCampaigns_(md) {
       campaign_id: r.campaign_id, adset_id: '', account: r.account, kind: 'msg', start: '', status: '', code: '' });
   });
   return out;
+}
+/* Totals of a list of campaign numbers. */
+function sumOf_(list) {
+  const t = { spend: 0, msgs: 0, orders: 0, rev: 0, pending: 0, del: 0, drev: 0 };
+  list.forEach(x => { if (x) Object.keys(t).forEach(k => { t[k] += x[k] || 0; }); });
+  return t;
+}
+/*
+ * Row 3: how the last update went, one line per part (Meta, orders, Shopify status, orders with no ad ID / code).
+ * Red when a part failed, yellow for a warning, green when all is well.
+ */
+function healthLook_() {
+  const text = getStatus_('NOTES') || 'لسه مفيش تحديث: من القايمة 💬 Messages Sheet ← 🔄 تحديث دلوقتي';
+  const bg = /✗/.test(text) ? MSG.C.RED : /⚠️/.test(text) || !getStatus_('NOTES') ? MSG.C.YEL : MSG.C.GREEN;
+  return { text: 'آخر تحديث:\n' + text, bg: bg };
+}
+function healthCells_(g) {
+  const h = healthLook_(), W = CAMPS.W;
+  g.set(CAMPS.HEALTH_ROW, 1, h.text, { bg: h.bg, wr: true, al: 'right', va: 'top' });
+  g.fill(CAMPS.HEALTH_ROW, 2, W - 1, { bg: h.bg }); g.merge(CAMPS.HEALTH_ROW, 1, 1, W);
+}
+/* After the update: the health row again, with this update's lines. */
+function drawHealth_() {
+  const sh = ss_().getSheetByName(MSG.T.CAMPS);
+  if (!sh || sh.getLastRow() < CAMPS.HEALTH_ROW) return;
+  const h = healthLook_();
+  sh.getRange(CAMPS.HEALTH_ROW, 1).setValue(h.text);
+  sh.getRange(CAMPS.HEALTH_ROW, 1, 1, CAMPS.W).setBackground(h.bg);
 }
 function statusText_(s) {
   const t = String(s || '');

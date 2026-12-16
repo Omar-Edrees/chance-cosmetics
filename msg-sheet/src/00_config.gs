@@ -4,7 +4,7 @@
  * moderators' sheet (where each manual order came from: ad ID, ad code, source). Nothing is ever written to Meta or Shopify.
  */
 const MSG = {
-  VERSION: '1.1.0',
+  VERSION: '1.2.0',
   TZ: 'Africa/Cairo',
   WINDOW: 35, // days of Meta numbers and orders kept: covers "this month" and the last 30 days
   T: {
@@ -34,7 +34,10 @@ const MSG_SETTINGS = [
   ['meta.msg_accounts', '1354948596094660', 'حسابات Meta اللي فيها كامبينات المسجات (مفصولة بفاصلة)'],
   ['meta.sales_accounts', '508335131173392,299886782679777,1980884485605243,3598851563712094,1443770363884823',
     'حسابات البيع (إعلانات الكونفرجن) اللي بتجيب مسجات برضه'],
-  ['meta.api_version', 'v26.0', 'نسخة Graph API']
+  ['meta.api_version', 'v26.0', 'نسخة Graph API'],
+  ['ads.sheet_url', 'https://docs.google.com/spreadsheets/d/1Atn6hJR0Hj97URPzy56kpZQMquLL2qS6b9Tpv9qmjiU/edit',
+    'شيت الإعلانات (chance ads daily reporting): منه حالة كل أوردر من شوبيفاي (اتسلم، اتلغى، رجع) والإجمالي بعد التعديل'],
+  ['ads.status_tab', 'Order Status', 'التاب المخفي في شيت الإعلانات اللي فيه حالة الأوردرات من شوبيفاي']
 ];
 
 /* Settings: key in A, value in B. Read once per run. */
