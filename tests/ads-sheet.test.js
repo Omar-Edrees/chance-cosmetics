@@ -4087,11 +4087,28 @@ test('Today OFFERS & NEW TESTING: الاختيار والشيل بيرسموا �
   // تحديث رسم الاختيار ده بعده: مفيش حاجة تترسم تاني
   const seq = e.c.todayPickSeq_();
   assert.equal(e.c.todayPickDraw_(seq, Date.now()), 'drawn');
-  // يوم جديد أو نسخة كود جديدة (أو الجدول مش في مكانه): Today كله بيترسم زي الأول
-  e.doc.TODAY_OFFER_AT = JSON.stringify(Object.assign(JSON.parse(e.doc.TODAY_OFFER_AT), { ver: '0.0.0' }));
+  // الجدول بيتلاقي في التاب نفسه: رسم يوم تاني (أو كود قبل كده) بيترسم سريع برضه، بعنوان النهارده
+  const titleRow = look().v.findIndex(r => String(r[0]).indexOf('OFFERS & NEW TESTING — ') === 0) + 1;
+  td.getRange(titleRow, 1).setValue('OFFERS & NEW TESTING — NOV-2026 (من أول الشهر لحد 30-Nov-2026)');
   edit(Number(Object.keys(cells().add).find(r => cells().add[r] === 'offers')), 2, 'Solo');
+  assert.equal(full, 0);
+  assert.equal(td.getRange(titleRow, 1).getValue(), e.c.todayOffersTitle_(today));
+  assert.match(e.doc.STATUS_TODAY_PICKS, /✓ Solo اتضافت لـ OFFERS — الجدول اترسم لوحده في \d+ث$/, 'مكتوب في Health');
+  edit(rowOf('Solo'), 1, true);
+  // جزء من الاسم ومن غير ما يختار من الليستة: لو كامبين واحدة بس فيها الكلام ده بتتضاف، ولو أكتر ماتتضافش ومكتوب ليه
+  edit(Number(Object.keys(cells().add).find(r => cells().add[r] === 'offers')), 2, 'solo');
+  assert.ok(rowOf('Solo') > 0, 'solo = Solo');
+  const picks0 = e.doc.TODAY_PICKS;
+  edit(Number(Object.keys(cells().add).find(r => cells().add[r] === 'tests')), 2, 'old');
+  assert.equal(e.doc.TODAY_PICKS, picks0, 'ماتضافش حاجة');
+  assert.match(e.doc.STATUS_TODAY_PICKS, /✗ "old" في أكتر من كامبين/);
+  // الجدول مش لاقيه في التاب: Today كله بيترسم زي الأول
+  td.getRange(titleRow, 1).setValue('x');
+  edit(rowOf('Solo'), 1, true);
   assert.equal(full, 1);
-  assert.ok(rowOf('Solo') > 0);
+  assert.equal(rowOf('Solo'), 0);
+  edit(Number(Object.keys(cells().add).find(r => cells().add[r] === 'offers')), 2, 'Solo');
+  assert.equal(full, 0);
   // الستوك تحته فيه جروبات ألوان (صفوف كاملة): الجدول الأول على طول، وبعدين Today كله عشان الجروبات والجدول اللي على اليمين
   e.doc.TODAY_STOCK_GROUPS = JSON.stringify([['Lip Oil', 300, 2]]);
   edit(rowOf('Solo'), 1, true);

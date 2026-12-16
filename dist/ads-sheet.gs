@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.128.0',
+  VERSION: '1.129.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -3537,15 +3537,15 @@ const TODAY_OFFERS = {
   CELLS: 'TODAY_OFFER_CELLS', SIG: 'TODAY_OFFER_SIG', LINK_FC: '#1155cc',
   PICKS: 'TODAY_PICKS', PICK_CELLS: 'TODAY_PICK_CELLS', OFF_MS: 24 * 3600000,
   PARTS: [['offers', 'OFFERS'], ['tests', 'NEW TESTING']], ADD: '#fff2cc',
-  // 1.128.0: where the table is (AT), the owner's picks counted (SEQ) and the last one drawn (DRAWN), for the quick draw
-  // after a pick (todayOffersRedraw_); how long a pick waits for a running update (WAIT_MS), and until when after the pick
-  // the whole tab may still be drawn in the same run (FULL_MS: the edit trigger has 6 minutes).
-  AT: 'TODAY_OFFER_AT', SEQ: 'TODAY_PICK_SEQ', DRAWN: 'TODAY_PICK_DRAWN', WAIT_MS: 150000, FULL_MS: 200000
+  // 1.128.0: the owner's picks counted (SEQ) and the last one drawn (DRAWN), for the quick draw after a pick
+  // (todayOffersRedraw_); how long a pick waits for a running update (WAIT_MS), and until when after the pick the whole
+  // tab may still be drawn in the same run (FULL_MS: the edit trigger has 6 minutes, and the drawing takes 2-3).
+  TITLE: 'OFFERS & NEW TESTING — ', SEQ: 'TODAY_PICK_SEQ', DRAWN: 'TODAY_PICK_DRAWN', WAIT_MS: 150000, FULL_MS: 120000
 };
 /* The table's title on Today's day (the month, and up to today). */
 function todayOffersTitle_(today) {
   const p = today.split('-').map(Number), noon = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12));
-  return 'OFFERS & NEW TESTING — ' + Utilities.formatDate(noon, 'UTC', 'MMM-yyyy').toUpperCase() + ' (من أول الشهر لحد ' +
+  return TODAY_OFFERS.TITLE + Utilities.formatDate(noon, 'UTC', 'MMM-yyyy').toUpperCase() + ' (من أول الشهر لحد ' +
     Utilities.formatDate(noon, 'UTC', 'dd-MMM-yyyy') + ')';
 }
 /* How many picks / removals the owner made so far (a number that only grows). */
@@ -3746,7 +3746,7 @@ function todayPickApply_(row, col, value) {
   const picks = todayPicks_() || { offers: [], tests: [] }, label = String(value === null || value === undefined ? '' : value).trim();
   const word = k => (TODAY_OFFERS.PARTS.find(x => x[0] === k) || [k, k])[1];
   if (col === 2 && map.add[row] && label) {
-    const c = map.labels[label], part = map.add[row];
+    const c = map.labels[label] || todayPickGuess_(map.labels, label), part = map.add[row];
     if (!c) return '';
     TODAY_OFFERS.PARTS.forEach(x => { picks[x[0]] = picks[x[0]].filter(y => y.key !== c.key); });
     picks[part].push(Object.assign({ key: c.key, name: c.name, acc: c.acc, at: nowText_(), on: Date.now() }, c.camp ? { camp: c.camp } : {}));
@@ -3764,6 +3764,17 @@ function todayPickApply_(row, col, value) {
   }
   return '';
 }
+/*
+ * Part of a name typed in the yellow cell and Enter, without picking from the list: the one name in the list that has it
+ * (capitals or not), or null (none, or more than one: what it found is in Health, TODAY_PICKS).
+ */
+function todayPickGuess_(labels, text) {
+  const t = String(text).replace(/^⏳\s*/, '').trim().toLowerCase(), hits = Object.keys(labels).filter(k => k.toLowerCase().indexOf(t) >= 0);
+  if (hits.length === 1) return labels[hits[0]];
+  setStatus_('TODAY_PICKS', '✗ "' + text + '" ' + (hits.length ? 'في أكتر من كامبين (' + hits.length + '): ' + hits.slice(0, 3).join('، ') +
+    ' — اختار من الليستة' : 'مش في الليستة (الكامبينات والأد سيتس الشغالة بس)'));
+  return null;
+}
 function todayPickSeqUp_() {
   const props = PropertiesService.getDocumentProperties();
   props.setProperty(TODAY_OFFERS.SEQ, String(todayPickSeq_() + 1));
@@ -3780,12 +3791,27 @@ function todayPickEdit(e) {
     const rg = e && e.range;
     if (!rg || rg.getSheet().getName() !== APP.T.TODAY || rg.getNumRows() !== 1 || rg.getNumColumns() !== 1) return;
     const what = todayPickApply_(rg.getRow(), rg.getColumn(), rg.getValue());
-    if (!what) return;
+    if (!what) {
+      // Something typed in a yellow cell that isn't a name in the list: say so there (Health says which).
+      if (rg.getColumn() === 2 && String(rg.getValue() || '').trim() && todayPickAddRow_(rg.getRow())) mcToast_(getStatus_('TODAY_PICKS'), 'ماتضافتش');
+      return;
+    }
     if (rg.getColumn() === 2) rg.setValue('⏳ ' + what);
     try { SpreadsheetApp.flush(); } catch (err) { /* مش مهم */ }
     const seq = todayPickSeq_(), run = tryLock_(() => todayPickDraw_(seq, entered), TODAY_OFFERS.WAIT_MS);
+    const took = Math.round((Date.now() - entered) / 1000) + 'ث';
+    if (run.skipped) setStatus_('TODAY_PICKS', '⏳ ' + what + ' — كان في تحديث شغال، هتظهر في التحديث الجاي');
+    else setStatus_('TODAY_PICKS', '✓ ' + what + ' — ' + ({ table: 'الجدول اترسم لوحده', full: 'Today كله اترسم', 'table+full': 'الجدول، وبعده Today كله (جروبات الستوك)',
+      drawn: 'كانت اترسمت قبلها', later: 'مع الاختيار اللي بعدها', next: 'ماكانش في وقت، هتظهر في التحديث الجاي' }[run.value] || run.value) + ' في ' + took);
     mcToast_(run.skipped ? 'هتظهر في التحديث الجاي' : what, run.skipped ? what : 'Today اتحدث');
-  } catch (err) { console.log('todayPickEdit: ' + errText_(err)); }
+  } catch (err) {
+    console.log('todayPickEdit: ' + errText_(err));
+    try { setStatus_('TODAY_PICKS', '✗ الاختيار: ' + errText_(err)); } catch (e2) { /* مش مهم */ }
+  }
+}
+/* The row is one of the yellow cells to pick into (the last drawing's). */
+function todayPickAddRow_(row) {
+  try { const map = JSON.parse(propGetBig_(TODAY_OFFERS.PICK_CELLS) || 'null'); return !!(map && map.add[row]); } catch (e) { return false; }
 }
 /*
  * Under the lock, after pick number seq: nothing when a drawing since has it (an update, or the trigger of a later pick, which
@@ -3801,23 +3827,22 @@ function todayPickDraw_(seq, entered) {
   try { how = todayOffersRedraw_(); } catch (err) { console.error('today offers redraw: ' + errText_(err)); gridReset_(APP.T.TODAY); how = 'full'; }
   if (how === 'done') return 'table';
   if (how === 'groups' && (Date.now() - entered > TODAY_OFFERS.FULL_MS || todayPickSeq_() > seq)) return 'table';
+  if (how === 'full' && Date.now() - entered > TODAY_OFFERS.FULL_MS) return 'next'; // no time left: the next update draws it
   writeToday_();
   return how === 'groups' ? 'table+full' : 'full';
 }
 /*
  * The OFFERS & NEW TESTING table drawn again where it is, alone (A:G), like the whole drawing would draw it: a row more or
  * less moves what's under it on the left (A:G: the balances, the checklist, the stock) down or up with it, the right side
- * stays. Only on the day and code version of the last whole drawing, while its title and its last row (➕) are where that
- * drawing put them (TODAY_OFFERS.AT); else 'full' (draw the whole tab). Returns 'done', or 'groups' when it moved the stock
- * table and that has colors' row groups (writeToday_ puts them right).
+ * stays. The table is found on the tab itself (todayOffersFind_), so it works with a drawing of another day or of the code
+ * before this one too; not found: 'full' (draw the whole tab). Returns 'done', or 'groups' when it moved the stock table
+ * and that has colors' row groups (writeToday_ puts them right).
  */
 function todayOffersRedraw_() {
   const sh = ss_().getSheetByName(APP.T.TODAY), props = PropertiesService.getDocumentProperties(), today = todayKey_(), W = 7;
-  let at = null;
-  try { at = JSON.parse(props.getProperty(TODAY_OFFERS.AT) || 'null'); } catch (e) { at = null; }
+  const at = sh ? todayOffersFind_(sh) : null;
+  if (!at) return 'full';
   const title = todayOffersTitle_(today);
-  if (!sh || !at || at.day !== today || at.ver !== APP.VERSION || !(at.from > 0 && at.to >= at.from) || sh.getLastRow() < at.to ||
-    String(sh.getRange(at.from, 1).getValue()) !== title || String(sh.getRange(at.to, 1).getValue()) !== '➕') return 'full';
   const g = todayGrid_(), from = at.from, oldTo = at.to, end = todayOffers_(g, from, title, today, today), delta = end - oldTo;
   // The old table off: its merges and its boxes / lists.
   const old = sh.getRange(from, 1, oldTo - from + 1, W);
@@ -3854,11 +3879,20 @@ function todayOffersRedraw_() {
   props.setProperty(key, JSON.stringify(gv));
   // The next whole drawing writes these rows' left side again (they moved), and knows this pick is on the sheet.
   gridForget_(APP.T.TODAY, from, Math.max(sh.getLastRow(), oldTo));
-  props.setProperty(TODAY_OFFERS.AT, JSON.stringify({ day: today, ver: APP.VERSION, from: from, to: end }));
   props.setProperty(TODAY_OFFERS.DRAWN, String(g.pickSeq));
   let groups = [];
   try { groups = JSON.parse(props.getProperty(TODAY_GROUPS) || '[]'); } catch (e) { groups = []; }
   return delta !== 0 && groups.length ? 'groups' : 'done';
+}
+/* The table on Today: {from: its title's row, to: the row of its last ➕ (one under each part)}, or null. Column A only. */
+function todayOffersFind_(sh) {
+  const last = sh.getLastRow();
+  if (last < 2) return null;
+  const col = sh.getRange(1, 1, last, 1).getValues().map(r => String(r[0]));
+  const from = col.findIndex(v => v.indexOf(TODAY_OFFERS.TITLE) === 0) + 1;
+  if (!from) return null;
+  for (let r = from, n = 0; r < last; r++) if (col[r] === '➕' && ++n === TODAY_OFFERS.PARTS.length) return { from: from, to: r + 1 };
+  return null;
 }
 /* The edit trigger above exists. have: the triggers' function names. */
 function ensureTodayPickTrigger_(have) {
@@ -4103,8 +4137,8 @@ function writeToday_(opt) {
   const gap = todayCardRows_(), cards = gap && todayCardsReady_(), view = cards ? todayCardCells_(g) : gap ? todayCardNote_(g) : null;
   let left = todayClosing_(g, today, sum, rows, gap) + 2;
   const topShape = todayTopShape_(g, today, left - 2, gap, cards); // for the 5-minute run (45_today_fast.gs)
-  let offers = null; // where the table is, for the quick draw after a pick (todayOffersRedraw_)
-  try { const end = todayOffers_(g, left, todayOffersTitle_(today), today, today); offers = { from: left, to: end }; left = end + 2; } catch (e) { console.error('today offers: ' + errText_(e)); }
+  let offers = false; // the picks this drawing has are on the sheet after it (TODAY_OFFERS.DRAWN)
+  try { left = todayOffers_(g, left, todayOffersTitle_(today), today, today) + 2; offers = true; } catch (e) { console.error('today offers: ' + errText_(e)); }
   try { todayChecklist_(g, left); } catch (e) { console.error('today checklist: ' + errText_(e)); } // column G, next to the balances
   todayCampaignWarning_(g, todayStockCover_(g, todayBalances_(g, left, today) + 1, today) + 1);
   let r = todaySlots_(g, 1, today) + 1;
@@ -4123,10 +4157,7 @@ function writeToday_(opt) {
   const drew = writeGrid_(sh, g);
   TODAY_KEPT_ = !!g.kept;
   props.setProperty(TODAY_FAST.SHAPE_KEY, topShape);
-  if (offers) {
-    props.setProperty(TODAY_OFFERS.AT, JSON.stringify({ day: today, ver: APP.VERSION, from: offers.from, to: offers.to }));
-    props.setProperty(TODAY_OFFERS.DRAWN, String(g.pickSeq));
-  } else props.deleteProperty(TODAY_OFFERS.AT);
+  if (offers) props.setProperty(TODAY_OFFERS.DRAWN, String(g.pickSeq));
   try { todayStockGroups_(sh, g); } catch (e) { console.error('today groups: ' + errText_(e)); }
   // The problem cards are rich text the page can't hold: written again when their rows were written (or anything on them changed).
   const cardsHit = !g.kept && g.wrote.some(b => b[0] <= TPROB.LAST_ROW && b[1] >= TPROB.ROW);
