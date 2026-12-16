@@ -24,7 +24,7 @@ function modSourceKind_(s) {
   if (!t) return '';
   if (/^ads?$/i.test(t) || /إعلان|اعلان/.test(t)) return 'ad';
   if (/message|msg|رسال|مسج/i.test(t)) return MSG.SRC.ORG;
-  if (/site|موقع/i.test(t)) return MSG.SRC.WEB;
+  if (/^sit|site|موقع/i.test(t)) return MSG.SRC.WEB;
   if (/follow|upsell|after|متابع/i.test(t)) return MSG.SRC.FOLLOW;
   return MSG.SRC.OTHER;
 }

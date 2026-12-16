@@ -40,14 +40,24 @@ function runUpdate_() {
     ensureSettings_();
     const saved = harvestReview_();
     if (saved) notes.push('✓ اتحفظ ' + saved + ' مراجعة من Order Review');
-    try { syncMeta_(); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e)); }
+    try { syncMeta_(); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
     const since = shiftKey_(todayKey_(), -(MSG.WINDOW - 1));
     let orders = null;
     try {
       const flow = readFlow_(since), mod = readMod_();
       orders = joinOrders_(flow, mod, since);
-      notes.push('✓ ' + orders.length + ' أوردر مانيوال آخر ' + MSG.WINDOW + ' يوم');
-    } catch (e) { notes.push('✗ الأوردرات: ' + errText_(e)); }
+      notes.push('✓ ' + orders.length + ' أوردر مانيوال آخر ' + MSG.WINDOW + ' يوم' + (orders.web ? ' (و ' + orders.web + ' أوردر موقع من فورم الـ COD اتشالوا)' : ''));
+    } catch (e) { notes.push('✗ الأوردرات: ' + errText_(e) + ' (الأوردرات من آخر قراية)'); }
+    if (orders) {
+      try {
+        const st = readShopStatus_(), found = applyShopStatus_(orders, st);
+        notes.push((st.fresh ? '✓' : '✗') + ' حالة الأوردرات من شوبيفاي: ' + found + ' من ' + orders.filter(o => o.id).length +
+          (st.fresh ? '' : ' (شيت الإعلانات ماقراش شوبيفاي من أكتر من 12 ساعة)'));
+      } catch (e) {
+        applyShopStatus_(orders, null);
+        notes.push('✗ حالة الأوردرات من شوبيفاي: ' + errText_(e) + ' (الإلغاء من شيت المودريتورز، والمتسلم مش محسوب)');
+      }
+    }
     let md = metaData_();
     if (orders) {
       const ids = [];
@@ -55,6 +65,11 @@ function runUpdate_() {
       try { if (ids.length && resolveIds_(ids, md.byId)) md = metaData_(); } catch (e) { notes.push('✗ IDs: ' + errText_(e)); }
       const idx = attribIndex_(md), log = readLog_();
       orders.forEach(o => attribute_(o, md, idx, log));
+      const m0 = monthStart_(todayKey_()), ad = orders.filter(o => o.key >= m0 && !o.cancelled && modSourceKind_(o.modSource) === 'ad');
+      const bare = ad.filter(o => !String(o.ids || '').match(/\d{12,20}/) && !normCode_(o.code)).length;
+      const notMod = orders.filter(o => o.key >= m0 && !o.cancelled && !o.inMod).length;
+      if (bare) notes.push('⚠️ الشهر ده: ' + bare + ' أوردر من ' + ad.length + ' جايين من إعلان من غير Ad ID ولا كود الإعلان في شيت المودريتورز (الكامبين بتاعهم تخمين لحد ما يتراجعوا في Order Review)');
+      if (notMod) notes.push('⚠️ الشهر ده: ' + notMod + ' أوردر مانيوال في شوبيفاي مش متسجلين في شيت المودريتورز');
       renderOrders_(orders);
       renderReview_(orders, md);
     }
@@ -67,6 +82,8 @@ function runUpdate_() {
   } catch (e) {
     notes.push('✗ ' + errText_(e));
   } finally {
+    setStatus_('NOTES', notes.join('\n'));
+    try { drawHealth_(); } catch (e) { /* the next update draws it */ }
     lock.releaseLock();
   }
   return notes.join('\n');
