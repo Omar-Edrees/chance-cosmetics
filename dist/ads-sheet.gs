@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.127.0',
+  VERSION: '1.128.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -3519,7 +3519,7 @@ function todayClosing_(g, today, sum, rows, gap) {
  * Under the accounts: OFFERS & NEW TESTING, the campaigns to follow closely. They're the owner's choice, not the sheet's:
  * under each part a yellow cell with a list of the campaigns running now (Meta and TikTok, the messages account's too) picks
  * one into it, and the box in column A next to a campaign takes it out (todayPickEdit, an installable edit trigger, draws
- * this table alone again at once since 1.127.0: todayOffersRedraw_). A campaign stopped for 24 full hours (no ACTIVE ad since: TODAY_OFFERS.OFF_MS) leaves by itself.
+ * this table alone again at once since 1.128.0: todayOffersRedraw_). A campaign stopped for 24 full hours (no ACTIVE ad since: TODAY_OFFERS.OFF_MS) leaves by itself.
  * Since 1.107.0 an ad set can be picked too (a test inside an old campaign), from the same list: under each campaign of more
  * than one ad set, its running ones, named "<ad set> (AD SET in <campaign>)" so typing part of a name finds it. Ads aren't.
  * The picks are kept in TODAY_PICKS: {offers, tests: [{key: 'META|id' (an ad set: 'META|adset:id', camp: its campaign's
@@ -3537,7 +3537,7 @@ const TODAY_OFFERS = {
   CELLS: 'TODAY_OFFER_CELLS', SIG: 'TODAY_OFFER_SIG', LINK_FC: '#1155cc',
   PICKS: 'TODAY_PICKS', PICK_CELLS: 'TODAY_PICK_CELLS', OFF_MS: 24 * 3600000,
   PARTS: [['offers', 'OFFERS'], ['tests', 'NEW TESTING']], ADD: '#fff2cc',
-  // 1.127.0: where the table is (AT), the owner's picks counted (SEQ) and the last one drawn (DRAWN), for the quick draw
+  // 1.128.0: where the table is (AT), the owner's picks counted (SEQ) and the last one drawn (DRAWN), for the quick draw
   // after a pick (todayOffersRedraw_); how long a pick waits for a running update (WAIT_MS), and until when after the pick
   // the whole tab may still be drawn in the same run (FULL_MS: the edit trigger has 6 minutes).
   AT: 'TODAY_OFFER_AT', SEQ: 'TODAY_PICK_SEQ', DRAWN: 'TODAY_PICK_DRAWN', WAIT_MS: 150000, FULL_MS: 200000
@@ -3769,7 +3769,7 @@ function todayPickSeqUp_() {
   props.setProperty(TODAY_OFFERS.SEQ, String(todayPickSeq_() + 1));
 }
 /*
- * Installable edit trigger: a pick or a removal in Today shows in the table at once (1.127.0). Before, it waited 30 seconds at
+ * Installable edit trigger: a pick or a removal in Today shows in the table at once (1.128.0). Before, it waited 30 seconds at
  * most for a running update and then drew the whole of Today (a minute or more), or, the update still running, waited for
  * the next one (up to an hour). Now it waits for the running update (WAIT_MS) and draws the OFFERS & NEW TESTING table
  * alone (todayPickDraw_).
