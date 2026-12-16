@@ -10,7 +10,7 @@
  * moderators' sheet (where each manual order came from: ad ID, ad code, source). Nothing is ever written to Meta or Shopify.
  */
 const MSG = {
-  VERSION: '1.2.1',
+  VERSION: '1.3.0',
   TZ: 'Africa/Cairo',
   SLOW_AFTER_MS: 270000, // past this, an update leaves Monthly Plan and Msg Analysis to the next one
   WINDOW: 35, // days of Meta numbers and orders kept: covers "this month" and the last 30 days
@@ -283,7 +283,7 @@ function msgSetToken() {
  *   Meta Raw: one row per day per ad (messages accounts) or per campaign (sales accounts): spend and messages started.
  *   Meta Entities: every campaign / ad set / ad of the messages accounts and every campaign of the sales accounts,
  *   with its name, start, status, and the ad code written in the ad's name (M4, BB1, CS1...).
- * The first update of a day reads the whole window (35 days); the others read the last 3 days only.
+ * The first update of a day reads the whole window (35 days); the others read the last 3 days only (syncMeta_).
  */
 const RAW_HEAD = ['Date', 'Account', 'Kind', 'Campaign ID', 'Ad set ID', 'Ad ID', 'Spend', 'Msgs'];
 const ENT_HEAD = ['Level', 'ID', 'Name', 'Campaign ID', 'Ad set ID', 'Account', 'Kind', 'Start', 'Status', 'Code'];
@@ -300,9 +300,22 @@ function adCode_(name) {
 }
 function normCode_(c) { return String(c || '').toUpperCase().replace(/[\s-]/g, ''); }
 
-function syncMeta_() {
+/*
+ * opt (1.3.0, 11_schedule.gs): none = the whole update (the first of a day reads the window, the others 3 days, every
+ * account's campaigns). quick (⚡, every hour): the last 3 days, and the messages accounts' campaigns, ad sets and ads (their
+ * names, codes and statuses); the window only while Meta Raw is empty. rest (🔄, every 3 hours): the whole window when the
+ * day's first read wasn't done yet (nothing else: ⚡ read the 3 days a minute ago), and the sales accounts' campaigns.
+ */
+function syncMeta_(opt) {
+  opt = opt || {};
   const today = todayKey_(), since = shiftKey_(today, -(MSG.WINDOW - 1)), props = docProps_();
-  const full = props.getProperty('META_FULL_DAY') !== today || !readRows_(MSG.T.RAW, 1).length;
+  const empty = !readRows_(MSG.T.RAW, 1).length, fullDue = props.getProperty('META_FULL_DAY') !== today || empty;
+  const full = opt.quick ? empty : fullDue;
+  if (opt.rest && !full) {
+    syncEntities_(['sales']);
+    setStatus_('META', '✓ ' + nowText_() + ' (حسابات البيع)');
+    return;
+  }
   const from = full ? since : shiftKey_(today, -2);
   const range = JSON.stringify({ since: from, until: today }), fresh = [];
   msgAccounts_().forEach(acc => {
@@ -317,14 +330,16 @@ function syncMeta_() {
     .filter(r => r[0] >= since && r[0] < from);
   const all = fresh.concat(kept).sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
   writeRows_(MSG.T.RAW, RAW_HEAD, all, true);
-  syncEntities_();
-  props.setProperty('META_FULL_DAY', today);
+  syncEntities_(opt.quick ? ['msg'] : opt.rest ? ['sales'] : ['msg', 'sales']);
+  if (full) props.setProperty('META_FULL_DAY', today);
   setStatus_('META', '✓ ' + nowText_() + (full ? ' (35 يوم)' : ' (آخر 3 أيام)'));
 }
 
-function syncEntities_() {
+/* The campaigns (and for the messages accounts their ad sets and ads) of the kinds given; the other kind's rows are kept. */
+function syncEntities_(kinds) {
+  kinds = kinds || ['msg', 'sales'];
   const rows = [];
-  msgAccounts_().forEach(acc => {
+  if (kinds.indexOf('msg') >= 0) msgAccounts_().forEach(acc => {
     metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,created_time,effective_status' })
       .forEach(c => rows.push(['campaign', c.id, c.name, c.id, '', acc, 'msg', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
     metaAll_('act_' + acc + '/adsets', { fields: 'id,name,campaign_id,start_time,created_time,effective_status' })
@@ -332,11 +347,12 @@ function syncEntities_() {
     metaAll_('act_' + acc + '/ads', { fields: 'id,name,campaign_id,adset_id,created_time,effective_status' })
       .forEach(a => rows.push(['ad', a.id, a.name, a.campaign_id, a.adset_id, acc, 'msg', anyToKey_(a.created_time), a.effective_status, adCode_(a.name)]));
   });
-  salesAccounts_().forEach(acc => {
+  if (kinds.indexOf('sales') >= 0) salesAccounts_().forEach(acc => {
     metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,created_time,effective_status' })
       .forEach(c => rows.push(['campaign', c.id, c.name, c.id, '', acc, 'sales', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
   });
-  writeRows_(MSG.T.ENT, ENT_HEAD, rows.map(r => r.map(v => (v === undefined || v === null ? '' : String(v)))), true);
+  const keep = readRows_(MSG.T.ENT, ENT_HEAD.length).filter(r => kinds.indexOf(String(r[6])) < 0);
+  writeRows_(MSG.T.ENT, ENT_HEAD, rows.map(r => r.map(v => (v === undefined || v === null ? '' : String(v)))).concat(keep), true);
 }
 
 /* Everything the views need from the hidden tabs, read once. */
@@ -1315,47 +1331,112 @@ function renderAnalysis_(md, orders) {
 }
 
 /* ======== 10_menu.gs ======== */
-/* Menu, first setup, the hourly update, and redrawing Msg Campaigns when the period changes. */
+/* Menu, first setup, the update's parts, and redrawing Msg Campaigns when the period changes. */
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('💬 Messages Sheet')
-    .addItem('🔄 تحديث دلوقتي', 'msgUpdateNow')
+    .addItem('⚡ تحديث سريع (Msg Campaigns والأوردرات)', 'msgQuickNow')
+    .addItem('🔄 تحديث الباقي', 'msgUpdateNow')
     .addItem('🔑 ربط توكن Meta', 'msgSetToken')
     .addSeparator()
     .addItem('⚙️ الإعداد أول مرة (التابات + التحديث كل ساعة)', 'msgSetup')
     .addToUi();
 }
 
-/* The tabs in their order, Settings filled, the hourly trigger, then a first update. */
+/* The tabs in their order, Settings filled, the hourly trigger, then a first update of everything. */
 function msgSetup() {
   ensureSettings_();
   [MSG.T.CAMPS, MSG.T.REVIEW, MSG.T.PLAN, MSG.T.ANALYSIS, MSG.T.ORDERS].forEach(t => ensureTab_(t));
   setupPlan_();
   ensureTab_(MSG.T.RAW, RAW_HEAD, true); ensureTab_(MSG.T.ENT, ENT_HEAD, true);
   ensureTab_(MSG.T.IDS, IDS_HEAD, true); ensureTab_(MSG.T.LOG, LOG_HEAD, true);
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'msgHourly').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => ['msgHourly', 'msgFastRetry', 'msgRestStep'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('msgHourly').timeBased().everyHours(1).create();
-  msgUpdateNow();
+  docProps_().deleteProperty(MSG_REST.KEY);
+  try { ss_().toast('التحديث الأول شغال…', '💬 Messages Sheet', 10); } catch (e) { /* no UI */ }
+  runUpdate_();
+  docProps_().setProperty(MSG_REST.AT_KEY, String(Date.now()));
 }
 
 /*
- * From the menu: a toast, not an alert. An alert holds the run until OK is pressed, and that wait counts in Apps Script's
- * 6 minutes ("Exceeded maximum execution time" while the update itself was done). What every part did is in row 3 of
- * Msg Campaigns.
+ * 🔄 The rest now (11_schedule.gs): Meta's whole window when due and the sales accounts' campaigns, Monthly Plan and Msg
+ * Analysis. A toast, not an alert: an alert holds the run until OK is pressed, and that wait counts in Apps Script's 6
+ * minutes. What every part did is in row 3 of Msg Campaigns.
  */
 function msgUpdateNow() {
-  try { ss_().toast('التحديث شغال… النتيجة في السطر التالت في Msg Campaigns', '💬 Messages Sheet', 10); } catch (e) { /* no UI */ }
-  const res = runUpdate_();
-  const bad = /✗/.test(res), busy = /في تحديث شغال/.test(res);
+  try { ss_().toast('تحديث الباقي شغال… النتيجة في السطر التالت في Msg Campaigns', '💬 Messages Sheet', 10); } catch (e) { /* no UI */ }
+  msgDropTriggers_('msgRestStep');
+  msgRestBegin_();
+  const r = msgRestRun_(true);
   try {
-    ss_().toast(busy ? res : bad ? 'في جزء وقع: بص على السطر التالت في Msg Campaigns' : '✓ التحديث خلص', '💬 Messages Sheet', 10);
-  } catch (e) { /* no UI (trigger) */ }
+    ss_().toast(!r ? 'في تحديث شغال دلوقتي، والباقي هيبدأ لوحده بعد دقيقتين' : r.bad.length ? 'في جزء وقع: بص على السطر التالت في Msg Campaigns'
+      : r.finished ? '✓ الباقي اتحدث كله' : '✓ اتحدث جزء، والباقي بيكمل لوحده خلال دقايق', '💬 Messages Sheet', 10);
+  } catch (e) { /* no UI */ }
 }
-function msgHourly() { runUpdate_(); }
+/* ⚡ The quick update now: the same as every hour. */
+function msgQuickNow() {
+  try { ss_().toast('التحديث السريع شغال…', '💬 Messages Sheet', 10); } catch (e) { /* no UI */ }
+  const r = msgFastRun_(true);
+  try {
+    ss_().toast(!r ? 'في تحديث شغال دلوقتي، استنى دقيقة وجرّب تاني' : /✗/.test(r.notes) ? 'في جزء وقع: بص على السطر التالت في Msg Campaigns'
+      : '✓ اتحدث في ' + r.secs + ' ثانية', '💬 Messages Sheet', 10);
+  } catch (e) { /* no UI */ }
+}
+
+/* Review decisions typed in Order Review → Review Log. */
+function msgReviewPart_(notes) {
+  const saved = harvestReview_();
+  if (saved) notes.push('✓ اتحفظ ' + saved + ' مراجعة من Order Review');
+}
+/*
+ * The manual orders of the window (Flow + moderators + Shopify's status), the new IDs asked from Meta, where each came
+ * from, then Manual Orders and Order Review. Returns Meta's data for the tabs drawn after.
+ */
+function msgOrdersPart_(notes, lap) {
+  lap = lap || (() => {});
+  const since = shiftKey_(todayKey_(), -(MSG.WINDOW - 1));
+  let orders = null;
+  try {
+    const flow = readFlow_(since), mod = readMod_();
+    orders = joinOrders_(flow, mod, since);
+    notes.push('✓ ' + orders.length + ' أوردر مانيوال آخر ' + MSG.WINDOW + ' يوم' + (orders.web ? ' (و ' + orders.web + ' أوردر موقع من فورم الـ COD اتشالوا)' : ''));
+  } catch (e) { notes.push('✗ الأوردرات: ' + errText_(e) + ' (الأوردرات من آخر قراية)'); }
+  lap('Flow والمودريتورز');
+  if (orders) {
+    try {
+      const st = readShopStatus_(), found = applyShopStatus_(orders, st);
+      notes.push((st.fresh ? '✓' : '✗') + ' حالة الأوردرات من شوبيفاي: ' + found + ' من ' + orders.filter(o => o.id).length +
+        (st.fresh ? '' : ' (شيت الإعلانات ماقراش شوبيفاي من أكتر من 12 ساعة)'));
+    } catch (e) {
+      applyShopStatus_(orders, null);
+      notes.push('✗ حالة الأوردرات من شوبيفاي: ' + errText_(e) + ' (الإلغاء من شيت المودريتورز، والمتسلم مش محسوب)');
+    }
+  }
+  lap('حالة شوبيفاي');
+  let md = metaData_();
+  if (orders) {
+    const ids = [];
+    orders.forEach(o => (String(o.ids || '').match(/\d{12,20}/g) || []).forEach(id => { if (!md.byId[id] && ids.indexOf(id) < 0) ids.push(id); }));
+    try { if (ids.length && resolveIds_(ids, md.byId)) md = metaData_(); } catch (e) { notes.push('✗ IDs: ' + errText_(e)); }
+    const idx = attribIndex_(md), log = readLog_();
+    orders.forEach(o => attribute_(o, md, idx, log));
+    const m0 = monthStart_(todayKey_()), ad = orders.filter(o => o.key >= m0 && !o.cancelled && modSourceKind_(o.modSource) === 'ad');
+    const bare = ad.filter(o => !String(o.ids || '').match(/\d{12,20}/) && !normCode_(o.code)).length;
+    const notMod = orders.filter(o => o.key >= m0 && !o.cancelled && !o.inMod).length;
+    if (bare) notes.push('⚠️ الشهر ده: ' + bare + ' أوردر من ' + ad.length + ' جايين من إعلان من غير Ad ID ولا كود الإعلان في شيت المودريتورز (الكامبين بتاعهم تخمين لحد ما يتراجعوا في Order Review)');
+    if (notMod) notes.push('⚠️ الشهر ده: ' + notMod + ' أوردر مانيوال في شوبيفاي مش متسجلين في شيت المودريتورز');
+    lap('نسبة الأوردرات للكامبينات');
+    renderOrders_(orders);
+    renderReview_(orders, md);
+    lap('Manual Orders و Order Review');
+  }
+  return md;
+}
 
 /*
- * One update: decisions from Order Review → Meta → orders (Flow + moderators) → where each came from → every tab.
- * A part that fails (Meta down, a sheet not shared) is reported and the rest still runs on what's there.
+ * Everything in one run: the first setup (and what tests and an old trigger call). The hourly ⚡ and the 3-hourly 🔄
+ * (11_schedule.gs) do the same in two. A part that fails (Meta down, a sheet not shared) is reported and the rest still
+ * runs on what's there.
  */
 function runUpdate_() {
   const lock = LockService.getScriptLock();
@@ -1366,48 +1447,11 @@ function runUpdate_() {
   try {
     CFG_ = null;
     ensureSettings_();
-    const saved = harvestReview_();
-    if (saved) notes.push('✓ اتحفظ ' + saved + ' مراجعة من Order Review');
+    msgReviewPart_(notes);
     lap('Order Review');
     try { syncMeta_(); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
     lap('Meta');
-    const since = shiftKey_(todayKey_(), -(MSG.WINDOW - 1));
-    let orders = null;
-    try {
-      const flow = readFlow_(since), mod = readMod_();
-      orders = joinOrders_(flow, mod, since);
-      notes.push('✓ ' + orders.length + ' أوردر مانيوال آخر ' + MSG.WINDOW + ' يوم' + (orders.web ? ' (و ' + orders.web + ' أوردر موقع من فورم الـ COD اتشالوا)' : ''));
-    } catch (e) { notes.push('✗ الأوردرات: ' + errText_(e) + ' (الأوردرات من آخر قراية)'); }
-    lap('Flow والمودريتورز');
-    if (orders) {
-      try {
-        const st = readShopStatus_(), found = applyShopStatus_(orders, st);
-        notes.push((st.fresh ? '✓' : '✗') + ' حالة الأوردرات من شوبيفاي: ' + found + ' من ' + orders.filter(o => o.id).length +
-          (st.fresh ? '' : ' (شيت الإعلانات ماقراش شوبيفاي من أكتر من 12 ساعة)'));
-      } catch (e) {
-        applyShopStatus_(orders, null);
-        notes.push('✗ حالة الأوردرات من شوبيفاي: ' + errText_(e) + ' (الإلغاء من شيت المودريتورز، والمتسلم مش محسوب)');
-      }
-    }
-    lap('حالة شوبيفاي');
-    let md = metaData_();
-    if (orders) {
-      const ids = [];
-      orders.forEach(o => (String(o.ids || '').match(/\d{12,20}/g) || []).forEach(id => { if (!md.byId[id] && ids.indexOf(id) < 0) ids.push(id); }));
-      try { if (ids.length && resolveIds_(ids, md.byId)) md = metaData_(); } catch (e) { notes.push('✗ IDs: ' + errText_(e)); }
-      const idx = attribIndex_(md), log = readLog_();
-      orders.forEach(o => attribute_(o, md, idx, log));
-      const m0 = monthStart_(todayKey_()), ad = orders.filter(o => o.key >= m0 && !o.cancelled && modSourceKind_(o.modSource) === 'ad');
-      const bare = ad.filter(o => !String(o.ids || '').match(/\d{12,20}/) && !normCode_(o.code)).length;
-      const notMod = orders.filter(o => o.key >= m0 && !o.cancelled && !o.inMod).length;
-      if (bare) notes.push('⚠️ الشهر ده: ' + bare + ' أوردر من ' + ad.length + ' جايين من إعلان من غير Ad ID ولا كود الإعلان في شيت المودريتورز (الكامبين بتاعهم تخمين لحد ما يتراجعوا في Order Review)');
-      if (notMod) notes.push('⚠️ الشهر ده: ' + notMod + ' أوردر مانيوال في شوبيفاي مش متسجلين في شيت المودريتورز');
-      lap('نسبة الأوردرات للكامبينات');
-      renderOrders_(orders);
-      renderReview_(orders, md);
-      lap('Manual Orders و Order Review');
-    }
-    const shown = readOrdersTab_();
+    const md = msgOrdersPart_(notes, lap), shown = readOrdersTab_();
     setStatus_('LAST', nowText_());
     renderCampaigns_(md, shown);
     lap('Msg Campaigns');
@@ -1424,7 +1468,7 @@ function runUpdate_() {
   } finally {
     const secs = Math.round((Date.now() - t0) / 1000), slow = Object.keys(took).sort((a, b) => took[b] - took[a])[0];
     notes.push((secs > 240 ? '⚠️ ' : '⏱ ') + 'التحديث خد ' + secs + ' ثانية' + (slow ? '، وأبطأ جزء ' + slow + ' (' + Math.round(took[slow] / 1000) + ' ثانية)' : ''));
-    setStatus_('NOTES', notes.join('\n'));
+    msgNotes_('', notes);
     try { drawHealth_(); } catch (e) { /* the next update draws it */ }
     lock.releaseLock();
   }
@@ -1438,4 +1482,181 @@ function onEdit(e) {
     if (!sh || sh.getName() !== MSG.T.CAMPS || e.range.getRow() !== CAMPS.PERIOD_ROW || e.range.getColumn() !== CAMPS.PERIOD_COL) return;
     renderCampaigns_(metaData_(), readOrdersTab_());
   } catch (err) { /* the next hourly update redraws it */ }
+}
+
+/* ======== 11_schedule.gs ======== */
+/*
+ * When the sheet updates (1.3.0), the same way as the ads sheet: Google's daily limits (20,000 calls and 90 minutes of
+ * triggers, for all the sheets of the account together) last, and no run reaches Apps Script's 6 minutes.
+ *
+ * ⚡ The quick update (msgFastRun_), every hour by itself (msgHourly) and from the ⚡ button: the numbers decisions are
+ *   taken on. The decisions typed in Order Review, Meta's last 3 days (spend and messages of every account) and the
+ *   messages accounts' campaigns, ad sets and ads (names, codes, statuses), the manual orders (Flow + moderators +
+ *   Shopify's status), the new IDs the moderators wrote, where each order came from, then Manual Orders, Order Review and
+ *   Msg Campaigns.
+ * 🔄 The rest (msgRestStages_), every 3 hours (the hourly run starts it when due, right after itself) and from the 🔄
+ *   button: Meta's whole window (35 days, once a day) and the sales accounts' campaigns, then Msg Campaigns again;
+ *   Monthly Plan; Msg Analysis. In parts: a run starts the next part only while it has time for it (each part's last time
+ *   is kept), and what's left goes on a minute later (a one-time trigger, msgRestStep).
+ * Row 3 of Msg Campaigns says what the last ⚡ and the last 🔄 did.
+ */
+const MSG_FAST = { AT_KEY: 'MSG_FAST_AT', FRESH_MS: 20 * 60000, RETRY_MS: 3 * 60000, LOCK_MS: 60000 };
+const MSG_REST = {
+  KEY: 'MSG_REST_RUN', AT_KEY: 'MSG_REST_AT', DUR_KEY: 'MSG_REST_DUR', FAST_WAIT: 'MSG_FAST_PENDING',
+  EVERY_MS: 3 * 3600000, EARLY_MS: 10 * 60000, NEXT_MS: 60000, RETRY_MS: 2 * 60000, STALE_MS: 20 * 60000,
+  MAX_TRIES: 3, GUESS_S: 60, BUDGET_MS: 4.5 * 60000
+};
+
+function msgRunLater_(fn, ms) {
+  msgDropTriggers_(fn);
+  ScriptApp.newTrigger(fn).timeBased().after(ms).create();
+}
+function msgDropTriggers_(fn) {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === fn).forEach(t => ScriptApp.deleteTrigger(t));
+}
+/* Row 3's text: kind '' (the whole update in one run), 'FAST' or 'REST'; the last ⚡ and the last 🔄 together. */
+function msgNotes_(kind, lines) {
+  if (!kind) { setStatus_('NOTES_FAST', lines.join('\n')); docProps_().deleteProperty('ST_NOTES_REST'); }
+  else setStatus_('NOTES_' + kind, lines.join('\n'));
+  const f = getStatus_('NOTES_FAST'), r = getStatus_('NOTES_REST');
+  setStatus_('NOTES', !kind ? f : (f ? '⚡ السريع:\n' + f : '') + (f && r ? '\n' : '') + (r ? '🔄 الباقي:\n' + r : ''));
+}
+
+/* ⚡ One quick run. Returns {secs, notes}, or null when another run held the lock. */
+function msgFastRun_(manual) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(MSG_FAST.LOCK_MS)) return null;
+  const notes = [], t0 = Date.now(), took = {};
+  let at = t0;
+  const lap = k => { const n = Date.now(); took[k] = (took[k] || 0) + (n - at); at = n; };
+  try {
+    CFG_ = null;
+    ensureSettings_();
+    msgReviewPart_(notes);
+    lap('Order Review');
+    try { syncMeta_({ quick: true }); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
+    lap('Meta');
+    const md = msgOrdersPart_(notes, lap);
+    setStatus_('LAST', nowText_());
+    renderCampaigns_(md, readOrdersTab_());
+    lap('Msg Campaigns');
+    docProps_().setProperty(MSG_FAST.AT_KEY, String(t0));
+  } catch (e) {
+    notes.push('✗ ' + errText_(e));
+  } finally {
+    const secs = Math.round((Date.now() - t0) / 1000), slow = Object.keys(took).sort((a, b) => took[b] - took[a])[0];
+    notes.push('⏱ ' + nowText_() + ' خد ' + secs + ' ثانية' + (slow ? '، وأبطأ جزء ' + slow + ' (' + Math.round(took[slow] / 1000) + ' ثانية)' : ''));
+    msgNotes_('FAST', notes);
+    try { drawHealth_(); } catch (e) { /* the next update draws it */ }
+    lock.releaseLock();
+  }
+  return { secs: Math.round((Date.now() - t0) / 1000), notes: notes.join('\n') };
+}
+
+/* Trigger, every hour: the quick run, then the rest when 3 hours went by. */
+function msgHourly() {
+  const props = docProps_();
+  if (Date.now() - Number(props.getProperty(MSG_FAST.AT_KEY) || 0) >= MSG_FAST.FRESH_MS) { // ⚡ pressed a few minutes ago: no need
+    if (msgFastRun_(false) === null) { // a part of the rest is still going: again in a few minutes, and the rest lets it go first
+      props.setProperty(MSG_REST.FAST_WAIT, String(Date.now()));
+      msgRunLater_('msgFastRetry', MSG_FAST.RETRY_MS);
+      return;
+    }
+  }
+  props.deleteProperty(MSG_REST.FAST_WAIT);
+  try { msgRestKick_(); } catch (e) { console.error('rest: ' + errText_(e)); }
+}
+function msgFastRetry() {
+  msgDropTriggers_('msgFastRetry');
+  msgHourly();
+}
+
+/* 🔄's parts, in order: {name, fn(notes)}. */
+function msgRestStages_() {
+  return [
+    { name: 'Meta', fn: notes => {
+      try { syncMeta_({ rest: true }); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); return; }
+      renderCampaigns_(metaData_(), readOrdersTab_());
+    } },
+    { name: 'Monthly Plan', fn: () => renderPlan_(metaData_(), readOrdersTab_()) },
+    { name: 'Msg Analysis', fn: () => renderAnalysis_(metaData_(), readOrdersTab_()) }
+  ];
+}
+function msgRestState_() {
+  try { return JSON.parse(docProps_().getProperty(MSG_REST.KEY) || 'null'); } catch (e) { return null; }
+}
+function msgRestSave_(st) { docProps_().setProperty(MSG_REST.KEY, JSON.stringify(st)); }
+function msgRestBegin_() {
+  const now = Date.now(), st = { at: now, i: 0, touched: now, done: [], bad: [], notes: [], starts: 0 };
+  msgRestSave_(st);
+  docProps_().setProperty(MSG_REST.AT_KEY, String(now));
+  return st;
+}
+/* From the hourly run: the next part of a round going (its trigger lost), or a new round when due. */
+function msgRestKick_() {
+  const st = msgRestState_();
+  if (st) {
+    if (Date.now() - Number(st.touched || 0) >= MSG_REST.STALE_MS) msgRunLater_('msgRestStep', MSG_REST.NEXT_MS);
+    return;
+  }
+  if (Date.now() - Number(docProps_().getProperty(MSG_REST.AT_KEY) || 0) < MSG_REST.EVERY_MS - MSG_REST.EARLY_MS) return;
+  msgRestBegin_();
+  msgRunLater_('msgRestStep', MSG_REST.NEXT_MS);
+}
+/* Trigger (one time): the rest's next parts. */
+function msgRestStep() {
+  msgDropTriggers_('msgRestStep');
+  if (!msgRestState_()) return;
+  // The hourly run is waiting for a free turn: it goes first.
+  if (Date.now() - Number(docProps_().getProperty(MSG_REST.FAST_WAIT) || 0) < 10 * 60000) { msgRunLater_('msgRestStep', MSG_REST.RETRY_MS); return; }
+  msgRestRun_(false);
+}
+/*
+ * The rest's parts from where the round is, while there's time for the next one (its last time + a margin; the first part
+ * of a run always goes). Returns {done, bad, left, finished}, or null when another run held the lock.
+ */
+function msgRestRun_(manual) {
+  const st = msgRestState_();
+  if (!st) return null;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(manual ? MSG_FAST.LOCK_MS : 5000)) { st.touched = Date.now(); msgRestSave_(st); msgRunLater_('msgRestStep', MSG_REST.RETRY_MS); return null; }
+  const props = docProps_(), stages = msgRestStages_(), t0 = Date.now(), end = t0 + MSG_REST.BUDGET_MS, here = [];
+  let dur = {};
+  try { dur = JSON.parse(props.getProperty(MSG_REST.DUR_KEY) || '{}'); } catch (e) { dur = {}; }
+  try {
+    CFG_ = null;
+    while (st.i < stages.length) {
+      const s = stages[st.i], guess = (dur[s.name] || MSG_REST.GUESS_S) * 1300 + 20000;
+      if (here.length && end - Date.now() < guess) break;
+      // A part that started 3 times and never ended (Google stopped the run at 6 minutes): skipped this round.
+      if ((st.starts = (st.starts || 0) + 1) > MSG_REST.MAX_TRIES) {
+        st.bad.push(s.name + ': اتقطع ' + MSG_REST.MAX_TRIES + ' مرات (6 دقايق)، اتساب المرة دي');
+        st.i++; st.starts = 0; msgRestSave_(st);
+        continue;
+      }
+      msgRestSave_(st);
+      const t = Date.now();
+      try { s.fn(st.notes); } catch (e) { st.bad.push(s.name + ': ' + errText_(e)); }
+      const secs = Math.round((Date.now() - t) / 1000);
+      here.push(s.name + ' ' + secs + 'ث');
+      dur[s.name] = secs;
+      st.done.push(s.name + ' ' + secs + 'ث');
+      st.i++; st.starts = 0; st.touched = Date.now();
+      msgRestSave_(st);
+      if (Date.now() > end) break;
+    }
+    props.setProperty(MSG_REST.DUR_KEY, JSON.stringify(dur));
+    const finished = st.i >= stages.length, left = stages.slice(st.i).map(s => s.name);
+    const bad = st.bad.map(b => '✗ ' + b), lines = st.notes;
+    if (finished) {
+      props.deleteProperty(MSG_REST.KEY);
+      msgNotes_('REST', lines.concat(bad, ['⏱ ' + nowText_() + ' خلص في ' + Math.max(1, Math.round((Date.now() - st.at) / 60000)) + ' دقيقة: ' + st.done.join('، ')]));
+    } else {
+      st.touched = Date.now(); msgRestSave_(st);
+      msgRunLater_('msgRestStep', MSG_REST.NEXT_MS);
+      msgNotes_('REST', lines.concat(bad, ['⏳ ' + st.i + ' من ' + stages.length + '، الجاي: ' + left.join('، ')]));
+    }
+    try { drawHealth_(); } catch (e) { /* the next update draws it */ }
+    return { done: here, bad: st.bad, left: left, finished: finished };
+  } finally { lock.releaseLock(); }
 }

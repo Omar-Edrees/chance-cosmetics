@@ -64,7 +64,7 @@ function env(opt) {
     Charts: { ChartType: { COLUMN: 'COLUMN', COMBO: 'COMBO' } },
     ScriptApp: {
       getProjectTriggers: () => triggers.slice(), deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1),
-      newTrigger: fn => { const b = { timeBased: () => b, everyHours: () => b, create: () => { const t = { getHandlerFunction: () => fn }; triggers.push(t); return t; } }; return b; },
+      newTrigger: fn => { const b = { timeBased: () => b, everyHours: () => b, after: () => b, create: () => { const t = { getHandlerFunction: () => fn }; triggers.push(t); return t; } }; return b; },
     },
   });
   const today = c.todayKey_(), iso = (d, h) => d + 'T' + String(h).padStart(2, '0') + ':00:00Z';
@@ -273,7 +273,7 @@ test('✅ في Order Review بيتحفظ والأوردر بيتنسب للكا�
   const e = run(base());
   const sh = e.active.getSheetByName('Order Review');
   sh.getRange(6, 10).setValue('✅');
-  e.c.msgUpdateNow();
+  e.c.msgQuickNow(); // ⚡ (1.3.0): مراجعات Order Review في التحديث السريع
   const log = e.active.getSheetByName('Review Log').getRange(2, 1, 1, 4).getDisplayValues()[0];
   assert.equal(log[0], '1002');
   assert.equal(log[3], C2);
@@ -290,7 +290,7 @@ test('❌ + مصدر تاني من القايمة (Organic أو كامبين ت�
   const r1007 = rows.findIndex(r => r[0] === '#1007') + 6, r1002 = rows.findIndex(r => r[0] === '#1002') + 6;
   sh.getRange(r1007, 10).setValue('❌'); sh.getRange(r1007, 11).setValue('Organic');
   sh.getRange(r1002, 10).setValue('❌'); sh.getRange(r1002, 11).setValue('Message camp Marshmallow puff lip blur | Messages | CBO  ·  ' + C1);
-  e.c.msgUpdateNow();
+  e.c.msgQuickNow(); // ⚡ (1.3.0): مراجعات Order Review في التحديث السريع
   const by = {};
   tabRows(e, 'Manual Orders', 4).forEach(r => { by[r[0]] = r; });
   assert.equal(by['#1007'][8], 'Organic');
@@ -424,4 +424,65 @@ test('الإعداد بيحط لينك شيت الإعلانات في Settings �
   const e = run(base());
   const st = tabRows(e, 'Settings', 2), row = st.find(r => r[0] === 'ads.sheet_url');
   assert.match(row[1], /1Atn6hJR0Hj97URPzy56kpZQMquLL2qS6b9Tpv9qmjiU/);
+});
+
+test('المواعيد (1.3.0): كل ساعة السريع (Meta آخر 3 أيام والأوردرات و Msg Campaigns)، وكل 3 ساعات الباقي (Meta 35 يوم مرة في اليوم و Monthly Plan و Msg Analysis) على أجزاء', () => {
+  const e = run(base()), c = e.c;
+  const count = {}, spy = name => { const f = c[name]; c[name] = function () { count[name] = (count[name] || 0) + 1; return f.apply(this, arguments); }; };
+  ['renderCampaigns_', 'renderPlan_', 'renderAnalysis_', 'renderReview_', 'renderOrders_', 'readFlow_'].forEach(spy);
+  // ساعة: السريع بس، والباقي لسه مكملش 3 ساعات من الإعداد
+  e.doc.MSG_FAST_AT = '0';
+  e.requests.length = 0;
+  c.msgHourly();
+  assert.deepEqual([count.renderCampaigns_, count.renderOrders_, count.renderReview_, count.renderPlan_ || 0, count.renderAnalysis_ || 0], [1, 1, 1, 0, 0]);
+  const insights = e.requests.filter(u => /\/insights\?/.test(u));
+  assert.ok(insights.length && insights.every(u => u.indexOf(encodeURIComponent(c.shiftKey_(c.todayKey_(), -2))) >= 0), 'Meta آخر 3 أيام بس');
+  assert.ok(!e.requests.some(u => /act_508335131173392\/campaigns/.test(u)), 'كامبينات حسابات البيع مش في السريع');
+  assert.ok(e.requests.some(u => /\/ads\?/.test(u)), 'إعلانات حساب المسجات (الكود والحالة) في السريع');
+  assert.equal(e.doc.MSG_REST_RUN, undefined);
+  assert.match(c.getStatus_('NOTES'), /^⚡ السريع:\n/, 'السطر التالت فيه السريع والباقي');
+  // ⚡ اتداس من شوية: الساعة مابتعيدوش
+  c.msgHourly();
+  assert.equal(count.renderCampaigns_, 1);
+  // عدّى 3 ساعات: الباقي بيبدأ بعد السريع بدقيقة، على أجزاء
+  e.doc.MSG_FAST_AT = '0'; e.doc.MSG_REST_AT = String(Date.now() - 3 * 3600000); delete e.doc.META_FULL_DAY;
+  c.msgHourly();
+  assert.ok(e.doc.MSG_REST_RUN && e.triggers.some(t => t.getHandlerFunction() === 'msgRestStep'), 'الباقي بدأ');
+  e.doc.MSG_REST_DUR = JSON.stringify({ 'Monthly Plan': 300 }); // جزء تقيل: لوحده
+  e.requests.length = 0;
+  c.msgRestStep();
+  assert.ok(e.requests.some(u => /\/insights\?/.test(u) && u.indexOf(encodeURIComponent(c.shiftKey_(c.todayKey_(), -34))) >= 0), 'Meta 35 يوم (أول مرة في اليوم)');
+  assert.ok(e.requests.some(u => /act_508335131173392\/campaigns/.test(u)), 'وكامبينات حسابات البيع');
+  assert.equal(JSON.parse(e.doc.MSG_REST_RUN).i, 1, 'وقف قبل الجزء التقيل');
+  assert.match(c.getStatus_('NOTES'), /🔄 الباقي:\n[\s\S]*⏳ 1 من 3، الجاي: Monthly Plan، Msg Analysis/);
+  c.msgRestStep();
+  assert.equal(count.renderPlan_, 1, 'التقيل لوحده');
+  c.msgRestStep();
+  assert.equal(count.renderAnalysis_, 1);
+  assert.equal(e.doc.MSG_REST_RUN, undefined, 'خلص');
+  assert.match(c.getStatus_('NOTES'), /خلص في \d+ دقيقة: Meta \d+ث، Monthly Plan \d+ث، Msg Analysis \d+ث/);
+  // 🔄 تاني في نفس اليوم: Meta مابتتقراش 35 يوم تاني، كامبينات حسابات البيع بس
+  e.requests.length = 0;
+  c.msgUpdateNow();
+  assert.ok(!e.requests.some(u => /\/insights\?/.test(u)), 'السريع قرا آخر 3 أيام، والـ 35 يوم اتقروا النهارده');
+  assert.ok(e.requests.some(u => /act_508335131173392\/campaigns/.test(u)));
+  assert.equal(count.readFlow_, 2, 'الباقي مابيقراش الأوردرات تاني');
+});
+
+test('المواعيد (1.3.0): السريع لما يلاقي الباقي شغال بيجرّب تاني بعد 3 دقايق، والباقي بيسيبه يعدّي الأول', () => {
+  const e = run(base()), c = e.c;
+  let locked = true;
+  c.LockService.getScriptLock = () => ({ tryLock: () => !locked, releaseLock: () => {} });
+  e.doc.MSG_FAST_AT = '0';
+  c.msgHourly();
+  assert.ok(e.triggers.some(t => t.getHandlerFunction() === 'msgFastRetry'));
+  assert.ok(e.doc.MSG_FAST_PENDING);
+  c.msgRestBegin_();
+  locked = false;
+  c.msgRestStep();
+  assert.equal(JSON.parse(e.doc.MSG_REST_RUN).i, 0, 'الباقي استنى');
+  c.msgFastRetry();
+  assert.ok(Date.now() - Number(e.doc.MSG_FAST_AT) < 60000, 'السريع اشتغل');
+  assert.equal(e.doc.MSG_FAST_PENDING, undefined);
+  assert.ok(!e.triggers.some(t => t.getHandlerFunction() === 'msgFastRetry'));
 });
