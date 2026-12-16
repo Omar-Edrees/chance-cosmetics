@@ -99,7 +99,7 @@ function mergeRaw_(sheetName, headers, fresh, since, until, accountKeys, keyCols
  * fresh (the 15-minute update): when the 5-minute run read today's Meta and TikTok less than ADS_FRESH_MS ago, those rows
  * are the ones it just wrote, so only the catalog split is read (1.121.0: Google's daily limit of calls).
  */
-const ADS_FRESH = { KEY: 'ADS_TODAY_AT', MS: 4 * 60000 };
+const ADS_FRESH = { KEY: 'ADS_TODAY_AT', MS: 20 * 60000 }; // 🔄 right after the hourly quick run: only the catalog split
 function syncAds_(since, until, quick, fresh) {
   const props = PropertiesService.getDocumentProperties(), today = todayKey_(), isToday = since === today && until === today;
   const skip = !!fresh && isToday && Date.now() - Number(props.getProperty(ADS_FRESH.KEY) || 0) < ADS_FRESH.MS, none = { ads: [], acc: [], accounts: [], links: {} };

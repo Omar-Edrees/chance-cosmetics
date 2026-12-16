@@ -1,4 +1,6 @@
 /*
+ * Since 1.122.0 the hourly quick run (47_schedule.gs) draws Today, and 🔄 leaves Today's top as it drew it (KEEP_MS). The
+ * 5-minute run below stays for its pieces (writeTodayTop_, the waits); its trigger is gone.
  * Today's top every 5 minutes (since 1.109.0): the cards (Ad spend (Meta) and Shopify's numbers) and the accounts table
  * under them (every ad account, the totals, GRAND TOTAL). The rest of Today and every other tab stay on the 15-minute
  * update (liveTick) as before.
@@ -18,7 +20,7 @@
  */
 const TODAY_FAST = {
   AT_KEY: 'TODAY_TOP_AT', SHAPE_KEY: 'TODAY_TOP_SHAPE', FAST_KEY: 'LIVE_FAST',
-  EVERY: 5, FRESH_MS: 3 * 60000, OFF_MS: 14 * 60000, KEEP_MS: 25 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
+  EVERY: 5, FRESH_MS: 3 * 60000, OFF_MS: 14 * 60000, KEEP_MS: 70 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
 };
 
 /* The time a running update started (LIVE_AT), or 0 when none is running (or it died more than BUSY_MS ago). */
@@ -50,8 +52,9 @@ function todayFastOff_(now) {
 /* The numbers on Today's top were read now (the run's start): the 15-minute update, ⚡ and this run set it. */
 function todayTopRead_(at) { PropertiesService.getDocumentProperties().setProperty(TODAY_FAST.AT_KEY, String(at || Date.now())); }
 
-/* Trigger, every 5 minutes: Today's cards and accounts table. */
-function todayTick() {
+/* Was the 5-minute trigger of Today's cards and accounts table; the quick run does this now (47_schedule.gs). */
+function todayTick(e) {
+  if (oldTrigger_(e)) return;
   const T = TODAY_FAST, props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (props.getProperty('TRIGGERS_PAUSED')) return;
   // Off hours: every 15 minutes (OFF_MS) instead of 5 (said in Health).

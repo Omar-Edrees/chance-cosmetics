@@ -5,7 +5,7 @@
  *  - Products tab auto-filled from the Flow stock sheet (title + handle + price) only while the app has no stock.
  *  - "توب 100": best sellers, highest ROAS, most stock, selling without ads and dead stock (22_top.gs).
  *  - "المحافظات": orders, cancellation, delivery and return by governorate (25_governorates.gs).
- *  - Today: what's left in each Meta ad account, read every 15 minutes (26_balances.gs).
+ *  - Today: what's left in each Meta ad account, read by the quick run every hour (26_balances.gs).
  *  - "Shopify": Shopify's own Analytics numbers and what their changes mean (30_shopify_tab.gs).
  *  - "Meta Campaigns": every campaign → its ad sets → its ads, judged on Shopify ROAS (34_meta_camps.gs).
  *  - Running ✅ = the product has at least one ACTIVE Meta ad now (or TikTok spend today/yesterday).
@@ -62,7 +62,7 @@ function refreshProductsNow() {
  * menu: [label, functionName]. */
 /* EXT.views by name, in the same order (the LIVE status lists the ones an update left for the next one). */
 const VIEW_NAMES = ['توب 100', 'Shopify', 'Meta Campaigns', 'Actions و Analysis'];
-/* Drawn by a run of their own every few minutes (analysisTick), not by the 15-minute update (1.112.0). */
+/* Not drawn by liveTick: Meta Campaigns by the quick run, Actions & Analysis by 🔄 (47_schedule.gs). */
 const OWN_RUN_VIEWS = ['Meta Campaigns', 'Actions و Analysis'];
 const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
@@ -71,11 +71,28 @@ const EXT = {
   // Each with its tier of Google's daily calls (46_net_guard.gs): 1 = the numbers quick decisions are taken on (an order's
   // status and where it came from, Today's numbers per account, which campaigns run), 2 = the rest, 3 = extras that wait
   // first when the day's calls run low.
-  live: [() => settingsAddMissing_(), () => netTier_(1, () => syncShopifyStatus_()), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(),
-    () => netTier_(1, () => fillOrderJourney_()), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => netTier_(3, () => syncShopifyCollections_()),
-    () => netTier_(3, () => refreshAccountNames_()), () => netTier_(3, () => discoverAccounts_()), () => chanceLive_(), () => netTier_(1, () => refreshTodayFunnel_()),
-    () => refreshFunnel_(false), () => netTier_(3, () => refreshShopTab_(false)), () => refreshShopNet_(), () => netTier_(3, () => refreshTaskMeta_()),
-    () => netTier_(3, () => refreshChecklist_(false)), () => syncBeRoasCell_()],
+  // {name (🔄's part, Health), fn, fast: the quick run reads it too, so 🔄 doesn't (47_schedule.gs)}.
+  live: [
+    { name: 'الإعدادات', fn: () => settingsAddMissing_() },
+    { name: 'حالة الأوردرات', fn: () => netTier_(1, () => syncShopifyStatus_()) },
+    { name: 'الجروس سيلز', fn: () => fillGrossSales_() },
+    { name: 'ألوان الأوردرات', fn: () => fillOrderVariants_() },
+    { name: 'باندلز الأوردرات', fn: () => fillOrderBundles_() },
+    { name: 'مصدر الأوردرات', fn: () => netTier_(1, () => fillOrderJourney_()) },
+    { name: 'مطابقة الأوردرات', fn: () => checkShopifyOrders_() },
+    { name: 'الستوك', fn: () => syncShopifyStock_(false) },
+    { name: 'الكوليكشنز', fn: () => netTier_(3, () => syncShopifyCollections_()) },
+    { name: 'أسامي الحسابات', fn: () => netTier_(3, () => refreshAccountNames_()) },
+    { name: 'حسابات جديدة', fn: () => netTier_(3, () => discoverAccounts_()) },
+    { name: 'المنتجات والتكلفة', fn: () => chanceLive_() },
+    { name: 'فانل النهارده', fn: () => netTier_(1, () => refreshTodayFunnel_()), fast: true },
+    { name: 'Daily Account Funnel', fn: () => refreshFunnel_(false) },
+    { name: 'تاب Shopify (قراية)', fn: () => netTier_(3, () => refreshShopTab_(false)) },
+    { name: 'NET SALES', fn: () => refreshShopNet_(), fast: true },
+    { name: 'التاسكات', fn: () => netTier_(3, () => refreshTaskMeta_()) },
+    { name: 'الشيك ليست', fn: () => netTier_(3, () => refreshChecklist_(false)) },
+    { name: 'رؤاس التعادل', fn: () => syncBeRoasCell_() }
+  ],
   today: [() => netTier_(1, () => refreshTodayFunnel_()), () => refreshBalances_(), () => netTier_(1, () => refreshShopCards_()), () => refreshShopNet_()],
   menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]

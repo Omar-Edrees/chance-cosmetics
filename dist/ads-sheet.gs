@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.121.1',
+  VERSION: '1.122.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -758,7 +758,7 @@ function mergeRaw_(sheetName, headers, fresh, since, until, accountKeys, keyCols
  * fresh (the 15-minute update): when the 5-minute run read today's Meta and TikTok less than ADS_FRESH_MS ago, those rows
  * are the ones it just wrote, so only the catalog split is read (1.121.0: Google's daily limit of calls).
  */
-const ADS_FRESH = { KEY: 'ADS_TODAY_AT', MS: 4 * 60000 };
+const ADS_FRESH = { KEY: 'ADS_TODAY_AT', MS: 20 * 60000 }; // 🔄 right after the hourly quick run: only the catalog split
 function syncAds_(since, until, quick, fresh) {
   const props = PropertiesService.getDocumentProperties(), today = todayKey_(), isToday = since === today && until === today;
   const skip = !!fresh && isToday && Date.now() - Number(props.getProperty(ADS_FRESH.KEY) || 0) < ADS_FRESH.MS, none = { ads: [], acc: [], accounts: [], links: {} };
@@ -1661,22 +1661,22 @@ function writeHealth_() {
   if (o) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, todayKey_().slice(0, 8) + '01').filter(r => asKey_(r[2]) >= todayKey_().slice(0, 8) + '01')
     .forEach(r => { if (r[3] === APP.UNKNOWN_PLATFORM) unk.p++; if (r[5] === APP.UNKNOWN_PRODUCT) unk.pr++; });
   const rows = [['نسخة الكود', APP.VERSION], ['طلبات النت (حد جوجل في اليوم)', netHealthCalls_()], ['التحديثات النهارده (الوقت والطلبات)', netHealthRuns_()],
-    ['آخر مرة طلبات النت وقفت', getStatus_('NET')], ['صرف النهارده لما الطلبات وقفت', getStatus_('LIVE_META')], ['مصدر الأوردرات', cfgStr_('orders.method') === 'pixel' ? '⚠️ مشتريات البيكسل' : appOrdersReady_() ? 'أبليكيشن شوبيفاي ✓' : cfgStr_('orders.method')], ['أول سحب', getStatus_('BACKFILL')], ['آخر مزامنة كاملة', getStatus_('FULL')], ['آخر تحديث خلال اليوم', getStatus_('LIVE')], ['آخر تحديث سريع ⚡', getStatus_('QUICK')], ['كروت Today وجدول الحسابات (كل 5 دقايق)', getStatus_('TODAY_FAST')],
+    ['آخر مرة طلبات النت وقفت', getStatus_('NET')], ['صرف النهارده لما الطلبات وقفت', getStatus_('LIVE_META')], ['مصدر الأوردرات', cfgStr_('orders.method') === 'pixel' ? '⚠️ مشتريات البيكسل' : appOrdersReady_() ? 'أبليكيشن شوبيفاي ✓' : cfgStr_('orders.method')], ['أول سحب', getStatus_('BACKFILL')], ['آخر مزامنة كاملة', getStatus_('FULL')], ['التحديث السريع ⚡ (كل ساعة)', getStatus_('FAST')], ['تحديث الباقي 🔄 (كل 3 ساعات، على أجزاء)', getStatus_('REST')],
     ['الأوردرات', getStatus_('ORDERS')], ['أوردرات من غير تاريخ مفهوم', getStatus_('ORDERS_NODATE')], ['ربط الإعلانات', getStatus_('ADMAP')],
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['تاب Meta Campaigns و Actions (كل 10 دقايق)', getStatus_('MC_TICK')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   const sh2 = ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']);
   writeRows_(sh2, rows, 2, []);
   sh2.getRange(2, 2, 4, 1).setWrap(true).setVerticalAlignment('top'); // the calls and the runs: one thing a line
 }
 
-/* Intraday snapshots at intraday.hours (first 20 minutes after each hour). Taken by writeToday_ so the slot shows at once. */
+/* Intraday snapshots at intraday.hours (the first update in the hour after each). Taken by writeToday_ so the slot shows at once. */
 function takeIntraday_() {
-  const now = new Date(), h = Number(Utilities.formatDate(now, tz_(), 'H')), m = Number(Utilities.formatDate(now, tz_(), 'm'));
+  const now = new Date(), h = Number(Utilities.formatDate(now, tz_(), 'H'));
   const hours = cfgList_('intraday.hours').map(Number);
-  if (m > 30 || hours.indexOf(h) < 0) return false; // the first update in the half hour after the slot
+  if (hours.indexOf(h) < 0) return false; // the first update in the hour after the slot (the quick run is hourly)
   const day = h === 0 ? shiftKey_(todayKey_(), -1) : todayKey_(), slot = (h === 0 ? 24 : h) + ':00', key = day + '|' + slot;
   const props = PropertiesService.getDocumentProperties();
   if (props.getProperty('INTRA_LAST') === key) return false;
@@ -1922,20 +1922,25 @@ function catchUpGap_() {
   startBackfill_(since, yest);
   return true;
 }
-/* The live and daily triggers exist (unless paused from the menu). */
+/*
+ * The hourly and the nightly triggers exist (unless paused from the menu), and the old 5-, 10- and 15-minute ones are gone
+ * (1.122.0, 47_schedule.gs).
+ */
 function ensureTriggers_() {
   if (PropertiesService.getDocumentProperties().getProperty('TRIGGERS_PAUSED')) return;
+  ScriptApp.getProjectTriggers().filter(t => OLD_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   const have = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
   try { ensureCardEditTrigger_(have); } catch (e) { console.error('edit trigger: ' + errText_(e)); }
   try { ensureMcToggleTrigger_(have); } catch (e) { console.error('toggle trigger: ' + errText_(e)); }
   try { ensureTodayPickTrigger_(have); } catch (e) { console.error('today pick trigger: ' + errText_(e)); }
-  if (have.indexOf('analysisTick') < 0) ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
-  if (have.indexOf('todayTick') < 0) ScriptApp.newTrigger('todayTick').timeBased().everyMinutes(TODAY_FAST.EVERY).create();
-  if (have.indexOf('liveTick') >= 0 && have.indexOf('dailySync') >= 0) return;
-  let every = cfgNum_('sync.live_minutes') || 15;
-  every = [1, 5, 10, 15, 30].filter(v => v <= every).pop() || 15;
-  if (have.indexOf('liveTick') < 0) ScriptApp.newTrigger('liveTick').timeBased().everyMinutes(every).create();
+  if (have.indexOf('fastTick') < 0) ScriptApp.newTrigger('fastTick').timeBased().everyHours(FAST.EVERY_H).create();
   if (have.indexOf('dailySync') < 0) ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
+}
+/* An old trigger (5, 10 or 15 minutes) fired: it's replaced by the hourly one, nothing else runs. */
+function oldTrigger_(e) {
+  if (!(e && typeof e === 'object')) return false;
+  try { ensureTriggers_(); } catch (err) { console.error('triggers: ' + errText_(err)); }
+  return true;
 }
 function backfillStep() {
   netRunStart_('backfill');
@@ -2011,13 +2016,14 @@ function backfillStep_() {
   } catch (e) { setStatus_('BACKFILL', '✗ ' + errText_(e) + ' — هيحاول تاني بعد دقيقة'); }
 }
 /*
- * Every 15 minutes, and from the 🔄 button (manual = true; a trigger passes an event object instead). In the order of what
- * matters most (1.112.0): new orders and today's Meta spend, then the light extras only while the run has time for Today
- * after them (the ones left go first next time), then Daily Log and Today, then Health, Closing and the other tabs while it
- * still has time. Meta Campaigns and Actions & Analysis have their own run (analysisTick).
- * A trigger run skips itself while another run is still going (LIVE_AT). The button waits for the tabs instead of giving up.
+ * Everything but Meta Campaigns and Actions in one run (was every 15 minutes and 🔄 until 1.122.0; now the hourly ⚡ run and
+ * 🔄's parts do this, 47_schedule.gs). In the order of what matters most: new orders and today's Meta spend, then the light
+ * extras only while the run has time for Today after them, then Daily Log and Today, then Health, Closing and the other tabs
+ * while it still has time. manual = true waits for the tabs instead of giving up; no argument skips while another run goes.
+ * Its old 15-minute trigger (an event object) only gets replaced by the hourly one.
  */
 function liveTick(manual) {
+  if (oldTrigger_(manual)) return;
   manual = manual === true;
   const run = startRun_(manual);
   if (!run) return;
@@ -2044,7 +2050,7 @@ function liveTick(manual) {
  * A trigger run skips itself while another update runs, but waits for a 5-minute Today run (fast: this is one, LIVE_FAST;
  * 45_today_fast.gs), which is short.
  */
-function startRun_(manual, fast) {
+function startRun_(manual, fast, name) {
   const props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (!manual && liveBusy_(props) && (fast || !liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props))) return null;
   const start = Date.now();
@@ -2052,7 +2058,7 @@ function startRun_(manual, fast) {
   if (fast) props.setProperty(TODAY_FAST.FAST_KEY, String(start));
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
   resetCaches_();
-  netRunStart_(fast ? 'today' : manual ? 'menu' : 'live');
+  netRunStart_(manual ? 'menu' : name || (fast ? 'today' : 'live')); // a button's calls go whatever the count (46_net_guard.gs)
   return { start: start, took: [], props: props };
 }
 function step_(run, label, fn) {
@@ -2076,65 +2082,55 @@ function runLiveExt_(reserve) {
   for (let k = 0; k < n; k++) {
     const i = (first + k) % n;
     if (reserve && !timeFor_(reserve)) { props.setProperty('LIVE_EXT_NEXT', String(i)); return n - k; }
-    try { EXT.live[i](); } catch (e) { console.error('ext live: ' + errText_(e)); }
+    try { EXT.live[i].fn(); } catch (e) { console.error('ext live: ' + errText_(e)); }
   }
   if (reserve) props.deleteProperty('LIVE_EXT_NEXT');
   return 0;
 }
 
-/* 🔄 Full update now: everything the 15-minute update does. */
+/*
+ * 🔄 The rest now (47_schedule.gs): every part the quick run doesn't do, from the first. What this run has no time for goes on
+ * by itself a minute later, part after part (restStep).
+ */
 function refreshNow() {
   try {
-    liveTick(true);
-    const live = getStatus_('LIVE'), bf = PropertiesService.getDocumentProperties().getProperty('BACKFILL');
-    const head = /✗/.test(live) ? 'التحديث ماكملش:\n'
-      : /اتأجل/.test(live) ? 'الأرقام اتسحبت، بس في تحديث تلقائي شغال في نفس اللحظة وهو اللي بيكتب التابات. Today هيتحدث خلال دقيقة أو اتنين.\n'
-      : 'اتحدث كل حاجة ✅\n';
-    alert_(head + live +
+    dropTriggers_('restStep');
+    restBegin_();
+    const r = restRun_(true), bf = PropertiesService.getDocumentProperties().getProperty('BACKFILL');
+    alert_((r.finished ? 'اتحدث الباقي كله ✅\n' : 'اتحدث جزء ✅، والباقي بيكمل لوحده في الخلفية خلال دقايق (تابعه في ' + APP.T.HEALTH + '):\n' + r.left.join('\n') + '\n\n') +
+      'اللي اتحدث دلوقتي:\n' + r.done.join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
       '\n\nمطابقة الصرف مع Meta: ' + getStatus_('SPEND_CHECK') +
-      (bf ? '\n\nسحب صرف شغال في الخلفية (' + getStatus_('BACKFILL') + '). لما يخلص، Closing والأرشيف و Actual ROAS بيتحدثوا لوحدهم في التحديث اللي بعده (كل 15 دقيقة)، مش لازم تدوس تاني.' : ''));
+      (bf ? '\n\nسحب صرف شغال في الخلفية (' + getStatus_('BACKFILL') + '). لما يخلص، Closing والأرشيف و Actual ROAS بيتحدثوا لوحدهم في التحديث اللي بعده.' : ''));
     ss_().setActiveSheet(tab_(APP.T.TODAY));
   } catch (e) { alert_('التحديث ماكملش:\n' + errText_(e)); }
 }
 
 /*
- * ⚡ Fast update of the Today tab only: today's new orders and spend (Daily Log, last 3 days), and what else Today shows
- * (EXT.today: benchmark, balances). No catalog split, running ads or other tabs (the 15-minute update brings those).
+ * ⚡ The quick update (47_schedule.gs): Shopify's cards, the accounts table, the balances, today's funnel and Meta Campaigns.
+ * The same run goes by itself every hour.
  */
 function quickRefresh() {
-  const run = startRun_(true);
   try {
-    step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
-    step_(run, 'صرف', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(todayKey_(), todayKey_(), true))));
-    step_(run, 'البنشمارك والرصيد', () => EXT.today.forEach(f => { try { f(); } catch (e) { console.error('ext today: ' + errText_(e)); } }));
-    step_(run, 'Today', () => withLock_(() => rebuildViews_({ quick: true }), 120000));
-    todayTopRead_(run.start);
-    const secs = Math.round((Date.now() - run.start) / 1000);
-    setStatus_('QUICK', '✓ ' + secs + 'ث — ' + run.took.join('، '));
-    alert_('اتحدث تاب Today ✅ في ' + secs + ' ثانية\n' + run.took.join('، ') +
-      '\n\nباقي التابات وتقسيم الكتالوج والإعلانات الشغالة بيتحدثوا لوحدهم كل 15 دقيقة.');
+    const r = fastRun_(true);
+    alert_((r.skipped ? 'الأرقام اتقرت واتحفظت، بس في تحديث تاني بيكتب التابات دلوقتي، فـ Today و ' + MC.TAB + ' هيترسموا في التحديث الجاي.\n'
+      : 'اتحدث في ' + r.secs + ' ثانية ✅\n') + r.took.split('، ').join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
+      '\n\nكروت شوبيفاي، وجدول الأكاونتات، والرصيد، وفانل النهارده، و ' + MC.TAB + '. والباقي من زرار 🔄، أو لوحده كل 3 ساعات.');
     ss_().setActiveSheet(tab_(APP.T.TODAY));
-  } catch (e) {
-    setStatus_('QUICK', '✗ ' + errText_(e));
-    alert_('التحديث السريع ماكملش:\n' + errText_(e));
-  } finally { endRun_(run); }
+  } catch (e) { alert_('التحديث السريع ماكملش:\n' + errText_(e)); }
 }
 
 function installTriggers() {
-  const names = ['liveTick', 'dailySync', 'analysisTick', 'todayTick'];
-  ScriptApp.getProjectTriggers().filter(t => names.indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
-  ScriptApp.newTrigger('todayTick').timeBased().everyMinutes(TODAY_FAST.EVERY).create();
-  let every = cfgNum_('sync.live_minutes') || 15;
-  every = [1, 5, 10, 15, 30].filter(v => v <= every).pop() || 15;
-  ScriptApp.newTrigger('liveTick').timeBased().everyMinutes(every).create();
-  ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
+  ScriptApp.getProjectTriggers().filter(t => RUN_TRIGGERS.concat(OLD_TRIGGERS).indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   PropertiesService.getDocumentProperties().deleteProperty('TRIGGERS_PAUSED');
-  alert_('التحديث التلقائي شغال ✅\nكل ' + every + ' دقيقة خلال اليوم، وكروت Today وجدول الحسابات كل ' + TODAY_FAST.EVERY + ' دقايق، ومزامنة كاملة الساعة 12:30 بالليل.');
+  ScriptApp.newTrigger('fastTick').timeBased().everyHours(FAST.EVERY_H).create();
+  ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
+  PropertiesService.getDocumentProperties().deleteProperty(REST.KEY);
+  alert_('التحديث التلقائي شغال ✅\nالتحديث السريع ⚡ كل ساعة، والباقي 🔄 كل 3 ساعات على أجزاء، ومزامنة كاملة الساعة 12:30 بالليل.');
 }
 function pauseTriggers() {
-  ScriptApp.getProjectTriggers().filter(t => ['liveTick', 'dailySync', 'analysisTick', 'todayTick'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => RUN_TRIGGERS.concat(OLD_TRIGGERS).indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   PropertiesService.getDocumentProperties().setProperty('TRIGGERS_PAUSED', nowText_());
+  PropertiesService.getDocumentProperties().deleteProperty(REST.KEY);
   alert_('التحديث التلقائي اتوقف ⏸');
 }
 
@@ -2142,8 +2138,8 @@ function onOpen() {
   const ui = SpreadsheetApp.getUi();
   const menu = ui.createMenu('Ads Sheet');
   menu
-    .addItem('⚡ تحديث سريع (Today بس)', 'quickRefresh')
-    .addItem('🔄 تحديث كامل', 'refreshNow')
+    .addItem('⚡ تحديث سريع (Today و Meta Campaigns)', 'quickRefresh')
+    .addItem('🔄 تحديث الباقي', 'refreshNow')
     .addItem('🔗 تحديث ربط الإعلانات بالمنتجات', 'refreshAdMapNow');
   EXT.menu.forEach(m => menu.addItem(m[0], m[1]));
   menu.addSeparator()
@@ -7249,7 +7245,8 @@ function todayCampaignWarning_(g, r) {
  * hidden tab "Meta Campaigns Raw". Budgets every update (the ads' own statuses every half hour). Running = has an ACTIVE ad now (11_active_ads.gs).
  */
 const MC = {
-  TAB: 'Meta Campaigns', RAW: 'Meta Campaigns Raw', EVERY_MS: 3 * 3600000, FRESH_MS: 30 * 60000, AT_KEY: 'MCAMP_AT', DAY_KEY: 'MCAMP_DAY',
+  TAB: 'Meta Campaigns', RAW: 'Meta Campaigns Raw', EVERY_MS: 12 * 3600000, // the windows are past days: when the day changes, and once more
+  FRESH_MS: 30 * 60000, AT_KEY: 'MCAMP_AT', DAY_KEY: 'MCAMP_DAY',
   BUDGETS: 'MCAMP_BUDGETS', GROUPS: 'MCAMP_GROUPS', ACTIVE_ADS: 'ACTIVE_AD_IDS',
   DRAWN_KEY: 'MCAMP_DRAWN_AT', TICK_MIN: 9, // its own run (analysisTick, every 5 minutes): read and drawn every 10 minutes
   DAYS: 7, MAX_DAYS: 14, // the decision's days (rules.decision_days): the window '3' (its key stays 3, whatever the days)
@@ -10461,7 +10458,8 @@ function writeAnalysisTab_() {
  * doesn't do either (it ran out of time before them), so this run doesn't wait for it: Meta is read outside the lock, and the
  * tabs are drawn inside it (waiting up to 2 minutes for an update writing its tabs).
  */
-function analysisTick() {
+function analysisTick(e) {
+  if (oldTrigger_(e)) return; // its 5-minute trigger is gone (1.122.0): the quick run draws Meta Campaigns, 🔄 Actions
   const props = PropertiesService.getDocumentProperties(), start = Date.now();
   const due = (key, min) => Date.now() - Number(props.getProperty(key) || 0) >= min * 60000;
   const mcDue = () => due(MC.DRAWN_KEY, MC.TICK_MIN), anaDue = () => due(ANA.AT_KEY, ANA.STALE_MIN);
@@ -12678,6 +12676,8 @@ function todayChecklist_(g, r) {
 
 /* ======== 45_today_fast.gs ======== */
 /*
+ * Since 1.122.0 the hourly quick run (47_schedule.gs) draws Today, and 🔄 leaves Today's top as it drew it (KEEP_MS). The
+ * 5-minute run below stays for its pieces (writeTodayTop_, the waits); its trigger is gone.
  * Today's top every 5 minutes (since 1.109.0): the cards (Ad spend (Meta) and Shopify's numbers) and the accounts table
  * under them (every ad account, the totals, GRAND TOTAL). The rest of Today and every other tab stay on the 15-minute
  * update (liveTick) as before.
@@ -12697,7 +12697,7 @@ function todayChecklist_(g, r) {
  */
 const TODAY_FAST = {
   AT_KEY: 'TODAY_TOP_AT', SHAPE_KEY: 'TODAY_TOP_SHAPE', FAST_KEY: 'LIVE_FAST',
-  EVERY: 5, FRESH_MS: 3 * 60000, OFF_MS: 14 * 60000, KEEP_MS: 25 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
+  EVERY: 5, FRESH_MS: 3 * 60000, OFF_MS: 14 * 60000, KEEP_MS: 70 * 60000, BUSY_MS: 6 * 60000, WAIT_STEPS: 9, STEP_MS: 10000, LOCK_MS: 120000
 };
 
 /* The time a running update started (LIVE_AT), or 0 when none is running (or it died more than BUSY_MS ago). */
@@ -12729,8 +12729,9 @@ function todayFastOff_(now) {
 /* The numbers on Today's top were read now (the run's start): the 15-minute update, ⚡ and this run set it. */
 function todayTopRead_(at) { PropertiesService.getDocumentProperties().setProperty(TODAY_FAST.AT_KEY, String(at || Date.now())); }
 
-/* Trigger, every 5 minutes: Today's cards and accounts table. */
-function todayTick() {
+/* Was the 5-minute trigger of Today's cards and accounts table; the quick run does this now (47_schedule.gs). */
+function todayTick(e) {
+  if (oldTrigger_(e)) return;
   const T = TODAY_FAST, props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (props.getProperty('TRIGGERS_PAUSED')) return;
   // Off hours: every 15 minutes (OFF_MS) instead of 5 (said in Health).
@@ -12830,7 +12831,9 @@ function writeTodayTop_() {
 const NET = {
   LOG: 'NET_LOG', OUT: 'NET_OUT', OK_AT: 'NET_OK_AT', RUNS: 'NET_RUNS', OPEN: 'NET_OPEN_', PAUSE_MS: 60 * 60000, FLUSH_EVERY: 25,
   LIMIT: 20000, SHARE: { 2: 0.85, 3: 0.6 }, // tier 1 has no share: it stops only when Google itself says no
-  RUN_NAMES: { live: 'كل 15 دقيقة', today: 'كروت Today (كل 5 دقايق)', analysis: 'Meta Campaigns و Actions', daily: 'المزامنة الليلية', backfill: 'السحب', menu: 'زرار من المنيو' }
+  RUN_NAMES: { fast: 'السريع ⚡ (كل ساعة)', rest: 'الباقي 🔄 (كل 3 ساعات)', daily: 'المزامنة الليلية', backfill: 'السحب', menu: 'زرار من المنيو',
+    live: 'كل 15 دقيقة (قديم)', today: 'كروت Today (قديم)', analysis: 'Meta Campaigns و Actions (قديم)' },
+  TRIGGER_MIN: 90 // Google's minutes of triggers a day (a Workspace account: 360)
 };
 let NET_RUN_ = 'menu', NET_TIER_ = 2, NET_N_ = {}, NET_UNSAVED_ = 0, NET_STATE_ = null, NET_RUN_AT_ = 0, NET_RUN_CALLS_ = 0;
 
@@ -12861,7 +12864,7 @@ function netRunSave_(name, secs, at) {
   try { all = JSON.parse(props.getProperty(NET.RUNS) || '{}'); } catch (e) { all = {}; }
   const x = all[name] && all[name].day === today ? all[name] : { day: today, last: 0, max: 0, calls: 0, n: 0, cut: 0 };
   if (secs === null) x.cut++;
-  else { x.last = Math.round(secs); x.max = Math.max(x.max, x.last); x.calls = NET_RUN_CALLS_; x.n++; x.at = Utilities.formatDate(new Date(at), tz_(), 'HH:mm'); }
+  else { x.last = Math.round(secs); x.max = Math.max(x.max, x.last); x.calls = NET_RUN_CALLS_; x.n++; x.at = Utilities.formatDate(new Date(at), tz_(), 'HH:mm'); x.secs = (x.secs || 0) + x.last; }
   all[name] = x;
   props.setProperty(NET.RUNS, JSON.stringify(all));
 }
@@ -13019,6 +13022,9 @@ function netHealthRuns_() {
     return NET.RUN_NAMES[k] + ': آخر مرة ' + (x.at || '') + ' خدت ' + x.last + 'ث و ' + x.calls + ' طلب، أطول مرة ' + x.max + 'ث، اشتغل ' + x.n + ' مرة' +
       (x.cut ? '، ⚠️ اتقطع ' + x.cut + ' مرة (6 دقايق)' : '');
   });
+  // The triggers' time today (a button's run isn't a trigger's): Google stops them all for the day at NET.TRIGGER_MIN.
+  const mins = Object.keys(all).filter(k => k !== 'menu' && all[k].day === today).reduce((t, k) => t + (all[k].secs || 0), 0) / 60;
+  if (lines.length) lines.push('وقت التحديثات التلقائية النهارده: ' + Math.round(mins) + ' دقيقة من ' + NET.TRIGGER_MIN + ' (حد جوجل في اليوم)');
   return lines.length ? lines.join('\n') : 'لسه مفيش النهارده';
 }
 /* An error because the calls stopped or waited (netCheck_, or Google's own), even wrapped in another message. */
@@ -13044,6 +13050,220 @@ function netStaleNote_() {
   return '⚠️ الأرقام لحد ' + (at ? Utilities.formatDate(new Date(at), tz_(), 'HH:mm') : 'آخر تحديث') + ': حد جوجل للطلبات خلص، بيرجع لوحده';
 }
 
+/* ======== 47_schedule.gs ======== */
+/*
+ * When the sheet updates (1.122.0): two runs only, so Google's daily limits (20,000 calls, 90 minutes of triggers) last.
+ *
+ * ⚡ The quick update (fastRun_): the numbers decisions are taken on, all of them in one short run. Every hour by itself
+ *   (fastTick) and from the ⚡ button:
+ *   the new orders, today's spend (Meta and TikTok), Shopify's cards (and NET SALES), today's funnel per account, the
+ *   accounts' balances, which ads run now and Meta Campaigns (its B2 period, budgets and statuses; the 7- and 14-day
+ *   windows are past days: read when the day changes and once more 12 hours later, MC.EVERY_MS), then Today (cards,
+ *   accounts table, balances, funnel) and the Meta Campaigns tab are drawn.
+ * 🔄 The rest (REST.STAGES): every other read and tab, every 3 hours (started by the hourly run when due, right after it)
+ *   and from the 🔄 button. In parts, so no run reaches Google's 6 minutes: each run starts the next part only while it
+ *   has time for it (each part's last time is kept, REST.DUR_KEY), so the heavy parts (Actions & Analysis, the products'
+ *   tabs) end up in a run of their own and the light ones together; what's left goes on a minute later (a one-time trigger,
+ *   restStep), until all are done.
+ * Nothing else runs on a clock but the nightly sync (dailySync, 12:30 AM) and a first pull (backfillStep).
+ * The old 5-, 10- and 15-minute triggers (todayTick, analysisTick, liveTick) are removed the first time one of them fires
+ * after this code is pasted (ensureTriggers_).
+ */
+const REST = {
+  KEY: 'REST_RUN', AT_KEY: 'REST_AT', DUR_KEY: 'REST_DUR', FLAGS_KEY: 'REST_FLAGS', FAST_WAIT: 'FAST_PENDING',
+  EVERY_MS: 3 * 3600000, EARLY_MS: 10 * 60000, // the hourly run that's 10 minutes early for the 3 hours still starts it
+  NEXT_MS: 60000, RETRY_MS: 2 * 60000, STALE_MS: 20 * 60000, MAX_TRIES: 3, GUESS_S: 60
+};
+const FAST = { EVERY_H: 1, FRESH_MS: 20 * 60000, RETRY_MS: 3 * 60000 };
+/* The clock triggers of the runs (installTriggers, pauseTriggers, ensureTriggers_). */
+const RUN_TRIGGERS = ['fastTick', 'fastRetry', 'restStep', 'dailySync'];
+const OLD_TRIGGERS = ['liveTick', 'todayTick', 'analysisTick'];
+
+/* A one-time trigger for fn in ms, instead of any left for it. */
+function runLater_(fn, ms) {
+  dropTriggers_(fn);
+  ScriptApp.newTrigger(fn).timeBased().after(ms).create();
+}
+function dropTriggers_(fn) {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === fn).forEach(t => ScriptApp.deleteTrigger(t));
+}
+
+/*
+ * ⚡ The quick run. manual: the button (waits for a run that's writing; its calls go whatever the count). Returns
+ * {secs, took, skipped (another run was writing the tabs: the numbers were read and saved, the next run draws them)}, or
+ * null when a run was going (a trigger's turn: fastTick tries again).
+ */
+function fastRun_(manual) {
+  const run = startRun_(manual, true, 'fast');
+  if (!run) return null;
+  const today = todayKey_(), bad = [];
+  // A read that fails doesn't stop the others or the drawing: the tab shows what was read last for it.
+  const read = (label, key, fn) => step_(run, label, () => {
+    try { netSoft_(key, () => netTier_(1, fn)); } catch (e) { bad.push(label + ': ' + errText_(e)); setStatus_(key, '✗ ' + errText_(e)); }
+  });
+  try {
+    if (manual) LOCK_UNTIL_ = run.start + 2 * 60000;
+    read('أوردرات', 'ORDERS', () => syncOrders_());
+    read('صرف', 'LIVE_META', () => syncAds_(today, today, true));
+    read('كروت شوبيفاي', 'TODAY_CARDS', () => { refreshShopCards_(); refreshShopNet_(); });
+    read('الفانل', 'FUNNEL_TODAY', () => refreshTodayFunnel_());
+    read('الرصيد', 'BALANCE', () => refreshBalances_());
+    read('الإعلانات الشغالة', 'ACTIVE', () => refreshActive_());
+    read('Meta Campaigns', 'MCAMP', () => refreshMetaCamps_(false));
+    const w = step_(run, 'رسم', () => tryLock_(() => {
+      rebuildDaily_(ADMAP_CHANGED_ || ORDERS_REREAD_ ? '' : today);
+      ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false;
+      writeToday_();
+      try { writeMetaCamps_(); PropertiesService.getDocumentProperties().setProperty(MC.DRAWN_KEY, String(run.start)); }
+      catch (e) { bad.push(MC.TAB + ': ' + errText_(e)); console.error('meta camps: ' + errText_(e)); }
+    }, manual ? lockWait_() : 60000));
+    if (!w.skipped) todayTopRead_(run.start);
+    const secs = Math.round((Date.now() - run.start) / 1000);
+    setStatus_('FAST', (w.skipped ? 'اتقرا بس، الرسم اتأجل (تحديث تاني بيكتب)' : '✓ ' + secs + 'ث') + ' — ' + run.took.join('، ') +
+      (bad.length ? ' — ✗ ' + bad.join(' | ') : ''));
+    return { secs: secs, took: run.took.join('، '), skipped: !!w.skipped, bad: bad };
+  } catch (e) { setStatus_('FAST', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); throw e; }
+  finally { LOCK_UNTIL_ = 0; endRun_(run); }
+}
+
+/* Trigger, every hour: the quick run, then the rest when 3 hours went by. */
+function fastTick() {
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty('TRIGGERS_PAUSED')) return;
+  try { ensureTriggers_(); } catch (e) { console.error('triggers: ' + errText_(e)); }
+  if (Date.now() - Number(props.getProperty(TODAY_FAST.AT_KEY) || 0) >= FAST.FRESH_MS) { // ⚡ pressed a few minutes ago: no need
+    if (!waitLive_(props, false)) { // a part of the rest is still going: again in a few minutes, and the rest lets it go first
+      props.setProperty(REST.FAST_WAIT, String(Date.now()));
+      runLater_('fastRetry', FAST.RETRY_MS);
+      setStatus_('FAST', '⏳ في تحديث تاني شغال، هيجرّب تاني بعد ' + Math.round(FAST.RETRY_MS / 60000) + ' دقايق');
+      return;
+    }
+    props.deleteProperty(REST.FAST_WAIT);
+    try { if (fastRun_(false) === null) { props.setProperty(REST.FAST_WAIT, String(Date.now())); runLater_('fastRetry', FAST.RETRY_MS); return; } }
+    catch (e) { console.error('fast: ' + errText_(e)); }
+  }
+  props.deleteProperty(REST.FAST_WAIT);
+  try { restKick_(); } catch (e) { console.error('rest: ' + errText_(e)); }
+}
+/* The one-time retry of an hourly run that found another run going. */
+function fastRetry() {
+  dropTriggers_('fastRetry');
+  fastTick();
+}
+
+/*
+ * The parts of 🔄, in order: {name, fn(manual) → {skipped} when it waits for the lock}. What the quick run reads isn't read
+ * again here (EXT.live items with fast: true, and Meta Campaigns).
+ */
+function restStages_() {
+  const draw = fn => manual => tryLock_(fn, manual ? lockWait_() : 60000);
+  const stages = [{ name: 'صرف النهارده والكتالوج', fn: () => netSoft_('LIVE_META', () => syncAds_(todayKey_(), todayKey_(), false, true)) }];
+  EXT.live.forEach(x => { if (!x.fast) stages.push({ name: x.name, fn: () => x.fn() }); });
+  stages.push({ name: 'Daily Log و Today', fn: draw(() => {
+    const props = PropertiesService.getDocumentProperties(), full = ADMAP_CHANGED_ || ORDERS_REREAD_ || !!props.getProperty(REST.FLAGS_KEY);
+    rebuildDaily_(full ? '' : shiftKey_(todayKey_(), -2));
+    ADMAP_CHANGED_ = false; ORDERS_REREAD_ = false; props.deleteProperty(REST.FLAGS_KEY);
+    writeToday_({ keepTop: true });
+  }) });
+  stages.push({ name: 'Closing', fn: draw(() => writeClosing_()) });
+  EXT.views.forEach((f, i) => {
+    const name = VIEW_NAMES[i] || 'تاب ' + (i + 1);
+    if (name === MC.TAB) return; // the quick run draws it
+    stages.push({ name: name, fn: draw(() => {
+      const slow = i === 0 && slowViewsDue_();
+      f(slow);
+      if (slow) PropertiesService.getDocumentProperties().setProperty('SLOW_VIEWS_AT', String(Date.now()));
+    }) });
+  });
+  stages.push({ name: 'مطابقة الصرف', fn: manual => netTier_(manual ? 2 : 3, () => runSpendCheck_(manual)) });
+  stages.push({ name: 'أيام ناقصة', fn: () => catchUpGap_() });
+  stages.push({ name: 'Health', fn: draw(() => writeHealth_()) });
+  return stages;
+}
+function restState_() {
+  try { return JSON.parse(PropertiesService.getDocumentProperties().getProperty(REST.KEY) || 'null'); } catch (e) { return null; }
+}
+function restSave_(st) { PropertiesService.getDocumentProperties().setProperty(REST.KEY, JSON.stringify(st)); }
+/* A new round of 🔄 from its first part. */
+function restBegin_() {
+  const now = Date.now(), st = { at: now, i: 0, touched: now, done: [], bad: [], tries: 0 };
+  restSave_(st);
+  PropertiesService.getDocumentProperties().setProperty(REST.AT_KEY, String(now));
+  return st;
+}
+/* From the hourly run: the rest's next part when a round is going (and its trigger got lost), or a new round when due. */
+function restKick_() {
+  const props = PropertiesService.getDocumentProperties(), st = restState_();
+  if (st) {
+    if (Date.now() - Number(st.touched || 0) >= REST.STALE_MS) runLater_('restStep', REST.NEXT_MS);
+    return;
+  }
+  if (Date.now() - Number(props.getProperty(REST.AT_KEY) || 0) < REST.EVERY_MS - REST.EARLY_MS) return;
+  restBegin_();
+  runLater_('restStep', REST.NEXT_MS);
+  setStatus_('REST', '⏳ بدأ، أول جزء بعد دقيقة');
+}
+/* Trigger (one time): the rest's next parts. */
+function restStep() {
+  dropTriggers_('restStep');
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty('TRIGGERS_PAUSED') || !restState_()) return;
+  // The hourly run is waiting for a free turn: it goes first.
+  if (Date.now() - Number(props.getProperty(REST.FAST_WAIT) || 0) < 10 * 60000) { runLater_('restStep', REST.RETRY_MS); return; }
+  restRun_(false);
+}
+/*
+ * Runs the rest's parts from where the round is, while there's time for the next one (its last time + a margin; the first
+ * part of a run always goes). Returns {done: [part secs], bad, left: parts not done yet, finished} or null (a run was going).
+ */
+function restRun_(manual) {
+  const st = restState_();
+  if (!st) return null;
+  const run = startRun_(manual, false, 'rest');
+  if (!run) { st.touched = Date.now(); restSave_(st); runLater_('restStep', REST.RETRY_MS); return null; }
+  const props = PropertiesService.getDocumentProperties(), stages = restStages_(), here = [];
+  let dur = {};
+  try { dur = JSON.parse(props.getProperty(REST.DUR_KEY) || '{}'); } catch (e) { dur = {}; }
+  try {
+    if (manual) LOCK_UNTIL_ = run.start + 2 * 60000;
+    while (st.i < stages.length) {
+      const s = stages[st.i], guess = (dur[s.name] || REST.GUESS_S) * 1300 + 20000;
+      if (here.length && !timeFor_(guess)) break;
+      // A part that started 3 times and never ended (Google stopped the run at 6 minutes): skipped this round.
+      if ((st.starts = (st.starts || 0) + 1) > REST.MAX_TRIES) {
+        st.bad.push(s.name + ': اتقطع ' + REST.MAX_TRIES + ' مرات (6 دقايق)، اتساب المرة دي');
+        st.i++; st.tries = 0; st.starts = 0; restSave_(st);
+        continue;
+      }
+      restSave_(st);
+      const t = Date.now();
+      let r = null;
+      try { r = s.fn(manual); } catch (e) { st.bad.push(s.name + ': ' + errText_(e)); console.error('rest ' + s.name + ': ' + errText_(e)); }
+      const secs = Math.round((Date.now() - t) / 1000);
+      here.push(s.name + ' ' + secs + 'ث');
+      if (r && r.skipped && ++st.tries < REST.MAX_TRIES) { st.starts--; here[here.length - 1] += ' (اتأجل)'; break; } // the lock: the same part next time
+      dur[s.name] = secs;
+      st.done.push(s.name + ' ' + secs + 'ث');
+      st.i++; st.tries = 0; st.starts = 0; st.touched = Date.now();
+      if (ADMAP_CHANGED_ || ORDERS_REREAD_) props.setProperty(REST.FLAGS_KEY, '1'); // Daily Log all again, even in a later run
+      restSave_(st);
+      if (!timeLeft_()) break;
+    }
+    props.setProperty(REST.DUR_KEY, JSON.stringify(dur));
+    const finished = st.i >= stages.length, left = stages.slice(st.i).map(s => s.name);
+    if (finished) {
+      props.deleteProperty(REST.KEY);
+      setStatus_('REST', '✓ خلص في ' + Math.round((Date.now() - st.at) / 60000) + ' دقيقة — ' + st.done.join('، ') + (st.bad.length ? ' — ✗ ' + st.bad.join(' | ') : ''));
+    } else {
+      st.touched = Date.now(); restSave_(st);
+      runLater_('restStep', REST.NEXT_MS);
+      setStatus_('REST', '⏳ ' + st.i + ' من ' + stages.length + ' — الجاي: ' + left.join('، ') + (st.bad.length ? ' — ✗ ' + st.bad.join(' | ') : ''));
+    }
+    return { done: here, bad: st.bad, left: left, finished: finished };
+  } catch (e) { setStatus_('REST', '✗ ' + errText_(e)); runLater_('restStep', REST.NEXT_MS); throw e; }
+  finally { LOCK_UNTIL_ = 0; endRun_(run); }
+}
+
 /* ======== 90_hooks.gs ======== */
 /*
  * Extension for Shopify stores:
@@ -13052,7 +13272,7 @@ function netStaleNote_() {
  *  - Products tab auto-filled from the Flow stock sheet (title + handle + price) only while the app has no stock.
  *  - "توب 100": best sellers, highest ROAS, most stock, selling without ads and dead stock (22_top.gs).
  *  - "المحافظات": orders, cancellation, delivery and return by governorate (25_governorates.gs).
- *  - Today: what's left in each Meta ad account, read every 15 minutes (26_balances.gs).
+ *  - Today: what's left in each Meta ad account, read by the quick run every hour (26_balances.gs).
  *  - "Shopify": Shopify's own Analytics numbers and what their changes mean (30_shopify_tab.gs).
  *  - "Meta Campaigns": every campaign → its ad sets → its ads, judged on Shopify ROAS (34_meta_camps.gs).
  *  - Running ✅ = the product has at least one ACTIVE Meta ad now (or TikTok spend today/yesterday).
@@ -13109,7 +13329,7 @@ function refreshProductsNow() {
  * menu: [label, functionName]. */
 /* EXT.views by name, in the same order (the LIVE status lists the ones an update left for the next one). */
 const VIEW_NAMES = ['توب 100', 'Shopify', 'Meta Campaigns', 'Actions و Analysis'];
-/* Drawn by a run of their own every few minutes (analysisTick), not by the 15-minute update (1.112.0). */
+/* Not drawn by liveTick: Meta Campaigns by the quick run, Actions & Analysis by 🔄 (47_schedule.gs). */
 const OWN_RUN_VIEWS = ['Meta Campaigns', 'Actions و Analysis'];
 const EXT = {
   views: [slow => chanceViews_(slow), () => writeShopTab_(), () => writeMetaCamps_(), () => time_('Actions & Analysis', () => writeAnalysisTab_())],
@@ -13118,11 +13338,28 @@ const EXT = {
   // Each with its tier of Google's daily calls (46_net_guard.gs): 1 = the numbers quick decisions are taken on (an order's
   // status and where it came from, Today's numbers per account, which campaigns run), 2 = the rest, 3 = extras that wait
   // first when the day's calls run low.
-  live: [() => settingsAddMissing_(), () => netTier_(1, () => syncShopifyStatus_()), () => fillGrossSales_(), () => fillOrderVariants_(), () => fillOrderBundles_(),
-    () => netTier_(1, () => fillOrderJourney_()), () => checkShopifyOrders_(), () => syncShopifyStock_(false), () => netTier_(3, () => syncShopifyCollections_()),
-    () => netTier_(3, () => refreshAccountNames_()), () => netTier_(3, () => discoverAccounts_()), () => chanceLive_(), () => netTier_(1, () => refreshTodayFunnel_()),
-    () => refreshFunnel_(false), () => netTier_(3, () => refreshShopTab_(false)), () => refreshShopNet_(), () => netTier_(3, () => refreshTaskMeta_()),
-    () => netTier_(3, () => refreshChecklist_(false)), () => syncBeRoasCell_()],
+  // {name (🔄's part, Health), fn, fast: the quick run reads it too, so 🔄 doesn't (47_schedule.gs)}.
+  live: [
+    { name: 'الإعدادات', fn: () => settingsAddMissing_() },
+    { name: 'حالة الأوردرات', fn: () => netTier_(1, () => syncShopifyStatus_()) },
+    { name: 'الجروس سيلز', fn: () => fillGrossSales_() },
+    { name: 'ألوان الأوردرات', fn: () => fillOrderVariants_() },
+    { name: 'باندلز الأوردرات', fn: () => fillOrderBundles_() },
+    { name: 'مصدر الأوردرات', fn: () => netTier_(1, () => fillOrderJourney_()) },
+    { name: 'مطابقة الأوردرات', fn: () => checkShopifyOrders_() },
+    { name: 'الستوك', fn: () => syncShopifyStock_(false) },
+    { name: 'الكوليكشنز', fn: () => netTier_(3, () => syncShopifyCollections_()) },
+    { name: 'أسامي الحسابات', fn: () => netTier_(3, () => refreshAccountNames_()) },
+    { name: 'حسابات جديدة', fn: () => netTier_(3, () => discoverAccounts_()) },
+    { name: 'المنتجات والتكلفة', fn: () => chanceLive_() },
+    { name: 'فانل النهارده', fn: () => netTier_(1, () => refreshTodayFunnel_()), fast: true },
+    { name: 'Daily Account Funnel', fn: () => refreshFunnel_(false) },
+    { name: 'تاب Shopify (قراية)', fn: () => netTier_(3, () => refreshShopTab_(false)) },
+    { name: 'NET SALES', fn: () => refreshShopNet_(), fast: true },
+    { name: 'التاسكات', fn: () => netTier_(3, () => refreshTaskMeta_()) },
+    { name: 'الشيك ليست', fn: () => netTier_(3, () => refreshChecklist_(false)) },
+    { name: 'رؤاس التعادل', fn: () => syncBeRoasCell_() }
+  ],
   today: [() => netTier_(1, () => refreshTodayFunnel_()), () => refreshBalances_(), () => netTier_(1, () => refreshShopCards_()), () => refreshShopNet_()],
   menu: [['📦 تحديث الستوك وتوب 100', 'refreshProductsNow'], ['📈 تحديث Daily Account Funnel و Actual ROAS', 'refreshFunnelNow'], ['📊 تحديث Meta Campaigns', 'refreshMetaCampsNow'],
     ['🗄 أرشيف Closing لشهر خلص', 'archiveClosingMonth'], ['🛍 تحديث تاب Shopify', 'refreshShopTabNow'], ['🔑 ربط أبليكيشن شوبيفاي', 'shopifyConnect'], ['🧭 تحديث تاب Actions و Analysis', 'refreshAnalysisNow']]

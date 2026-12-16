@@ -24,7 +24,8 @@
  * hidden tab "Meta Campaigns Raw". Budgets every update (the ads' own statuses every half hour). Running = has an ACTIVE ad now (11_active_ads.gs).
  */
 const MC = {
-  TAB: 'Meta Campaigns', RAW: 'Meta Campaigns Raw', EVERY_MS: 3 * 3600000, FRESH_MS: 30 * 60000, AT_KEY: 'MCAMP_AT', DAY_KEY: 'MCAMP_DAY',
+  TAB: 'Meta Campaigns', RAW: 'Meta Campaigns Raw', EVERY_MS: 12 * 3600000, // the windows are past days: when the day changes, and once more
+  FRESH_MS: 30 * 60000, AT_KEY: 'MCAMP_AT', DAY_KEY: 'MCAMP_DAY',
   BUDGETS: 'MCAMP_BUDGETS', GROUPS: 'MCAMP_GROUPS', ACTIVE_ADS: 'ACTIVE_AD_IDS',
   DRAWN_KEY: 'MCAMP_DRAWN_AT', TICK_MIN: 9, // its own run (analysisTick, every 5 minutes): read and drawn every 10 minutes
   DAYS: 7, MAX_DAYS: 14, // the decision's days (rules.decision_days): the window '3' (its key stays 3, whatever the days)

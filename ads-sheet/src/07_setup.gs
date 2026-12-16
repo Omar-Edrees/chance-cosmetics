@@ -171,20 +171,25 @@ function catchUpGap_() {
   startBackfill_(since, yest);
   return true;
 }
-/* The live and daily triggers exist (unless paused from the menu). */
+/*
+ * The hourly and the nightly triggers exist (unless paused from the menu), and the old 5-, 10- and 15-minute ones are gone
+ * (1.122.0, 47_schedule.gs).
+ */
 function ensureTriggers_() {
   if (PropertiesService.getDocumentProperties().getProperty('TRIGGERS_PAUSED')) return;
+  ScriptApp.getProjectTriggers().filter(t => OLD_TRIGGERS.indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   const have = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
   try { ensureCardEditTrigger_(have); } catch (e) { console.error('edit trigger: ' + errText_(e)); }
   try { ensureMcToggleTrigger_(have); } catch (e) { console.error('toggle trigger: ' + errText_(e)); }
   try { ensureTodayPickTrigger_(have); } catch (e) { console.error('today pick trigger: ' + errText_(e)); }
-  if (have.indexOf('analysisTick') < 0) ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
-  if (have.indexOf('todayTick') < 0) ScriptApp.newTrigger('todayTick').timeBased().everyMinutes(TODAY_FAST.EVERY).create();
-  if (have.indexOf('liveTick') >= 0 && have.indexOf('dailySync') >= 0) return;
-  let every = cfgNum_('sync.live_minutes') || 15;
-  every = [1, 5, 10, 15, 30].filter(v => v <= every).pop() || 15;
-  if (have.indexOf('liveTick') < 0) ScriptApp.newTrigger('liveTick').timeBased().everyMinutes(every).create();
+  if (have.indexOf('fastTick') < 0) ScriptApp.newTrigger('fastTick').timeBased().everyHours(FAST.EVERY_H).create();
   if (have.indexOf('dailySync') < 0) ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
+}
+/* An old trigger (5, 10 or 15 minutes) fired: it's replaced by the hourly one, nothing else runs. */
+function oldTrigger_(e) {
+  if (!(e && typeof e === 'object')) return false;
+  try { ensureTriggers_(); } catch (err) { console.error('triggers: ' + errText_(err)); }
+  return true;
 }
 function backfillStep() {
   netRunStart_('backfill');
@@ -260,13 +265,14 @@ function backfillStep_() {
   } catch (e) { setStatus_('BACKFILL', '✗ ' + errText_(e) + ' — هيحاول تاني بعد دقيقة'); }
 }
 /*
- * Every 15 minutes, and from the 🔄 button (manual = true; a trigger passes an event object instead). In the order of what
- * matters most (1.112.0): new orders and today's Meta spend, then the light extras only while the run has time for Today
- * after them (the ones left go first next time), then Daily Log and Today, then Health, Closing and the other tabs while it
- * still has time. Meta Campaigns and Actions & Analysis have their own run (analysisTick).
- * A trigger run skips itself while another run is still going (LIVE_AT). The button waits for the tabs instead of giving up.
+ * Everything but Meta Campaigns and Actions in one run (was every 15 minutes and 🔄 until 1.122.0; now the hourly ⚡ run and
+ * 🔄's parts do this, 47_schedule.gs). In the order of what matters most: new orders and today's Meta spend, then the light
+ * extras only while the run has time for Today after them, then Daily Log and Today, then Health, Closing and the other tabs
+ * while it still has time. manual = true waits for the tabs instead of giving up; no argument skips while another run goes.
+ * Its old 15-minute trigger (an event object) only gets replaced by the hourly one.
  */
 function liveTick(manual) {
+  if (oldTrigger_(manual)) return;
   manual = manual === true;
   const run = startRun_(manual);
   if (!run) return;
@@ -293,7 +299,7 @@ function liveTick(manual) {
  * A trigger run skips itself while another update runs, but waits for a 5-minute Today run (fast: this is one, LIVE_FAST;
  * 45_today_fast.gs), which is short.
  */
-function startRun_(manual, fast) {
+function startRun_(manual, fast, name) {
   const props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (!manual && liveBusy_(props) && (fast || !liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props))) return null;
   const start = Date.now();
@@ -301,7 +307,7 @@ function startRun_(manual, fast) {
   if (fast) props.setProperty(TODAY_FAST.FAST_KEY, String(start));
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
   resetCaches_();
-  netRunStart_(fast ? 'today' : manual ? 'menu' : 'live');
+  netRunStart_(manual ? 'menu' : name || (fast ? 'today' : 'live')); // a button's calls go whatever the count (46_net_guard.gs)
   return { start: start, took: [], props: props };
 }
 function step_(run, label, fn) {
@@ -325,65 +331,55 @@ function runLiveExt_(reserve) {
   for (let k = 0; k < n; k++) {
     const i = (first + k) % n;
     if (reserve && !timeFor_(reserve)) { props.setProperty('LIVE_EXT_NEXT', String(i)); return n - k; }
-    try { EXT.live[i](); } catch (e) { console.error('ext live: ' + errText_(e)); }
+    try { EXT.live[i].fn(); } catch (e) { console.error('ext live: ' + errText_(e)); }
   }
   if (reserve) props.deleteProperty('LIVE_EXT_NEXT');
   return 0;
 }
 
-/* 🔄 Full update now: everything the 15-minute update does. */
+/*
+ * 🔄 The rest now (47_schedule.gs): every part the quick run doesn't do, from the first. What this run has no time for goes on
+ * by itself a minute later, part after part (restStep).
+ */
 function refreshNow() {
   try {
-    liveTick(true);
-    const live = getStatus_('LIVE'), bf = PropertiesService.getDocumentProperties().getProperty('BACKFILL');
-    const head = /✗/.test(live) ? 'التحديث ماكملش:\n'
-      : /اتأجل/.test(live) ? 'الأرقام اتسحبت، بس في تحديث تلقائي شغال في نفس اللحظة وهو اللي بيكتب التابات. Today هيتحدث خلال دقيقة أو اتنين.\n'
-      : 'اتحدث كل حاجة ✅\n';
-    alert_(head + live +
+    dropTriggers_('restStep');
+    restBegin_();
+    const r = restRun_(true), bf = PropertiesService.getDocumentProperties().getProperty('BACKFILL');
+    alert_((r.finished ? 'اتحدث الباقي كله ✅\n' : 'اتحدث جزء ✅، والباقي بيكمل لوحده في الخلفية خلال دقايق (تابعه في ' + APP.T.HEALTH + '):\n' + r.left.join('\n') + '\n\n') +
+      'اللي اتحدث دلوقتي:\n' + r.done.join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
       '\n\nمطابقة الصرف مع Meta: ' + getStatus_('SPEND_CHECK') +
-      (bf ? '\n\nسحب صرف شغال في الخلفية (' + getStatus_('BACKFILL') + '). لما يخلص، Closing والأرشيف و Actual ROAS بيتحدثوا لوحدهم في التحديث اللي بعده (كل 15 دقيقة)، مش لازم تدوس تاني.' : ''));
+      (bf ? '\n\nسحب صرف شغال في الخلفية (' + getStatus_('BACKFILL') + '). لما يخلص، Closing والأرشيف و Actual ROAS بيتحدثوا لوحدهم في التحديث اللي بعده.' : ''));
     ss_().setActiveSheet(tab_(APP.T.TODAY));
   } catch (e) { alert_('التحديث ماكملش:\n' + errText_(e)); }
 }
 
 /*
- * ⚡ Fast update of the Today tab only: today's new orders and spend (Daily Log, last 3 days), and what else Today shows
- * (EXT.today: benchmark, balances). No catalog split, running ads or other tabs (the 15-minute update brings those).
+ * ⚡ The quick update (47_schedule.gs): Shopify's cards, the accounts table, the balances, today's funnel and Meta Campaigns.
+ * The same run goes by itself every hour.
  */
 function quickRefresh() {
-  const run = startRun_(true);
   try {
-    step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
-    step_(run, 'صرف', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(todayKey_(), todayKey_(), true))));
-    step_(run, 'البنشمارك والرصيد', () => EXT.today.forEach(f => { try { f(); } catch (e) { console.error('ext today: ' + errText_(e)); } }));
-    step_(run, 'Today', () => withLock_(() => rebuildViews_({ quick: true }), 120000));
-    todayTopRead_(run.start);
-    const secs = Math.round((Date.now() - run.start) / 1000);
-    setStatus_('QUICK', '✓ ' + secs + 'ث — ' + run.took.join('، '));
-    alert_('اتحدث تاب Today ✅ في ' + secs + ' ثانية\n' + run.took.join('، ') +
-      '\n\nباقي التابات وتقسيم الكتالوج والإعلانات الشغالة بيتحدثوا لوحدهم كل 15 دقيقة.');
+    const r = fastRun_(true);
+    alert_((r.skipped ? 'الأرقام اتقرت واتحفظت، بس في تحديث تاني بيكتب التابات دلوقتي، فـ Today و ' + MC.TAB + ' هيترسموا في التحديث الجاي.\n'
+      : 'اتحدث في ' + r.secs + ' ثانية ✅\n') + r.took.split('، ').join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
+      '\n\nكروت شوبيفاي، وجدول الأكاونتات، والرصيد، وفانل النهارده، و ' + MC.TAB + '. والباقي من زرار 🔄، أو لوحده كل 3 ساعات.');
     ss_().setActiveSheet(tab_(APP.T.TODAY));
-  } catch (e) {
-    setStatus_('QUICK', '✗ ' + errText_(e));
-    alert_('التحديث السريع ماكملش:\n' + errText_(e));
-  } finally { endRun_(run); }
+  } catch (e) { alert_('التحديث السريع ماكملش:\n' + errText_(e)); }
 }
 
 function installTriggers() {
-  const names = ['liveTick', 'dailySync', 'analysisTick', 'todayTick'];
-  ScriptApp.getProjectTriggers().filter(t => names.indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('analysisTick').timeBased().everyMinutes(5).create();
-  ScriptApp.newTrigger('todayTick').timeBased().everyMinutes(TODAY_FAST.EVERY).create();
-  let every = cfgNum_('sync.live_minutes') || 15;
-  every = [1, 5, 10, 15, 30].filter(v => v <= every).pop() || 15;
-  ScriptApp.newTrigger('liveTick').timeBased().everyMinutes(every).create();
-  ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
+  ScriptApp.getProjectTriggers().filter(t => RUN_TRIGGERS.concat(OLD_TRIGGERS).indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   PropertiesService.getDocumentProperties().deleteProperty('TRIGGERS_PAUSED');
-  alert_('التحديث التلقائي شغال ✅\nكل ' + every + ' دقيقة خلال اليوم، وكروت Today وجدول الحسابات كل ' + TODAY_FAST.EVERY + ' دقايق، ومزامنة كاملة الساعة 12:30 بالليل.');
+  ScriptApp.newTrigger('fastTick').timeBased().everyHours(FAST.EVERY_H).create();
+  ScriptApp.newTrigger('dailySync').timeBased().atHour(0).nearMinute(30).everyDays(1).inTimezone(tz_()).create();
+  PropertiesService.getDocumentProperties().deleteProperty(REST.KEY);
+  alert_('التحديث التلقائي شغال ✅\nالتحديث السريع ⚡ كل ساعة، والباقي 🔄 كل 3 ساعات على أجزاء، ومزامنة كاملة الساعة 12:30 بالليل.');
 }
 function pauseTriggers() {
-  ScriptApp.getProjectTriggers().filter(t => ['liveTick', 'dailySync', 'analysisTick', 'todayTick'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => RUN_TRIGGERS.concat(OLD_TRIGGERS).indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
   PropertiesService.getDocumentProperties().setProperty('TRIGGERS_PAUSED', nowText_());
+  PropertiesService.getDocumentProperties().deleteProperty(REST.KEY);
   alert_('التحديث التلقائي اتوقف ⏸');
 }
 
@@ -391,8 +387,8 @@ function onOpen() {
   const ui = SpreadsheetApp.getUi();
   const menu = ui.createMenu('Ads Sheet');
   menu
-    .addItem('⚡ تحديث سريع (Today بس)', 'quickRefresh')
-    .addItem('🔄 تحديث كامل', 'refreshNow')
+    .addItem('⚡ تحديث سريع (Today و Meta Campaigns)', 'quickRefresh')
+    .addItem('🔄 تحديث الباقي', 'refreshNow')
     .addItem('🔗 تحديث ربط الإعلانات بالمنتجات', 'refreshAdMapNow');
   EXT.menu.forEach(m => menu.addItem(m[0], m[1]));
   menu.addSeparator()

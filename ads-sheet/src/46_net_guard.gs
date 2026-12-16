@@ -21,7 +21,9 @@
 const NET = {
   LOG: 'NET_LOG', OUT: 'NET_OUT', OK_AT: 'NET_OK_AT', RUNS: 'NET_RUNS', OPEN: 'NET_OPEN_', PAUSE_MS: 60 * 60000, FLUSH_EVERY: 25,
   LIMIT: 20000, SHARE: { 2: 0.85, 3: 0.6 }, // tier 1 has no share: it stops only when Google itself says no
-  RUN_NAMES: { live: 'كل 15 دقيقة', today: 'كروت Today (كل 5 دقايق)', analysis: 'Meta Campaigns و Actions', daily: 'المزامنة الليلية', backfill: 'السحب', menu: 'زرار من المنيو' }
+  RUN_NAMES: { fast: 'السريع ⚡ (كل ساعة)', rest: 'الباقي 🔄 (كل 3 ساعات)', daily: 'المزامنة الليلية', backfill: 'السحب', menu: 'زرار من المنيو',
+    live: 'كل 15 دقيقة (قديم)', today: 'كروت Today (قديم)', analysis: 'Meta Campaigns و Actions (قديم)' },
+  TRIGGER_MIN: 90 // Google's minutes of triggers a day (a Workspace account: 360)
 };
 let NET_RUN_ = 'menu', NET_TIER_ = 2, NET_N_ = {}, NET_UNSAVED_ = 0, NET_STATE_ = null, NET_RUN_AT_ = 0, NET_RUN_CALLS_ = 0;
 
@@ -52,7 +54,7 @@ function netRunSave_(name, secs, at) {
   try { all = JSON.parse(props.getProperty(NET.RUNS) || '{}'); } catch (e) { all = {}; }
   const x = all[name] && all[name].day === today ? all[name] : { day: today, last: 0, max: 0, calls: 0, n: 0, cut: 0 };
   if (secs === null) x.cut++;
-  else { x.last = Math.round(secs); x.max = Math.max(x.max, x.last); x.calls = NET_RUN_CALLS_; x.n++; x.at = Utilities.formatDate(new Date(at), tz_(), 'HH:mm'); }
+  else { x.last = Math.round(secs); x.max = Math.max(x.max, x.last); x.calls = NET_RUN_CALLS_; x.n++; x.at = Utilities.formatDate(new Date(at), tz_(), 'HH:mm'); x.secs = (x.secs || 0) + x.last; }
   all[name] = x;
   props.setProperty(NET.RUNS, JSON.stringify(all));
 }
@@ -210,6 +212,9 @@ function netHealthRuns_() {
     return NET.RUN_NAMES[k] + ': آخر مرة ' + (x.at || '') + ' خدت ' + x.last + 'ث و ' + x.calls + ' طلب، أطول مرة ' + x.max + 'ث، اشتغل ' + x.n + ' مرة' +
       (x.cut ? '، ⚠️ اتقطع ' + x.cut + ' مرة (6 دقايق)' : '');
   });
+  // The triggers' time today (a button's run isn't a trigger's): Google stops them all for the day at NET.TRIGGER_MIN.
+  const mins = Object.keys(all).filter(k => k !== 'menu' && all[k].day === today).reduce((t, k) => t + (all[k].secs || 0), 0) / 60;
+  if (lines.length) lines.push('وقت التحديثات التلقائية النهارده: ' + Math.round(mins) + ' دقيقة من ' + NET.TRIGGER_MIN + ' (حد جوجل في اليوم)');
   return lines.length ? lines.join('\n') : 'لسه مفيش النهارده';
 }
 /* An error because the calls stopped or waited (netCheck_, or Google's own), even wrapped in another message. */

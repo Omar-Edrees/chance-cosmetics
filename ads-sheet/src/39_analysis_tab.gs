@@ -292,7 +292,8 @@ function writeAnalysisTab_() {
  * doesn't do either (it ran out of time before them), so this run doesn't wait for it: Meta is read outside the lock, and the
  * tabs are drawn inside it (waiting up to 2 minutes for an update writing its tabs).
  */
-function analysisTick() {
+function analysisTick(e) {
+  if (oldTrigger_(e)) return; // its 5-minute trigger is gone (1.122.0): the quick run draws Meta Campaigns, 🔄 Actions
   const props = PropertiesService.getDocumentProperties(), start = Date.now();
   const due = (key, min) => Date.now() - Number(props.getProperty(key) || 0) >= min * 60000;
   const mcDue = () => due(MC.DRAWN_KEY, MC.TICK_MIN), anaDue = () => due(ANA.AT_KEY, ANA.STALE_MIN);

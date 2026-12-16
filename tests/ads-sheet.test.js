@@ -121,7 +121,7 @@ function env(options) {
     const body = reply(url); return { getResponseCode: () => 200, getContentText: () => JSON.stringify(body) };
   };
   const triggers = [];
-  const trigger = fn => { const b = { timeBased: () => b, everyMinutes: () => b, atHour: () => b, nearMinute: () => b, everyDays: () => b, forSpreadsheet: () => b, onEdit: () => b,
+  const trigger = fn => { const b = { timeBased: () => b, everyMinutes: () => b, everyHours: () => b, after: () => b, atHour: () => b, nearMinute: () => b, everyDays: () => b, forSpreadsheet: () => b, onEdit: () => b,
     inTimezone: () => b, create: () => { const t = { getHandlerFunction: () => fn }; triggers.push(t); return t; } }; return b; };
   const c = load('ads-sheet', {
     SpreadsheetApp: {
@@ -734,8 +734,8 @@ test('أيام ناقصة في الصرف بتتسحب لوحدها، والتح
   delete e.doc.SYNCED_THROUGH;
   e.c.liveTick();
   const names = e.triggers.map(t => t.getHandlerFunction()).sort();
-  assert.deepEqual(names, ['analysisTick', 'backfillStep', 'dailySync', 'liveTick', 'mcToggleEdit', 'todayPickEdit', 'todayTick'],
-    'Meta متوصلة: الـ ON / OFF في Meta Campaigns ليه تريجر، واختيار كامبينات OFFERS & NEW TESTING في Today كمان، وكروت Today وجدول الحسابات كل 5 دقايق');
+  assert.deepEqual(names, ['backfillStep', 'dailySync', 'fastTick', 'mcToggleEdit', 'todayPickEdit'],
+    'Meta متوصلة: الـ ON / OFF في Meta Campaigns ليه تريجر، واختيار كامبينات OFFERS & NEW TESTING في Today كمان، والتحديث السريع كل ساعة');
   const job = JSON.parse(e.doc.BACKFILL);
   // أول مرة: الشهر كله تاني عشان صرف الكتالوج يتقسم، أو من أول يوم ناقص لو قبل كده
   const monthStart = today.slice(0, 8) + '01';
@@ -816,7 +816,7 @@ test('التحديث التلقائي مابيشتغلش فوق تحديث تا�
   const e = env();
   e.c.setupAll();
   e.doc.LIVE_AT = String(Date.now() - 60000);
-  e.c.liveTick({ triggerUid: '1' }); // من التريجر
+  e.c.liveTick(); // من التريجر
   assert.doesNotMatch(e.c.getStatus_('LIVE'), /OK|اتأجل/, 'اتساب للتحديث اللي شغال');
   e.c.liveTick(true); // من الزرار
   assert.match(e.c.getStatus_('LIVE'), /✓ OK/);
@@ -830,7 +830,7 @@ test('كل 5 دقايق: الكروت وجدول الحسابات بس بيتح�
   e.c.setupAll();
   e.c.liveTick();
   setCfg(e, 'sync.fast_off_hours', '0-0'); // كل 5 دقايق طول اليوم، مهما كانت الساعة وقت التيست
-  assert.ok(e.triggers.map(t => t.getHandlerFunction()).includes('todayTick'), 'التريجر بتاع كل 5 دقايق اتعمل');
+  assert.ok(e.triggers.map(t => t.getHandlerFunction()).includes('fastTick'), 'التريجر بتاع كل ساعة اتعمل (1.122.0)');
   const tab = e.ss.getSheetByName('Today'), status = () => e.c.getStatus_('TODAY_FAST');
   const before = status();
   // لسه متحدث من أقل من 3 دقايق (التحديث اللي كل 15 دقيقة): مفيش حاجة
@@ -857,7 +857,7 @@ test('كل 5 دقايق: الكروت وجدول الحسابات بس بيتح�
   assert.match(status(), /✓ \d+ث \(اترسم Today كله\)/);
   assert.notEqual(tab.getRange(1, 9).getValue(), 'MARK RIGHT', 'التاب كله اترسم');
   assert.notEqual(e.doc.TODAY_TOP_SHAPE, 'x', 'والشكل الجديد اتحفظ');
-  assert.match(e.ss.getSheetByName('Health').getDataRange().getValues().map(r => r.join(' ')).join('\n'), /كروت Today وجدول الحسابات \(كل 5 دقايق\)/);
+  assert.match(e.ss.getSheetByName('Health').getDataRange().getValues().map(r => r.join(' ')).join('\n'), /التحديث السريع ⚡ \(كل ساعة\)/);
 });
 
 test('تحديث الـ 5 دقايق بيستنى التحديث اللي شغال، واللي كل 15 دقيقة و Actions بيستنوه بدل ما يسيبوا دورهم', () => {
@@ -882,13 +882,13 @@ test('تحديث الـ 5 دقايق بيستنى التحديث اللي شغا
   // اللي كل 15 دقيقة لقى تحديث الـ 5 دقايق شغال: بيستناه ويكمّل
   e.doc.LIVE_AT = e.doc.LIVE_FAST = String(Date.now() - 20000);
   e.c.setStatus_('LIVE', '');
-  e.c.liveTick({ triggerUid: '1' });
+  e.c.liveTick();
   assert.match(live(), /✓ OK/, 'استنى تحديث الـ 5 دقايق وكمّل');
   // ولو مش هو اللي شغال (🔄 مثلًا): بيسيب دوره زي الأول
   e.c.Utilities.sleep = () => {};
   e.doc.LIVE_AT = String(Date.now() - 20000); delete e.doc.LIVE_FAST;
   e.c.setStatus_('LIVE', '');
-  e.c.liveTick({ triggerUid: '1' });
+  e.c.liveTick();
   assert.doesNotMatch(live(), /OK/);
   // Meta Campaigns و Actions و Analysis (من 1.112.0): تحديثهم لوحده ومابيستناش اللي كل 15 دقيقة (التابات بتترسم جوه القفل)
   let drew = 0, mc = 0;
@@ -906,9 +906,10 @@ test('تحديث الـ 5 دقايق بيستنى التحديث اللي شغا
   assert.deepEqual([mc, drew], [2, 1], 'Meta Campaigns كل 10 دقايق، و Actions لما تبقى أقدم من 14 دقيقة');
   // ⏸ بيوقفه، والتشغيل بيرجّعه
   e.c.pauseTriggers();
-  assert.ok(!e.triggers.some(t => t.getHandlerFunction() === 'todayTick'));
+  assert.ok(!e.triggers.some(t => t.getHandlerFunction() === 'fastTick'));
   e.c.installTriggers();
-  assert.equal(e.triggers.filter(t => t.getHandlerFunction() === 'todayTick').length, 1);
+  assert.equal(e.triggers.filter(t => t.getHandlerFunction() === 'fastTick').length, 1, 'من 1.122.0: التحديث السريع كل ساعة');
+  assert.ok(!e.triggers.some(t => ['todayTick', 'liveTick', 'analysisTick'].indexOf(t.getHandlerFunction()) >= 0), 'ومفيش تريجرات كل 5 و 15 دقيقة');
 });
 
 test('من 3 الفجر لـ 3 العصر الكروت وجدول الحسابات بيتحدثوا كل 15 دقيقة بس، وباقي اليوم كل 5 دقايق', () => {
@@ -1036,16 +1037,16 @@ test('الرسم (1.120.0): الصفوف اللي اتغيرت بس، والتن
     assert.equal(tab.getRange(grand, 2).getValue(), 'MARK TOP', 'التحديث العادي ماكتبش في جدول الحسابات');
     assert.ok(!log.some(x => x[1] <= grand && x[3] === 1), 'ولا خانة في A:G لحد GRAND TOTAL');
     assert.notEqual(e.c.getStatus_('LIVE'), '');
-    // تحديث الـ 5 دقايق وقف (مارسمش من 25 دقيقة): التحديث العادي بيرسمهم بداله
-    e.doc.TODAY_TOP_AT = String(Date.now() - 26 * 60000);
-    e.doc.ADS_TODAY_AT = String(Date.now() - 26 * 60000); // وصرف النهارده اللي قراه من 26 دقيقة (1.121.0)
+    // التحديث السريع وقف (مارسمش من أكتر من 70 دقيقة، 1.122.0): التحديث العادي بيرسمهم بداله
+    e.doc.TODAY_TOP_AT = String(Date.now() - 71 * 60000);
+    e.doc.ADS_TODAY_AT = String(Date.now() - 71 * 60000); // وصرف النهارده اللي قراه من 71 دقيقة
     e.c.liveTick();
     assert.equal(todayRow(e, 'Chance 26', 2)[2], 650, 'التحديث العادي رسم الجدول لما الـ 5 دقايق وقف');
     assert.ok(Date.now() - Number(e.doc.TODAY_TOP_AT) < 60000, 'وعدّها إنه قراه');
   } finally { undo.forEach(f => f()); }
 });
 
-test('⚡ التحديث السريع: Today بس (الصرف والأوردرات والبنشمارك والرصيد) من غير الكتالوج والحاجات التقيلة', () => {
+test('⚡ التحديث السريع (1.122.0): الأوردرات والصرف وكروت شوبيفاي والفانل والرصيد و Meta Campaigns، من غير الكتالوج، والكل في Today', () => {
   const probe = env(), today = probe.c.todayKey_();
   const rows = [adRow(today, '111', 600)];
   const e = env({ ads: { [A1]: rows }, creatives: { 111: 'https://chance-cosmetics.com/products/lip-oil' } });
@@ -1053,14 +1054,21 @@ test('⚡ التحديث السريع: Today بس (الصرف والأوردرا
   e.c.liveTick();
   rows[0].spend = '850';
   e.requests.length = 0;
+  let mc = 0;
+  const drawMc = e.c.writeMetaCamps_;
+  e.c.writeMetaCamps_ = () => { mc++; return drawMc(); };
   e.c.quickRefresh();
   const v = e.ss.getSheetByName('Today').getDataRange().getValues();
   assert.equal(v.find(r => r[0] === 'META TOTAL')[2], 850);
-  assert.ok(!e.requests.some(u => /breakdowns=product_id|\/ads\?/.test(u)), 'مفيش كتالوج ولا إعلانات شغالة');
-  assert.ok(e.requests.some(u => /level=account/.test(u) && !/time_increment/.test(u)), 'عمود النهارده في البنشمارك');
+  assert.ok(!e.requests.some(u => /breakdowns=product_id/.test(u)), 'مفيش كتالوج');
+  assert.ok(e.requests.some(u => /\/ads\?/.test(u)), 'الإعلانات الشغالة (ON / OFF في Meta Campaigns)');
+  assert.ok(e.requests.some(u => /level=account/.test(u) && !/time_increment/.test(u)), 'فانل النهارده لكل أكاونت');
   assert.ok(e.requests.some(u => /funding_source_details|balance/.test(u)), 'رصيد الأكاونتات');
-  assert.match(e.alerts.pop(), /اتحدث تاب Today ✅/);
-  assert.match(e.c.getStatus_('QUICK'), /✓/);
+  assert.equal(mc, 1, 'تاب Meta Campaigns اترسم');
+  const msg = e.alerts.pop();
+  assert.match(msg, /اتحدث في \d+ ثانية ✅/);
+  assert.match(msg, /أوردرات \d+ث\n صرف|أوردرات \d+ث\nصرف/);
+  assert.match(e.c.getStatus_('FAST'), /✓ \d+ث — أوردرات/);
 });
 
 test('أوردرات قبل تعديل Flow: المصدر والمنتجات من ORDER_PATCH', () => {
@@ -4685,19 +4693,19 @@ test('التحديث كل 15 دقيقة مابيقفش لو الوقت خلص: H
   e.c.writeToday_ = () => { const v = realToday(); out = true; return v; };
   e.c.timeLeft_ = () => !out;
   e.ss.getSheetByName('Health').getRange(2, 2).setValue('قديم');
-  e.c.liveTick({ triggerUid: '1' });
+  e.c.liveTick();
   assert.deepEqual(shown, { closing: 0, shop: 0 }, 'مفيش وقت: Closing وتاب Shopify مااترسموش');
   assert.match(String(e.ss.getSheetByName('Health').getRange(2, 2).getValue()), /^\d+\.\d+\.\d+$/, 'Health اتكتب قبلهم');
   assert.match(e.c.getStatus_('LIVE'), /✓ OK .*الوقت خلص قبل: Closing و توب 100 و Shopify \(أول حاجة في التحديث الجاي\)/);
   out = false; e.c.writeToday_ = realToday; e.c.timeLeft_ = () => true;
-  e.c.liveTick({ triggerUid: '1' });
+  e.c.liveTick();
   assert.deepEqual(shown, { closing: 1, shop: 1 }, 'التحديث اللي بعده فيه وقت: اترسموا');
   assert.doesNotMatch(e.c.getStatus_('LIVE'), /الوقت خلص/);
   // تحديث وقع في النص (Apps Script وقفه): التريجرات اتعملت في أوله برضه
   e.triggers.splice(0, e.triggers.length);
   e.c.syncOrders_ = () => { throw new Error('Exceeded maximum execution time'); };
-  e.c.liveTick({ triggerUid: '1' });
-  assert.ok(e.triggers.some(t => t.getHandlerFunction() === 'todayTick'), 'تريجر كل 5 دقايق اتعمل قبل ما التحديث يقع');
+  e.c.liveTick();
+  assert.ok(e.triggers.some(t => t.getHandlerFunction() === 'fastTick'), 'تريجر كل ساعة اتعمل قبل ما التحديث يقع');
 });
 
 test('أرشيف Closing بيتكتب تاني شهر شهر على قد الوقت، واللي اتكتب مابيتكتبش تاني لو التحديث وقع', () => {
@@ -4816,7 +4824,7 @@ test('طلبات النت (1.121.0): لما حد جوجل في اليوم يخل
   assert.ok(used > 0, 'الطلبات اتعدّت');
   assert.match(row('طلبات النت (حد جوجل في اليوم)'), /^\d+ طلب من الشيت ده في آخر 24 ساعة من 20000/);
   assert.match(row('طلبات النت (حد جوجل في اليوم)'), /\nMeta \d+/);
-  assert.match(row('التحديثات النهارده (الوقت والطلبات)'), /^كل 15 دقيقة: آخر مرة \d\d:\d\d خدت \d+ث و \d+ طلب، أطول مرة \d+ث، اشتغل \d+ مرة$/);
+  assert.match(row('التحديثات النهارده (الوقت والطلبات)'), /^كل 15 دقيقة \(قديم\): آخر مرة \d\d:\d\d خدت \d+ث و \d+ طلب، أطول مرة \d+ث، اشتغل \d+ مرة\nوقت التحديثات التلقائية النهارده: \d+ دقيقة من 90 \(حد جوجل في اليوم\)$/);
   // جوجل قال إن طلبات النهارده خلصت: أول طلب بس، والباقي مابيتبعتش (كان كل طلب بيستنى 5 دقايق والتحديث بيموت عند 6)
   const real = c.UrlFetchApp, quota = () => { calls++; throw new Error('Service invoked too many times for one day: urlfetch.'); };
   let calls = 0;
@@ -4930,4 +4938,125 @@ test('Meta Campaigns (1.121.0): ميزانيات وحالات الكامبينا
   from = e.requests.length;
   e.c.refreshMetaCamps_(true);
   assert.ok(lists(from).includes('ads'), 'زرار 📊 بيقرا كله');
+});
+
+test('المواعيد (1.122.0): التريجرات القديمة (5 و 10 و 15 دقيقة) بتتشال أول ما واحد منهم يشتغل، ويتعمل مكانهم تريجر كل ساعة', () => {
+  const e = env();
+  e.c.setupAll();
+  ['liveTick', 'todayTick', 'analysisTick', 'dailySync'].forEach(fn => e.c.ScriptApp.newTrigger(fn).timeBased().everyMinutes(5).create());
+  e.doc.TODAY_TOP_AT = '0'; e.doc.ANA_AT = '0';
+  const before = e.c.getStatus_('TODAY_FAST');
+  e.c.todayTick({ triggerUid: '1' }); // التريجر القديم بيبعت event
+  const names = e.triggers.map(t => t.getHandlerFunction());
+  assert.ok(!names.some(n => ['liveTick', 'todayTick', 'analysisTick'].indexOf(n) >= 0), 'القديم اتشال');
+  assert.equal(names.filter(n => n === 'fastTick').length, 1, 'تريجر كل ساعة');
+  assert.equal(names.filter(n => n === 'dailySync').length, 1, 'المزامنة الليلية زي ما هي');
+  assert.equal(e.c.getStatus_('TODAY_FAST'), before, 'ومااشتغلش');
+  e.c.analysisTick({ triggerUid: '2' }); e.c.liveTick({ triggerUid: '3' });
+  assert.equal(e.triggers.filter(t => t.getHandlerFunction() === 'fastTick').length, 1, 'مرة واحدة بس');
+});
+
+test('المواعيد (1.122.0): كل ساعة التحديث السريع، وكل 3 ساعات الباقي على أجزاء كل جزء في وقته، والتقيل لوحده', () => {
+  const probe = env(), today = probe.c.todayKey_();
+  const ads = { [A1]: [adRow(today, '111', 600)] };
+  const e = env({ ads }), c = e.c;
+  c.setupAll();
+  c.liveTick();
+  const count = {}, spy = name => { const f = c[name]; c[name] = function () { count[name] = (count[name] || 0) + 1; return f.apply(this, arguments); }; };
+  ['writeMetaCamps_', 'writeAnalysisTab_', 'writeClosing_', 'writeShopTab_', 'refreshBalances_', 'refreshTodayFunnel_', 'syncCatalog_'].forEach(spy);
+  // أول ساعة: السريع، والباقي بيبدأ بعده بدقيقة (تريجر مرة واحدة)
+  delete e.doc.REST_AT; e.doc.TODAY_TOP_AT = '0';
+  ads[A1][0].spend = '650';
+  c.fastTick();
+  assert.match(c.getStatus_('FAST'), /✓ \d+ث — أوردرات \d+ث، صرف \d+ث، كروت شوبيفاي \d+ث، الفانل \d+ث، الرصيد \d+ث، الإعلانات الشغالة \d+ث، Meta Campaigns \d+ث، رسم \d+ث$/);
+  assert.equal(todayRow(e, 'Chance 26', 2)[2], 650, 'جدول الأكاونتات اتحدث');
+  assert.deepEqual([count.writeMetaCamps_, count.refreshBalances_, count.refreshTodayFunnel_, count.syncCatalog_ || 0], [1, 1, 1, 0], 'Meta Campaigns والرصيد والفانل، من غير الكتالوج');
+  assert.ok(e.doc.REST_RUN, 'الباقي بدأ');
+  assert.equal(e.triggers.filter(t => t.getHandlerFunction() === 'restStep').length, 1, 'وأول جزء بعد دقيقة');
+  // الجزء التقيل (Actions و Analysis) بياخد وقته: لوحده في تشغيلة
+  e.doc.REST_DUR = JSON.stringify({ 'Actions و Analysis': 200 });
+  let n = 0;
+  c.timeFor_ = ms => ms < 200000; // في وقت للخفيف، ومش في وقت لجزء طوله 200 ثانية جنب غيره
+  c.timeLeft_ = () => true;
+  c.restStep();
+  const st = JSON.parse(e.doc.REST_RUN);
+  const names = c.restStages_().map(s => s.name);
+  assert.equal(names[st.i], 'Actions و Analysis', 'وقف قبل الجزء التقيل');
+  assert.ok(count.writeClosing_ >= 1 && !count.writeAnalysisTab_, 'الخفاف اتعملوا، والتقيل لسه');
+  assert.equal(e.triggers.filter(t => t.getHandlerFunction() === 'restStep').length, 1, 'والباقي بعد دقيقة');
+  assert.match(c.getStatus_('REST'), /⏳ \d+ من \d+ — الجاي: Actions و Analysis/);
+  c.restStep();
+  assert.equal(count.writeAnalysisTab_, 1, 'التقيل لوحده في أول التشغيلة اللي بعدها');
+  while (e.doc.REST_RUN && n++ < 10) c.restStep();
+  assert.equal(e.doc.REST_RUN, undefined, 'خلص');
+  assert.match(c.getStatus_('REST'), /✓ خلص في \d+ دقيقة — صرف النهارده والكتالوج \d+ث/);
+  assert.equal(count.writeMetaCamps_, 1, 'الباقي مابيرسمش Meta Campaigns (السريع بيرسمها)');
+  assert.ok(count.syncCatalog_ >= 1, 'الكتالوج في الباقي');
+  assert.ok(!names.some(x => x === 'فانل النهارده' || x === 'NET SALES'), 'اللي في السريع مش في الباقي');
+  assert.ok(JSON.parse(e.doc.REST_DUR)['Closing'] >= 0, 'وقت كل جزء محفوظ للمرة الجاية');
+  // الساعة اللي بعدها: السريع بس (الباقي لسه مكملش 3 ساعات)
+  e.doc.TODAY_TOP_AT = '0';
+  c.fastTick();
+  assert.equal(e.doc.REST_RUN, undefined, 'الباقي مش وقته');
+  e.doc.REST_AT = String(Date.now() - 3 * 3600000);
+  e.doc.TODAY_TOP_AT = '0';
+  c.fastTick();
+  assert.ok(e.doc.REST_RUN, 'عدّى 3 ساعات: الباقي بدأ تاني');
+  // ⚡ اتداس من شوية: التريجر مابيعيدوش
+  const at = e.doc.TODAY_TOP_AT, fast = c.getStatus_('FAST');
+  c.fastTick();
+  assert.equal(c.getStatus_('FAST'), fast);
+  assert.equal(e.doc.TODAY_TOP_AT, at);
+  // متوقف من المنيو: ولا حاجة
+  c.pauseTriggers();
+  assert.equal(e.doc.REST_RUN, undefined);
+  assert.ok(!e.triggers.some(t => ['fastTick', 'restStep', 'fastRetry'].indexOf(t.getHandlerFunction()) >= 0));
+});
+
+test('المواعيد (1.122.0): السريع لما يلاقي جزء من الباقي شغال بيستنى، وبعدين بيجرّب تاني بعد 3 دقايق، والباقي بيسيبه يعدّي الأول', () => {
+  const e = env(), c = e.c;
+  c.setupAll();
+  c.liveTick();
+  e.doc.TODAY_TOP_AT = '0';
+  e.doc.LIVE_AT = String(Date.now() - 30000); // جزء من الباقي شغال
+  let waits = 0;
+  c.Utilities.sleep = () => { waits++; };
+  c.fastTick();
+  assert.equal(waits, 9, 'استنى الأول');
+  assert.ok(e.triggers.some(t => t.getHandlerFunction() === 'fastRetry'), 'وهيجرّب تاني');
+  assert.ok(e.doc.FAST_PENDING);
+  assert.match(c.getStatus_('FAST'), /⏳/);
+  // الباقي بيسيبه يعدّي
+  c.restBegin_();
+  c.restStep();
+  assert.equal(JSON.parse(e.doc.REST_RUN).i, 0, 'الباقي مااشتغلش');
+  assert.ok(e.triggers.some(t => t.getHandlerFunction() === 'restStep'));
+  // التحديث التاني خلص: المحاولة التانية بتشتغل
+  delete e.doc.LIVE_AT;
+  c.fastRetry();
+  assert.match(c.getStatus_('FAST'), /✓ \d+ث/);
+  assert.equal(e.doc.FAST_PENDING, undefined);
+  assert.ok(!e.triggers.some(t => t.getHandlerFunction() === 'fastRetry'), 'تريجر المحاولة اتشال');
+});
+
+test('🔄 تحديث الباقي (1.122.0): بيعمل اللي يلحقه، والباقي بيكمل لوحده في الخلفية', () => {
+  const e = env(), c = e.c;
+  c.setupAll();
+  c.liveTick();
+  let budget = 3;
+  c.timeFor_ = () => budget-- > 0;
+  c.refreshNow();
+  const msg = e.alerts.pop();
+  assert.match(msg, /اتحدث جزء ✅، والباقي بيكمل لوحده في الخلفية/);
+  assert.ok(e.doc.REST_RUN && e.triggers.some(t => t.getHandlerFunction() === 'restStep'));
+  c.timeFor_ = () => true;
+  c.refreshNow();
+  assert.match(e.alerts.pop(), /^اتحدث الباقي كله ✅/);
+  // جزء جوجل وقفه 3 مرات عند الـ 6 دقايق: بيتساب المرة دي، ومابيوقفش الباقي
+  const st = c.restBegin_(); st.i = 1; st.starts = 3; c.restSave_(st);
+  const skipped = c.restStages_()[1].name;
+  c.restStep();
+  assert.equal(e.doc.REST_RUN, undefined, 'كمل لآخره');
+  assert.ok(c.getStatus_('REST').indexOf(skipped + ': اتقطع 3 مرات') >= 0);
+  assert.equal(e.doc.REST_RUN, undefined);
 });
