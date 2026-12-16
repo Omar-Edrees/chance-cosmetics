@@ -705,6 +705,114 @@ test('الكتالوج: Today فيه صف CATALOG واحد بصرفه وأورد
   assert.ok(/✓/.test(e.ss.getSheetByName('Health').getDataRange().getValues().find(r => r[0] === 'صرف الكتالوج')[1]), 'Health: صرف الكتالوج ✓');
 });
 
+/* شيت المشتريات: شيت لوحده بيتعمل من 🛒، والسلايسر الوهمي بيسجل الرينج */
+function purchBookFake(e) {
+  const made = [];
+  const book = name => {
+    const b = new FakeSpreadsheet(name);
+    b.getUrl = () => 'https://docs.google.com/spreadsheets/d/' + b.getId() + 'xxxxxxxxxxxxxxxxxxxx/edit';
+    b.insertSheet('Sheet1');
+    b.sheets.forEach(s => { s.getSlicers = () => s.slicers || []; });
+    const ins = b.insertSheet.bind(b);
+    b.insertSheet = (n, i) => {
+      const s = ins(n, i);
+      s.getSlicers = () => s.slicers || [];
+      s.insertSlicer = (range, row, col) => { const sl = { range, row, col, setRange: r => { sl.range = r; }, setTitle: t => { sl.title = t; }, setColumnFilterCriteria: (c, f) => { sl.col0 = c; } };
+        (s.slicers = s.slicers || []).push(sl); return sl; };
+      return s;
+    };
+    made.push(b);
+    return b;
+  };
+  const orig = e.c.SpreadsheetApp.openById;
+  e.c.SpreadsheetApp.create = name => book(name);
+  e.c.SpreadsheetApp.openById = id => { const b = made.find(x => id.indexOf(x.getId()) === 0); return b || orig(id); };
+  return made;
+}
+
+test('شيت المشتريات: 🛒 بيعمله، والكامبينز على منتجات دايركت بس (من غير الكتالوج)، والأكثر مبيعًا بالقطع وصرفه دايركت + كتالوج', () => {
+  const probe = env(), today = probe.c.todayKey_(), at = hm => ' ' + today + 'T' + hm + ':00+03:00', B = '(blank)';
+  const flow = (id, hm, total, a, products) => ['gid://shopify/Order/' + id, ' #' + id, ' Name', B, total, at(hm), B, B, B, B, B].concat(a, [products, '4655075']);
+  const cat = (adId, name, spend) => ({ date_start: today, ad_id: adId, product_id: '5056' + spend + ', ' + name, spend: String(spend), actions: [] });
+  const e = env({ orderHead: FLOW_HEAD,
+    ads: { [A1]: [adRow(today, '111', 600), adRow(today, '222', 400)] },
+    creatives: { 111: 'https://chance-cosmetics.com/products/lip-oil?utm_source=fb', 222: 'https://chance-cosmetics.com/collections/all' },
+    shop: { 'lip-oil': { title: 'Lip Oil', handle: 'lip-oil', price: 30000 } },
+    catalog: { [A1]: [cat('222', 'Lip Oil', 150), cat('222', 'Blush - Pink', 200), cat('222', 'Satin Collection', 30)] },
+    activeAds: { [A1]: ['111', '222'] },
+    orders: [
+      flow(1, '10:00', 300, ['Camp', 'Ad 111', 'fb', 'Facebook'], 'Lip Oil x1 | Blush x2'),
+      flow(2, '10:30', 250, ['Camp', 'Ad 222', 'ig', 'Instagram'], 'Blush x1'),
+      flow(3, '11:00', 900, ['Camp', 'Ad 111', 'fb', 'Facebook'], 'Lip Oil x3'),
+    ] });
+  e.c.setupAll();
+  const st = e.ss.getSheetByName('Settings'), keys = () => st.getDataRange().getValues().map(r => r[0]);
+  st.getRange(keys().indexOf('business.store_domains') + 1, 2).setValue('https://www.chance-cosmetics.com/');
+  assert.ok(keys().includes('purchasing.sheet_url'), 'خانة لينك شيت المشتريات في Settings');
+  e.c.liveTick(); e.c.liveTick();
+  e.c.orderStatus_ = id => (String(id).split('/').pop() === '3' ? { code: 'C', revenue: null } : null); // الأوردر 3 اتلغى
+  const made = purchBookFake(e);
+  // من غير لينك: 🔄 مابيعملش حاجة
+  assert.equal(e.c.purchasingSync_(), null);
+  assert.equal(made.length, 0);
+  e.c.purchasingNow();
+  assert.equal(made.length, 1, '🛒 عمل الشيت');
+  assert.match(e.alerts.pop(), /اتعمل شيت المشتريات ✅[\s\S]*Share/);
+  assert.match(String(st.getRange(keys().indexOf('purchasing.sheet_url') + 1, 2).getValue()), /^https:\/\/docs\.google\.com\/spreadsheets\/d\//, 'اللينك اتكتب في Settings');
+  const book = made[0], rows = n => book.getSheetByName(n).getDataRange().getValues();
+  assert.deepEqual(book.getSheets().map(s => s.getName()), ['الكامبينز', 'الأكثر مبيعًا', 'الألوان'], 'Sheet1 بقى الكامبينز');
+  const c = rows('الكامبينز');
+  assert.match(String(c[0][0]), /^الكامبينز على منتجات دايركت — /);
+  assert.deepEqual(c[2], ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات', 'ROAS']);
+  // إعلان 222 كتالوج: مش هنا. الأوردر 3 اتلغى: مش محسوب.
+  assert.deepEqual(c.slice(3), [
+    ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 1, 0.5],
+    ['TOTAL', '1 كامبين', '', '', 600, 1, 0.5]]);
+  const t = rows('الأكثر مبيعًا');
+  // Lip Oil عليه سعر و Blush لا: الأوردر 1 بيتقسم بالقطع. الصرف: Lip Oil 600 دايركت + 150 كتالوج، Blush 200 كتالوج. Satin Collection مش منتج.
+  assert.deepEqual(t.slice(3), [
+    [1, 'Blush', 3, 450, 200, 2.25],
+    [2, 'Lip Oil', 1, 100, 750, 0.13],
+    ['', 'TOTAL', 4, 550, 950, 0.58]]);
+  // الكامبين اتقفلت: لسه ظاهرة (صرفت الشهر ده)، رمادي
+  e.doc.ACTIVE_CAMPAIGNS = '{}';
+  e.c.purchasingSync_();
+  assert.equal(rows('الكامبينز')[3][0], 'مقفولة');
+  assert.equal(book.getSheetByName('الكامبينز').attr(4, 2).fc, '#6b7280');
+  assert.match(e.doc.STATUS_PURCH, /✓ 1 كامبين، 2 منتج/);
+});
+
+test('شيت المشتريات: تاب الألوان، كل ألوان المنتج اللي اتباع الشهر ده من الأكتر للأقل والستوك، وفلتر (سلايسر) على المنتج بيفضل زي ما هو', () => {
+  const probe = env(), today = probe.c.todayKey_();
+  const variant = (id, handle, product, title, qty) => ({ id: 'gid://shopify/ProductVariant/' + id, title, inventoryQuantity: qty, product: { handle, title: product } });
+  const variants = [variant(11, 'lip-oil', 'Lip Oil', 'Red', 2), variant(12, 'lip-oil', 'Lip Oil', 'Pink', 15), variant(13, 'lip-oil', 'Lip Oil', 'Nude', 0),
+    variant(21, 'blush', 'Blush', 'Default Title', 1), variant(31, 'brush', 'Brush', 'Default Title', 9)];
+  const line = (title, qty, v) => ({ title, quantity: qty, currentQuantity: qty, variant: { id: 'gid://shopify/ProductVariant/' + v } });
+  const order = (id, lines, x) => Object.assign({ id: 'gid://shopify/Order/' + id, createdAt: today + 'T08:00:00Z', sourceName: 'web',
+    originalTotalPriceSet: { shopMoney: { amount: '500.0' } }, customAttributes: [], lineItems: { nodes: lines }, customerJourneySummary: { lastVisit: null } }, x || {});
+  const created = [order(1, [line('Lip Oil', 3, 11), line('Lip Oil', 5, 12)]), order(2, [line('Lip Oil', 3, 11)]), order(3, [line('Blush', 1, 21)]),
+    order(4, [line('Lip Oil', 9, 13)])];
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), orders: [] });
+  fakeShopify(e, [], { created, variants });
+  e.c.orderStatus_ = id => (String(id).split('/').pop() === '4' ? { code: 'R', revenue: null } : null); // الأوردر 4 رجع
+  Object.assign(e.user, { SHOPIFY_TOKEN: 'TOKEN1', SHOPIFY_TOKEN_EXP: String(Date.now() + 3600000) });
+  e.c.setupAll(); e.c.liveTick(); e.c.liveTick();
+  const made = purchBookFake(e);
+  e.c.purchasingNow();
+  const sh = made[0].getSheetByName('الألوان'), v = sh.getDataRange().getValues();
+  assert.deepEqual(v[2], ['المنتج', 'اللون / النوع', 'القطع المتباعة الشهر ده', 'الستوك دلوقتي']);
+  // Lip Oil (11 قطعة) قبل Blush. Nude مااتباعش (أوردره رجع) بس ظاهر في الآخر. Brush مااتباعش خالص: مش ظاهر.
+  assert.deepEqual(v.slice(3), [['Lip Oil', 'Red', 6, 2], ['Lip Oil', 'Pink', 5, 15], ['Lip Oil', 'Nude', 0, 0], ['Blush', '— (نوع واحد)', 1, 1]]);
+  assert.equal(sh.attr(6, 4).fc, '#b91c1c', 'الستوك صفر أحمر');
+  assert.equal(sh.slicers.length, 1);
+  const sl = sh.slicers[0];
+  assert.deepEqual([sl.range.row, sl.range.col, sl.range.rows, sl.range.cols, sl.row, sl.col, sl.col0], [3, 1, 5, 4, 3, 6, 1], 'الفلتر على عمود المنتج من العناوين لآخر صف');
+  // تحديث تاني: نفس السلايسر، والرينج على الصفوف الجديدة
+  e.c.purchasingSync_();
+  assert.equal(sh.slicers.length, 1, 'مااتعملش سلايسر تاني');
+  assert.equal(sh.slicers[0], sl);
+});
+
 test('صرف الكتالوج بيتسحب على 7 أيام في المرة، ولو Meta قالت فترة أصغر بيتقسم لحد يوم واحد', () => {
   const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
   const e = env({ ads: { [A1]: [adRow(today, '222', 100)] } });

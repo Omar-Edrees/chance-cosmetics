@@ -124,6 +124,7 @@ function restStages_() {
   });
   stages.push({ name: 'مطابقة الصرف', fn: manual => netTier_(manual ? 2 : 3, () => runSpendCheck_(manual)) });
   stages.push({ name: 'أيام ناقصة', fn: () => catchUpGap_() });
+  stages.push({ name: 'شيت المشتريات', fn: () => purchasingSync_() });
   stages.push({ name: 'Health', fn: draw(() => writeHealth_()) });
   return stages;
 }

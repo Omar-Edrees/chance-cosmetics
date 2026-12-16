@@ -5,7 +5,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.122.0',
+  VERSION: '1.123.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -77,6 +77,7 @@ const SETTINGS_SPEC = [
   ['costs.return_shipping', '53.7', 'رسوم الرجوع: اللي بوسطة بتاخده على الأوردر اللي رجع (رفض استلام أو مرتجع)، وده كل اللي الأوردر ده بيخسره (زي شيت الحدود وتقرير ديسمبر)، من غير تغليف، والبضاعة بترجع تتباع. متوسط نوفمبر 2026 من تقرير الحسابات (11,766 ÷ 219)'],
   ['costs.return_less', '20', 'قديم: مش بيتاخد طول ما costs.return_shipping فيه رقم (كان: المرتجع بيكلّف شحنة ناقص المبلغ ده)'],
   ['costs.other', '', 'تكاليف تانية على كل شحنة (غير التغليف)، فاضي = 0'],
+  ['purchasing.sheet_url', '', 'لينك شيت المشتريات (لفريق المشتريات): بيتكتب لوحده لما تدوس 🛒 من المنيو أول مرة. ممكن تحط لينك شيت تاني فاضي بدله'],
   ['costs.sheet_url', 'https://docs.google.com/spreadsheets/d/1Y2B6V4jEzQJ3TuPHo9gfAjXCZqQFuBmGfIkozv1JYL0/edit', 'لينك شيت حدود الإعلانات: تاب «تكلفة المنتجات» بيتملى منه مرة واحدة بس وهو فاضي، وبعدها ثابت مابيتغيرش. فاضي = بتلصقه بإيدك'],
   ['costs.packaging_piece', '15.4', 'تغليف الأوردر بالجنيه: باكينج واحد لكل أوردر مهما كان فيه كام قطعة، بيتحسب على الأوردر اللي اتسلّم بس (زي شيت الحدود)'],
   ['costs.collection_pct', '', 'فرق التحصيل كنسبة من قيمة الأوردر المتسلّم (0.017 أو 1.7%). فاضي = 0 زي حساب الأونر للمكسب والخسارة (تقرير نوفمبر وديسمبر). شيت الحدود بيطرح 1.7%'],
