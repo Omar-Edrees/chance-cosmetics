@@ -240,7 +240,7 @@ function addProductsFromLinks_(slugs) {
   const ask = slugs.filter(s => miss[s] !== today && !/\//.test(s)).slice(0, 40);
   let res = [];
   try {
-    res = UrlFetchApp.fetchAll(ask.map(slug => ({ url: 'https://' + domain + '/products/' + encodeURIComponent(slug) + '.js', muteHttpExceptions: true })));
+    res = netFetchAll_('store', ask.map(slug => ({ url: 'https://' + domain + '/products/' + encodeURIComponent(slug) + '.js', muteHttpExceptions: true })));
   } catch (e) { res = []; }
   ask.forEach((slug, i) => {
     try {

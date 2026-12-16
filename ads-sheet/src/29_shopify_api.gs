@@ -87,7 +87,7 @@ function shopifyCallback_(p) {
   if (!p.state || p.state !== up.getProperty('SHOPIFY_STATE')) throw new Error('الطلب ده قديم أو مش من الشيت. ابدأ الربط من المنيو تاني.');
   if (String(p.shop || '').toLowerCase() !== shopifyDomain_()) throw new Error('المتجر ' + p.shop + ' مش متجر الشيت (' + shopifyDomain_() + ').');
   if (!shopifyHmacOk_(p, secret)) throw new Error('توقيع شوبيفاي مش مطابق. اتأكد إن الـ Client secret صح، وابدأ الربط تاني.');
-  const r = UrlFetchApp.fetch('https://' + shopifyDomain_() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
+  const r = netFetch_('shopify', 'https://' + shopifyDomain_() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
     payload: { client_id: clientId, client_secret: secret, code: p.code, expiring: '1' } });
   const body = shopifyJson_(r);
   if (r.getResponseCode() !== 200 || !body.access_token) throw new Error('شوبيفاي رفض الكود (' + r.getResponseCode() + '): ' + String(r.getContentText()).slice(0, 200));
@@ -112,7 +112,7 @@ function shopifyToken_() {
   if (!token) return '';
   const exp = Number(up.getProperty('SHOPIFY_TOKEN_EXP') || 0);
   if (!exp || Date.now() < exp - 600000) return token;
-  const r = UrlFetchApp.fetch('https://' + shopifyDomain_() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
+  const r = netFetch_('shopify', 'https://' + shopifyDomain_() + '/admin/oauth/access_token', { method: 'post', muteHttpExceptions: true,
     payload: { client_id: up.getProperty('SHOPIFY_CLIENT_ID'), client_secret: up.getProperty('SHOPIFY_CLIENT_SECRET'),
       grant_type: 'refresh_token', refresh_token: up.getProperty('SHOPIFY_REFRESH') || '' } });
   const body = shopifyJson_(r);
@@ -126,7 +126,7 @@ function shopifyToken_() {
 /* One GraphQL Admin API query (read-only), with retries when Shopify says slow down. */
 function shopifyGql_(query, variables) {
   for (let i = 0; ; i++) {
-    const r = UrlFetchApp.fetch('https://' + shopifyDomain_() + '/admin/api/' + SHOPIFY.API + '/graphql.json', { method: 'post',
+    const r = netFetch_('shopify', 'https://' + shopifyDomain_() + '/admin/api/' + SHOPIFY.API + '/graphql.json', { method: 'post',
       contentType: 'application/json', muteHttpExceptions: true, headers: { 'X-Shopify-Access-Token': shopifyToken_() },
       payload: JSON.stringify({ query: query, variables: variables || {} }) });
     const code = r.getResponseCode(), body = shopifyJson_(r);

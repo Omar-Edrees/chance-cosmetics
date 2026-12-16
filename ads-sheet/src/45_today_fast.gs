@@ -67,9 +67,9 @@ function todayTick() {
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
   LOCK_UNTIL_ = run.start + T.LOCK_MS; // Actions & Analysis writing: wait for it, not 60 seconds
   try {
-    step_(run, 'أوردرات', () => syncOrders_());
+    step_(run, 'أوردرات', () => netTier_(1, () => syncOrders_()));
     const today = todayKey_();
-    step_(run, 'صرف', () => syncAds_(today, today, true));
+    step_(run, 'صرف', () => netSoft_('LIVE_META', () => netTier_(1, () => syncAds_(today, today, true))));
     step_(run, 'كروت', () => refreshShopCards_());
     const w = step_(run, 'رسم', () => tryLock_(() => {
       rebuildDaily_(ADMAP_CHANGED_ || ORDERS_REREAD_ ? '' : today);

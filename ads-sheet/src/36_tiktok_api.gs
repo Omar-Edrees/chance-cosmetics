@@ -24,7 +24,7 @@ function tiktokCall_(path, params, body) {
   const opt = { muteHttpExceptions: true, headers: token ? { 'Access-Token': token } : {} };
   if (body) { opt.method = 'post'; opt.contentType = 'application/json'; opt.payload = JSON.stringify(body); }
   for (let a = 0; a < 3; a++) {
-    const r = UrlFetchApp.fetch(TT.BASE + path + q, opt), status = r.getResponseCode();
+    const r = netFetch_('tiktok', TT.BASE + path + q, opt), status = r.getResponseCode();
     let p;
     try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('TikTok رجع رد مش مفهوم (HTTP ' + status + ').'); }
     if (status >= 200 && status < 300 && Number(p.code) === 0) return p.data || {};

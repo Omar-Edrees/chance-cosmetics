@@ -21,7 +21,7 @@
  *
  * Meta (read-only): spend, impressions, reach, link clicks and 3-second video plays per campaign, ad set and ad for each
  * window (reach doesn't add up, so each level is read on its own), every 3 hours and when the day changes, kept in the
- * hidden tab "Meta Campaigns Raw". Budgets every update. Running = has an ACTIVE ad now (11_active_ads.gs).
+ * hidden tab "Meta Campaigns Raw". Budgets and statuses every half hour. Running = has an ACTIVE ad now (11_active_ads.gs).
  */
 const MC = {
   TAB: 'Meta Campaigns', RAW: 'Meta Campaigns Raw', EVERY_MS: 3 * 3600000, FRESH_MS: 30 * 60000, AT_KEY: 'MCAMP_AT', DAY_KEY: 'MCAMP_DAY',
@@ -127,7 +127,7 @@ function mcStatuses_() {
  */
 function metaPost_(path, params, ask) {
   if (!confirmAct_(ask)) { const c = new Error('اتلغى: ماوافقتش على التغيير في Meta، فمااتبعتش حاجة.'); c.cancelled = true; throw c; }
-  const r = UrlFetchApp.fetch(metaUrl_(path, {}), { method: 'post', payload: params, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + metaToken_() } });
+  const r = netTier_(1, () => netFetch_('meta', metaUrl_(path, {}), { method: 'post', payload: params, muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + metaToken_() } }));
   let p = {};
   try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('Meta رجعت رد مش مفهوم (HTTP ' + r.getResponseCode() + ').'); }
   if (r.getResponseCode() < 300 && !p.error) return p;
@@ -153,8 +153,8 @@ function tiktokPost_(path, body, ask) {
   if (!confirmAct_(ask)) { const c = new Error('اتلغى: ماوافقتش على التغيير في TikTok، فمااتبعتش حاجة.'); c.cancelled = true; throw c; }
   const token = tiktokToken_();
   if (!token) throw new Error('TikTok مش متربط. من المنيو: الإعدادات ← ربط TikTok.');
-  const r = UrlFetchApp.fetch(TT.BASE + path, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body),
-    muteHttpExceptions: true, headers: { 'Access-Token': token } });
+  const r = netTier_(1, () => netFetch_('tiktok', TT.BASE + path, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body),
+    muteHttpExceptions: true, headers: { 'Access-Token': token } }));
   let p = {};
   try { p = JSON.parse(r.getContentText()); } catch (e) { throw new Error('TikTok رجع رد مش مفهوم (HTTP ' + r.getResponseCode() + ').'); }
   if (r.getResponseCode() < 300 && Number(p.code) === 0) return p.data || {};
@@ -341,18 +341,19 @@ function ensureMcToggleTrigger_(have) {
  * the others when an hour old; the catalog kinds once a day and the new ones), so the button doesn't read it all again.
  */
 function refreshMetaCamps_(force) {
-  if (accounts_('TIKTOK').length && tiktokToken_() && (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000)) {
-    try { propSetBig_(MCP.TT_STATE, JSON.stringify(fetchTikTokStates_())); } catch (e) { console.error('tiktok states: ' + errText_(e)); }
+  const props = PropertiesService.getDocumentProperties(), stateDue = k => force || Date.now() - Number(props.getProperty(k) || 0) >= MCP.STATE_MS;
+  if (accounts_('TIKTOK').length && tiktokToken_() && stateDue(MCP.TT_AT) && (force || !DEADLINE_ || DEADLINE_ - Date.now() > 60000)) {
+    try { propSetBig_(MCP.TT_STATE, JSON.stringify(fetchTikTokStates_())); props.setProperty(MCP.TT_AT, String(Date.now())); } catch (e) { console.error('tiktok states: ' + errText_(e)); }
   }
   if (!accounts_('META').length) return false;
-  const props = PropertiesService.getDocumentProperties(), at = Number(props.getProperty(MC.AT_KEY) || 0), today = todayKey_();
+  const at = Number(props.getProperty(MC.AT_KEY) || 0), today = todayKey_();
   const room = ms => force || !DEADLINE_ || DEADLINE_ - Date.now() > ms, day = today + '|' + mcDays_(); // a new day or new decision days: new windows
-  // What's due: the windows, the periods of B2 (Hook rate, frequency and content views; the chosen one every update: its
+  // What's due: the windows, the periods of B2 (Hook rate, frequency and content views; the chosen one every half hour: its
   // numbers move all day), every campaign's spend since it started (once a day: the stopped ones that were good their whole
-  // life) and the budgets and statuses (every update). All asked from Meta at once (in parallel), not one after the other.
+  // life) and the budgets and statuses (every half hour, MCP.STATE_MS). All asked from Meta at once (in parallel).
   const W = (props.getProperty(MC.DAY_KEY) !== day || Date.now() - at >= (force ? MC.FRESH_MS : MC.EVERY_MS)) && room(90000) ? mcCampReqs_() : null;
-  const D = room(60000) ? mcPeriodsDue_() : { due: [] }, P = D.due.length ? mcPeriodReqs_(D.due) : null;
-  const L = props.getProperty(MCP.LIFE_DAY) !== today && room(60000) ? mcLifeReqs_() : null, B = mcBudgetReqs_();
+  const D = room(60000) ? mcPeriodsDue_(force) : { due: [] }, P = D.due.length ? mcPeriodReqs_(D.due) : null;
+  const L = props.getProperty(MCP.LIFE_DAY) !== today && room(60000) ? mcLifeReqs_() : null, B = stateDue(MCP.STATE_AT) ? mcBudgetReqs_() : null;
   const groups = [W, P, L, B], lists = time_('Meta Campaigns — Meta', () => mcInsights_([].concat.apply([], groups.map(g => (g ? g.reqs : [])))));
   let at0 = 0;
   const take = g => { if (!g) return null; const x = lists.slice(at0, at0 + g.reqs.length); at0 += g.reqs.length; return x; };
@@ -406,11 +407,12 @@ function refreshMetaCamps_(force) {
     });
   } catch (e) { console.error('meta camps new ids: ' + errText_(e)); }
   propGetBig_(MC.ACTIVE_ADS).split(',').filter(Boolean).forEach(x => ids.add(String(x)));
-  if (ids.size && bl.some(Boolean)) { // Meta answered (a failed read keeps the last budgets, not none)
+  if (B && ids.size && bl.some(Boolean)) { // Meta answered (a failed read keeps the last budgets, not none)
     try {
       const b = mcBudgetsOf_(B, bl, Array.from(ids));
       propSetBig_(MC.BUDGETS, JSON.stringify(b.budgets));
       if (Object.keys(b.status).length) propSetBig_(MCP.STATUS, JSON.stringify(b.status));
+      props.setProperty(MCP.STATE_AT, String(Date.now()));
     } catch (e) { console.error('budgets: ' + errText_(e)); }
   }
   return true;
@@ -749,23 +751,30 @@ function mcShownTarget_(n, s) {
 }
 
 /*
- * The stopped good ones (🔁) show the numbers of mcGoodPeriod_() (الشهر ده): one whose numbers there are under the
- * break-even the row shows there (mcShownTarget_: its own orders of those days, else its 21 days), with enough spent
- * there to say (MIN_ORDERS orders or one break-even order's cost), isn't shown as good (⏸, with the numbers), so what the
- * row says and its red / green never disagree.
+ * The stopped good ones (🔁) are shown with the numbers of mcGoodPeriod_() (الشهر ده), or their whole life when they didn't
+ * spend this month (life: mcLifeLook_). Shown only when those numbers say they make money before the fixed costs
+ * (1.121.0, the owner's rule): the row's own كسبان / خسران (econProfit_, the same number the row shows) above 0, however
+ * little was spent. One that loses there isn't good (⏸, with the numbers), so a stopped campaign that loses money is never
+ * offered back. A row with no كسبان / خسران (a break-even with no order value): its ROAS against the break-even before the
+ * fixed costs. One with no numbers at all (TikTok that didn't spend this month) stays as the 21 days said.
  */
-function mcRecheckGood_(list, plat, look) {
+function mcRecheckGood_(list, plat, look, life) {
   list.forEach(c => {
     if (c.active || !c.verdict || c.verdict.code !== '🔁') return;
-    const s = look.get(plat + '|campaign|' + c.id);
+    const key = plat + '|campaign|' + c.id, m = look.get(key), month = !!(m && m.spend > 0), s = month ? m : life && life.get(key);
     if (!s || !(s.spend > 0)) return;
-    const tg = mcShownTarget_(c, s).tg, P = mcPre_(tg), T = P.v || (P.loss ? Infinity : null), tax = 1 + taxRate_();
-    const cpa = T && isFinite(T) ? (tg.aov || 0) * tax / T : 0;
+    const shown = mcShownTarget_(c, s), tg = shown.tg, P = mcPre_(tg), T = P.v || (P.loss ? Infinity : null);
+    const pf = shown.be ? econProfit_(s, plat, tg, shown.N) : null, profit = pf && typeof pf.pre === 'number' && isFinite(pf.pre) ? pf.pre : null;
+    const where = month ? mcGoodPeriod_() : 'طول عمرها', nums = 'صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend);
+    if (profit !== null) {
+      if (profit > 0) return;
+      c.verdict = { code: '⏸', word: MC.WORDS.campaign['⏸'], metric: '',
+        reason: where + ' خسرانة قبل المصاريف الثابتة ' + econF_(profit) + ' (' + nums + ')' };
+      return;
+    }
     if (!T || s.rev / s.spend >= T) return;
-    if (s.utm < MC.MIN_ORDERS && !(cpa > 0 && s.spend * tax >= cpa)) return; // too little spent there to say (one break-even order's cost)
     c.verdict = { code: '⏸', word: MC.WORDS.campaign['⏸'], metric: '',
-      reason: mcGoodPeriod_() + ' تحت التعادل (صرف ' + Math.round(s.spend) + ' و ' + s.utm + ' أوردر ورؤاس ' + round2_(s.rev / s.spend) + '، و' +
-        (isFinite(T) ? mcPreText_(tg) : 'التعادل ∞: أوردراتها بتخسر حتى من غير إعلان') + ')' };
+      reason: where + ' تحت التعادل (' + nums + '، و' + (isFinite(T) ? mcPreText_(tg) : 'التعادل ∞: أوردراتها بتخسر حتى من غير إعلان') + ')' };
   });
   return list.filter(c => c.active || c.verdict.code === '🔁');
 }
@@ -776,8 +785,9 @@ function mcBySpend_(a, b) { return (b.w[3].spend - a.w[3].spend) || (b.w[14].spe
 /* ---------- The tab: a period chosen in B2 (today by default), Meta then TikTok ---------- */
 
 /*
- * PTAB: hidden, what Meta says for every period of B2 (Hook rate, frequency, content views), the chosen one every update
- * and the others every PERIOD_MS. CTAB: hidden, every period's numbers of the tab ready to write, so a new choice in B2
+ * PTAB: hidden, what Meta says for every period of B2 (Hook rate, frequency, content views), the chosen one every CHOSEN_MS
+ * and the others every PERIOD_MS (1.121.0: 30 minutes and 3 hours, were every update and every hour; Google's daily
+ * limit of calls ran out), the others only while the day's calls leave room for extras (netAllowed_(3)). CTAB: hidden, every period's numbers of the tab ready to write, so a new choice in B2
  * shows at once (mcApplyPeriod_). DATA: the property of 1.87 and before (one period), emptied on the first read.
  */
 const MCP = {
@@ -786,7 +796,9 @@ const MCP = {
   // The stopped campaigns that were good show the numbers of this period (الشهر ده, from 1.119.0; آخر 14 يوم before) whatever
   // B2 says; one that didn't spend this month shows its whole life (mcLifeLook_).
   GOOD_PERIOD: 'الشهر ده', ROWS: 'MCAMP_ROWS', LINKS: 'MCAMP_LINKS',
-  PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3600000,
+  PTAB: 'Meta Campaigns Period', CTAB: 'Meta Campaigns Cache', CACHE: 'MCAMP_CACHE', PERIOD_MS: 3 * 3600000, CHOSEN_MS: 30 * 60000,
+  // The budgets and statuses (ON / OFF), and TikTok's: every STATE_MS (1.121.0; were every update, every 10 minutes).
+  STATE_MS: 30 * 60000, STATE_AT: 'MCAMP_STATE_AT', TT_AT: 'MCAMP_TT_AT',
   HEADERS: ['الحساب', 'المؤشر', 'الحالة', 'ON / OFF', 'الكامبين / الأد سيت / الإعلان', 'المنتج', 'الميزانية اليومية', 'الصرف', 'أوردرات المنصة', 'أوردرات شوبيفاي (UTM)',
     '+ تقديري (من جوه التطبيق)', 'الدوبليكيشن', 'Shopify ROAS', 'تعادل ROAS', 'CPP', 'تعادل CPP', 'كسبان / خسران (جنيه)', 'بعد المصاريف الثابتة (جنيه)', 'AOV', 'التحويل', 'Cost / content view', 'CPM', 'CTR', 'Hook rate', 'الفريكونسي',
     'المترك الواقع', 'السبب', 'القرار (تعمل إيه)', '➕ تاسك', 'ID'],
@@ -892,13 +904,15 @@ function mcPeriodData_() {
  * every time, the others when their read is older than an hour (or their days moved).
  */
 function mcRefreshPeriods_() { const D = mcPeriodsDue_(); if (D.due.length) mcSavePeriods_(D, fetchMcPeriods_(D.due)); }
-function mcPeriodsDue_() {
+/* The periods to read now (force = the 📊 button: the one in B2 whatever its age). */
+function mcPeriodsDue_(force) {
   const props = PropertiesService.getDocumentProperties();
   if (props.getProperty(MCP.DATA + '_N')) { propSetBig_(MCP.DATA, ''); props.deleteProperty(MCP.DATA + '_N'); }
   const have = mcPeriodData_(), choice = mcChoice_(), now = Date.now();
   const due = MCP.PERIODS.map(mcPeriod_).filter(p => {
-    const h = have[p.label];
-    return p.label === choice || !h || h.from !== p.from || h.to !== p.to || now - h.ms >= MCP.PERIOD_MS;
+    const h = have[p.label], gone = !h || h.from !== p.from || h.to !== p.to;
+    if (p.label === choice) return force || gone || now - h.ms >= MCP.CHOSEN_MS;
+    return (gone || now - h.ms >= MCP.PERIOD_MS) && netAllowed_(3);
   });
   return { due: due, have: have, now: now };
 }
@@ -1161,9 +1175,12 @@ function writeMetaCamps_() {
     ['META', 'TIKTOK'].forEach(p => { const walk = n => { look.set(p + '|' + n.level + '|' + n.id, n.sum); n.kids.forEach(walk); }; dup[p].camps.forEach(walk); });
     return look;
   });
-  // The stopped good ones are shown with the numbers of آخر 14 يوم: under break-even there = not good (mcRecheckGood_).
-  const gi = MCP.PERIODS.indexOf(mcGoodPeriod_()), lifeGood = hasMeta ? mcRecheckGood_(mcLifeGood_(tree.camps, prods), 'META', looks[gi]) : [];
-  mcRecheckGood_(tree.camps, 'META', looks[gi]); mcRecheckGood_(tt, 'TIKTOK', looks[gi]);
+  // The stopped good ones are shown with the numbers of this month (or their whole life when they didn't spend this month):
+  // losing money there before the fixed costs = not good (mcRecheckGood_).
+  const gi = MCP.PERIODS.indexOf(mcGoodPeriod_()), lifeAll = hasMeta ? mcLifeGood_(tree.camps, prods) : [];
+  const lifeLook = hasMeta ? mcLifeLook_(tree.camps.concat(lifeAll), looks[gi]) : new Map();
+  const lifeGood = hasMeta ? mcRecheckGood_(lifeAll, 'META', looks[gi], lifeLook) : [];
+  mcRecheckGood_(tree.camps, 'META', looks[gi], lifeLook); mcRecheckGood_(tt, 'TIKTOK', looks[gi]);
   const pall = mcPeriodData_(), pdataOf = pi => { const x = pall[pers[pi].label]; return x && x.from === pers[pi].from && x.to === pers[pi].to ? x : null; };
 
   const g = todayGrid_(), wins = tree.wins, props = PropertiesService.getDocumentProperties(), readAt = Number(props.getProperty(MC.AT_KEY) || 0);
@@ -1296,7 +1313,7 @@ function writeMetaCamps_() {
     run.sort((a, b) => (MC.ORDER[a.verdict.code] - MC.ORDER[b.verdict.code]) ||
       ((sortLook.get(plat + '|campaign|' + b.id) || dupZero_()).spend - (sortLook.get(plat + '|campaign|' + a.id) || dupZero_()).spend)).forEach(c => draw(c));
     if (!run.length) { g.set(r, 1, 'مفيش كامبينات ' + label + ' شغالة دلوقتي', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
-    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر ' + dayWord_(mcSpan_()) + ' مع بعض ومن ' + mcGoodMin_() + ' أوردرات' + (plat === 'META' ? '، أو طول عمرها' : '') + '، ومش تحت التعادل في ' + mcGoodPeriod_() + '): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات والرؤاس والتعادل وكسبان / خسران) مجموع ' + mcGoodPeriod_() +
+    band('🔁 ' + label + ' — واقفة ورؤاسها كان كويس (آخر ' + dayWord_(mcSpan_()) + ' مع بعض ومن ' + mcGoodMin_() + ' أوردرات' + (plat === 'META' ? '، أو طول عمرها' : '') + '، وكسبانة قبل المصاريف الثابتة في أرقامها اللي تحت): لو وقفتها بالغلط رجّعها (' + good.length + ') — أرقامها (الصرف والأوردرات والرؤاس والتعادل وكسبان / خسران) مجموع ' + mcGoodPeriod_() +
       ' كله، مش الفترة اللي في B2' + (plat === 'META' ? '؛ واللي ماصرفتش الشهر ده أرقامها طول عمرها (الصرف والأوردرات والمبيعات)' : ''), '#0e7490');
     // One that spent this month: that month's numbers (with its ad sets and ads). One that didn't: its whole life, the
     // campaign's row only (its ad sets' lives aren't read), and the reason says so.
@@ -1309,7 +1326,7 @@ function writeMetaCamps_() {
     if (!good.length) { g.set(r, 1, 'مفيش', { fc: '#6b7280' }); g.merge(r, 1, 1, W); ids.push(['#' + r, 0, 0]); r++; }
     g.set(r, 1, ''); ids.push(['#' + r, 0, 0]); r++;
   };
-  if (hasMeta) table('META', 'META', tree.camps, lifeGood, mcLifeLook_(tree.camps.concat(lifeGood), looks[gi]));
+  if (hasMeta) table('META', 'META', tree.camps, lifeGood, lifeLook);
   if (hasTT) table('TIKTOK', 'TIKTOK', tt);
 
   // Everything that changes with B2, for period pi: put(row, column, value, style). The dates (row 2), the note (row 3),
@@ -1461,7 +1478,7 @@ function writeMetaCamps_() {
   });
   propSetBig_(MCP.LINKS, JSON.stringify({ gid: sh.getSheetId(), rows: campRows }));
   try { todayOfferRelink_(); } catch (e) { console.error('today offer links: ' + errText_(e)); }
-  const drew = writeGrid_(sh, g);
+  const after = gridAfterStart_(MC.TAB), drew = writeGrid_(sh, g);
   // The notes of each row (of the period shown; the other periods' notes are in the cache, for B2): تعادل ROAS and تعادل
   // CPP before the fixed costs and how, short; كسبان / خسران and بعد المصاريف الثابتة: what's in them.
   if (drew) try {
@@ -1488,7 +1505,7 @@ function writeMetaCamps_() {
     sh.getRange(5, 1, Math.max(sh.getLastRow() - 4, 1), 1).setFontSize(10);
     cardRows.forEach(x => sh.getRange(x, 1).setFontSize(12));
   } catch (e) { console.error('card titles: ' + errText_(e)); }
-  if (!drew && same) return;
+  if (!drew && same && !after) { gridAfterDone_(MC.TAB); return; }
   if (!same) {
     try { sh.setRowGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE); } catch (e) { /* قديم */ }
     ids.forEach((x, i) => {
@@ -1515,6 +1532,7 @@ function writeMetaCamps_() {
   sh.getRange(3, 1, 1, W).setWrap(true);
   // Freezing the first 4 columns fails while a title merged across the whole width crosses them: then nothing is frozen.
   try { sh.setFrozenColumns(MCP.NAME_COL); } catch (e) { /* عنوان مدموج على العرض كله */ }
+  gridAfterDone_(MC.TAB);
 }
 
 /*

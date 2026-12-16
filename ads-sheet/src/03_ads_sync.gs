@@ -95,9 +95,16 @@ function mergeRaw_(sheetName, headers, fresh, since, until, accountKeys, keyCols
  * Read everything first (no lock), then write inside the lock: only the pulled days change (mergeRaw_).
  * quick = spend only (the ⚡ button): no catalog split, which the 15-minute update brings.
  */
-function syncAds_(since, until, quick) {
-  const meta = time_('Meta — قراءة', () => fetchMetaAds_(since, until));
-  const tt = time_('TikTok — قراءة', () => fetchTikTokTab_(since, until));
+/*
+ * fresh (the 15-minute update): when the 5-minute run read today's Meta and TikTok less than ADS_FRESH_MS ago, those rows
+ * are the ones it just wrote, so only the catalog split is read (1.121.0: Google's daily limit of calls).
+ */
+const ADS_FRESH = { KEY: 'ADS_TODAY_AT', MS: 4 * 60000 };
+function syncAds_(since, until, quick, fresh) {
+  const props = PropertiesService.getDocumentProperties(), today = todayKey_(), isToday = since === today && until === today;
+  const skip = !!fresh && isToday && Date.now() - Number(props.getProperty(ADS_FRESH.KEY) || 0) < ADS_FRESH.MS, none = { ads: [], acc: [], accounts: [], links: {} };
+  const meta = skip ? none : time_('Meta — قراءة', () => fetchMetaAds_(since, until));
+  const tt = skip ? none : time_('TikTok — قراءة', () => fetchTikTokTab_(since, until));
   const cat = quick ? null : time_('Meta كتالوج — قراءة', () => syncCatalog_(since, until));
   const ads = meta.ads.concat(tt.ads), acc = meta.acc.concat(tt.acc), keys = meta.accounts.concat(tt.accounts);
   withLock_(() => {
@@ -105,6 +112,7 @@ function syncAds_(since, until, quick) {
     mergeRaw_(APP.T.ACC_RAW, ACC_HEADERS, acc, since, until, keys, [0, 1, 2], [2]);
     if (cat) mergeCatalog_(cat.rows, since, until, cat.keys);
   });
+  if (isToday && quick && meta.accounts.length) props.setProperty(ADS_FRESH.KEY, String(Date.now())); // the 5-minute run's read
   time_('Ad Map', () => updateAdMap_(ads, tt.links, false));
-  return { ads: ads.length, since: since, until: until };
+  return { ads: ads.length, since: since, until: until, fresh: skip };
 }

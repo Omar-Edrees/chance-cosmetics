@@ -299,6 +299,7 @@ function analysisTick() {
   if (props.getProperty('TRIGGERS_PAUSED') || (!mcDue() && !anaDue())) return;
   DEADLINE_ = start + 4.5 * 60000;
   resetCaches_();
+  netRunStart_('analysis');
   const took = [], t0 = () => Date.now(), secs = t => Math.round((Date.now() - t) / 1000) + 'ث';
   try {
     if (mcDue()) { const t = t0(); try { refreshMetaCamps_(false); } catch (e) { setStatus_('MCAMP', '✗ ' + errText_(e)); } took.push('Meta ' + secs(t)); }
@@ -313,7 +314,7 @@ function analysisTick() {
     }, lockWait_());
     setStatus_('MC_TICK', (w.skipped ? 'اتأجل (تحديث تاني بيكتب)' : '✓ ' + secs(start)) + (took.length ? ' — ' + took.join('، ') : ''));
   } catch (e) { setStatus_('MC_TICK', '✗ ' + errText_(e)); console.error('analysisTick: ' + errText_(e)); }
-  finally { LOCK_UNTIL_ = 0; }
+  finally { LOCK_UNTIL_ = 0; netRunEnd_(); }
 }
 
 /* What a task made from an action is called: what to do, then the campaign or product on its own line. */
@@ -422,13 +423,13 @@ function anaDrawActions_(sh, today, manual, F, M, errors, frozen) {
   let oldFinds = [];
   try { oldFinds = JSON.parse(propGetBig_(ANA.FIND_KEY) || '[]'); } catch (e) { oldFinds = []; }
   if (props.getProperty(ANA.LAYOUT_KEY) === '3') anaGridStale_(sh, g, first, R, Math.max(N, oldN), C);
-  const drew = writeGrid_(sh, g), relaid = props.getProperty(ANA.LAYOUT_KEY) !== '3';
+  const after = gridAfterStart_(ANA.TAB), drew = writeGrid_(sh, g), relaid = props.getProperty(ANA.LAYOUT_KEY) !== '3';
   props.setProperty(ANA.ROWS_KEY, String(N));
   props.setProperty(ANA.LAYOUT_KEY, '3');
   propSetBig_(ANA.FIND_KEY, JSON.stringify(findRows));
   anaDrawDone_(manual.tasks.filter(done), nums);
   propSetBig_(ANA.TASK_FROZEN_KEY, JSON.stringify(nums.keep));
-  if (!drew && !relaid) return rows;
+  if (!drew && !relaid && !after) { gridAfterDone_(ANA.TAB); return rows; }
   // The ➕ boxes and the lists to choose from, where the rows are now.
   const lastOld = Math.max(oldFinds.length ? oldFinds[oldFinds.length - 1].row : 0, sh.getLastRow());
   if (lastOld >= ANA.TOP) sh.getRange(ANA.TOP, 5, lastOld - ANA.TOP + 1, 1).setDataValidation(null);
@@ -446,6 +447,7 @@ function anaDrawActions_(sh, today, manual, F, M, errors, frozen) {
   sh.getRange(ANA.TOP + 2, 1, Math.max(r - ANA.TOP - 2, 1), 5).setVerticalAlignment('middle');
   bands.forEach(b => sh.getRange(b, 1, 1, 5).setFontSize(13)); // the sections' titles bigger than the rows under them
   sh.getRange(first, R, N, C).setVerticalAlignment('middle');
+  gridAfterDone_(ANA.TAB);
   return rows;
 }
 

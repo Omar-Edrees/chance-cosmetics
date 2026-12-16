@@ -155,6 +155,17 @@ function gridBlocks_(rows, R) {
   });
   return out.length > GRID.MAX_BLOCKS ? [[1, R]] : out;
 }
+/*
+ * What a tab puts on after writeGrid_ (its boxes, lists, groups): due from before the page is written until it's all on
+ * (1.121.0). A run Apps Script cut in between (6 minutes) left FALSE where the boxes were, and the next run, seeing the
+ * page the same, never put them back: now it does. gridAfterStart_ returns whether the last run left them due.
+ */
+function gridAfterStart_(name) {
+  const props = PropertiesService.getDocumentProperties(), due = !!props.getProperty('GA_' + name);
+  if (!due) props.setProperty('GA_' + name, '1');
+  return due;
+}
+function gridAfterDone_(name) { PropertiesService.getDocumentProperties().deleteProperty('GA_' + name); }
 function writeGrid_(sh, g) {
   const R = Math.max(g.rows.length, 1), W = g.width || TODAY.WIDTH, props = PropertiesService.getDocumentProperties(), name = sh.getName();
   const pick = k => { const out = []; for (let r = 0; r < R; r++) { const line = []; for (let c = 0; c < W; c++) { const x = (g.rows[r] || [])[c]; line.push(x ? x[k] : (k === 'v' ? '' : k === 'fc' ? '#000000' : k === 'b' ? 'normal' : k === 'nf' ? 'General' : k === 'al' ? 'left' : null)); } out.push(line); } return out; };
@@ -269,7 +280,7 @@ function todayClosing_(g, today, sum, rows, gap) {
   g.fill(1, 2, 6, { bg: S.DARK });
   g.merge(1, 1, 1, 7);
   const p = today.split('-').map(Number), shown = Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)), 'UTC', 'dd-MMM-yyyy');
-  [['Closing Date', shown], ['Status', 'LIVE — بيتحدث لوحده (نسخة الكود ' + APP.VERSION + ')'], ['Last Update', nowText_()],
+  [['Closing Date', shown], ['Status', 'LIVE — بيتحدث لوحده (نسخة الكود ' + APP.VERSION + ')'], ['Last Update', netStaleNote_() || nowText_()],
     ['Orders Source', pixel ? '⚠️ مشتريات البيكسل (مش أوردرات حقيقية)' : 'Shopify (UTM)']].forEach((x, i) => {
     g.set(3 + i, 1, x[0], { bg: S.LABEL, b: 'bold' });
     g.set(3 + i, 2, x[1], { al: 'right' });
