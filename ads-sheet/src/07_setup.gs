@@ -361,20 +361,20 @@ function refreshNow() {
  */
 function quickRefresh() {
   try {
-    let r;
-    try { r = fastRun_(true); } catch (e) {
-      if (!propsQuotaErr_(e)) throw e;
-      propsGuard_(true); // the 500 KB of properties were full: what's made again by itself goes, and ⚡ once more
-      r = fastRun_(true);
-    }
+    const r = fastRun_(true);
     alert_((r.skipped ? 'الأرقام اتقرت واتحفظت، بس في تحديث تاني بيكتب التابات دلوقتي، فـ Today و ' + MC.TAB + ' هيترسموا في التحديث الجاي.\n'
       : 'اتحدث في ' + r.secs + ' ثانية ✅\n') + r.took.split('، ').join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
       '\n\nكروت شوبيفاي، وجدول الأكاونتات، والرصيد، وفانل النهارده، و ' + MC.TAB + '. والباقي من زرار 🔄، أو لوحده كل 3 ساعات.');
     ss_().setActiveSheet(tab_(APP.T.TODAY));
   } catch (e) {
     // Still full: what's in it, so it can be told (Health has the same).
+    // The 500 KB of properties were full: what's made again by itself goes, and the update runs again by itself a minute
+    // later, in a run of its own (again in this one went past Google's 6 minutes, 1.132.0).
     let more = '';
-    if (propsQuotaErr_(e)) { try { propsGuard_(true); more = '\n\nنسخة الكود ' + APP.VERSION + ' — المساحة المخفية:\n' + getStatus_('PROPS'); } catch (e2) { more = '\n\nنسخة الكود ' + APP.VERSION; } }
+    if (propsQuotaErr_(e)) {
+      try { propsGuard_(true); runLater_('fastRetry', 60000); more = '\n\nالمساحة اتفضت، والتحديث هيشتغل تاني لوحده بعد دقيقة.'; } catch (e2) { /* تحت */ }
+      try { more += '\n\nنسخة الكود ' + APP.VERSION + ' — المساحة المخفية:\n' + getStatus_('PROPS'); } catch (e2) { /* مش مهم */ }
+    }
     alert_('التحديث السريع ماكملش:\n' + errText_(e) + more);
   }
 }

@@ -121,7 +121,7 @@ function env(options) {
     if (!/graph\.facebook\.com/.test(url)) { requests.push(url); const r = shop(url); return { getResponseCode: () => r.code, getContentText: () => JSON.stringify(r.body) }; }
     const body = reply(url); return { getResponseCode: () => 200, getContentText: () => JSON.stringify(body) };
   };
-  const triggers = [];
+  const triggers = [], cache = {};
   const trigger = fn => { const b = { timeBased: () => b, everyMinutes: () => b, everyHours: () => b, after: () => b, atHour: () => b, nearMinute: () => b, everyDays: () => b, forSpreadsheet: () => b, onEdit: () => b,
     inTimezone: () => b, create: () => { const t = { getHandlerFunction: () => fn }; triggers.push(t); return t; } }; return b; };
   const c = load('ads-sheet', {
@@ -140,6 +140,8 @@ function env(options) {
     UrlFetchApp: { fetch: url => response(url), fetchAll: reqs => reqs.map(r => response(r.url)) },
     Charts: { ChartType: { LINE: 'LINE', COLUMN: 'COLUMN', BAR: 'BAR', PIE: 'PIE', COMBO: 'COMBO' }, ChartHiddenDimensionStrategy: { SHOW_BOTH: 'SHOW_BOTH' } },
     ScriptApp: { getProjectTriggers: () => triggers.slice(), deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1), newTrigger: trigger },
+    CacheService: { getDocumentCache: () => ({ get: k => (k in cache ? cache[k] : null), getAll: ks => { const o = {}; ks.forEach(k => { if (k in cache) o[k] = cache[k]; }); return o; },
+      put: (k, v) => { cache[k] = String(v); }, putAll: m => { Object.keys(m).forEach(k => { cache[k] = String(m[k]); }); }, remove: k => { delete cache[k]; } }) },
   });
   // The real archive (12k old orders) only where a test asks for it; opt.archive = [orders] gives a small one.
   if (opt.archive !== true) { const arch = typeof opt.archive === 'function' ? opt.archive(c) : opt.archive || []; c.archiveOrders_ = () => arch; }
@@ -1215,7 +1217,7 @@ test('الرسم (1.120.0): الصفوف اللي اتغيرت بس، والتن
     assert.deepEqual(w, [['bg', 20, 1], ['v', 20, 1]], 'صف اتغير لونه: تنسيقه وقيمه هو بس');
     assert.ok(g.restyled && !g.looked);
     // يوم جديد: الصفحة كلها بالتنسيق تاني (لو حاجة اتغيرت أو اتحركت بإيد حد)
-    const st = JSON.parse(e.c.propGetBig_('GS_Grid Test')); st.day = '2000-01-01'; e.c.propSetBig_('GS_Grid Test', JSON.stringify(st));
+    const st = e.c.gridState_('Grid Test'); st.day = '2000-01-01'; e.c.gridStateSave_('Grid Test', JSON.stringify(st));
     g = g1(); g.set(12, 2, 650); g.set(20, 3, 'x', { bg: '#ff0000' });
     w.length = 0;
     e.c.writeGrid_(sh, g);
@@ -5394,25 +5396,45 @@ test('مساحة الإعدادات المخفية (حد جوجل 500KB): أول
   assert.ok(Object.keys(e.doc).every(k => !/^GS_Tab/.test(k)), 'الختم اتمسح');
   assert.equal(Object.keys(e.doc).filter(k => /^KEEP_/.test(k)).length, 25, 'الباقي زي ما هو');
   assert.match(e.doc.STATUS_PROPS, /KB من 500KB/);
-  // ⚡ والمساحة مليانة: بيفضّي ويكمل من غير رسالة الخطأ
+  // ⚡ والمساحة مليانة: بيفضّي، ومابيعيدش في نفس التشغيلة (كانت بتعدي الـ 6 دقايق)، التحديث بيشتغل لوحده بعد دقيقة
   let n = 0;
   const real = e.c.fastRun_;
-  e.c.fastRun_ = () => { if (n++ === 0) throw new Error('You have exceeded the property storage quota. Please remove some properties and try again.'); return { skipped: false, secs: 1, took: 'x', bad: [] }; };
+  e.c.fastRun_ = () => { n++; throw new Error('You have exceeded the property storage quota. Please remove some properties and try again.'); };
   e.doc.GS_Again = big;
+  e.triggers.splice(0, e.triggers.length);
   try { e.c.quickRefresh(); } finally { e.c.fastRun_ = real; }
-  assert.equal(n, 2);
+  assert.equal(n, 1);
   assert.equal(e.doc.GS_Again, undefined);
-  assert.ok(!e.alerts.some(a => /ماكملش/.test(a)), 'مفيش رسالة خطأ');
+  assert.deepEqual(e.triggers.map(t => t.getHandlerFunction()), ['fastRetry']);
+  assert.match(String(e.alerts[e.alerts.length - 1]), /هيشتغل تاني لوحده بعد دقيقة/);
   // لسه مليانة بحاجة تانية كبيرة متقسمة حتت (قراية من Meta): بتتمسح هي ويوم قرايتها، فتتقري تاني النهارده
   e.doc.MCAMP_LIFE_N = '2'; e.doc.MCAMP_LIFE_0 = big; e.doc.MCAMP_LIFE_1 = big; e.doc.MCAMP_LIFE_DAY = '2026-12-16';
   e.doc.TODAY_PICKS = '{"offers":[]}';
   e.c.propsGuard_(true);
   assert.deepEqual([e.doc.MCAMP_LIFE_N, e.doc.MCAMP_LIFE_0, e.doc.MCAMP_LIFE_DAY], [undefined, undefined, undefined]);
   assert.equal(e.doc.TODAY_PICKS, '{"offers":[]}', 'اختياراتك ماتتمسحش');
-  // ولو ماكملش برضه: الرسالة فيها النسخة وأكبر حاجات في المساحة
+  // الرسالة فيها النسخة وأكبر حاجات في المساحة
   e.c.fastRun_ = () => { throw new Error('You have exceeded the property storage quota.'); };
   try { e.c.quickRefresh(); } finally { e.c.fastRun_ = real; }
   const last = String(e.alerts[e.alerts.length - 1]);
   assert.match(last, /نسخة الكود 1\.\d+\.\d+ — المساحة المخفية/);
   assert.match(last, /KEEP: \d+KB/);
+});
+
+test('ختم الرسم (GS_) في الكاش مش في الإعدادات المخفية: الرسم الكامل مابيزودش المساحة، والقديم بيتمسح', () => {
+  const e = env();
+  e.c.setupAll();
+  e.doc.GS_Today_N = '1'; e.doc.GS_Today_0 = '{"old":1}';
+  e.c.resetCaches_(); e.c.gridReset_('Today'); e.c.withLock_(() => e.c.writeToday_());
+  assert.deepEqual(Object.keys(e.doc).filter(k => /^GS_/.test(k)), [], 'مفيش ختم في الإعدادات');
+  const st = e.c.gridState_('Today');
+  assert.ok(st && st.v.length > 10, 'الختم في الكاش');
+  // الرسم اللي بعده بيلاقي الختم: مابيكتبش حاجة
+  const td = e.ss.getSheetByName('Today'), g = e.c.todayGrid_();
+  let wrote = 0;
+  const real = td.getRange.bind(td);
+  td.getRange = (...a) => { const rg = real(...a), sv = rg.setValues.bind(rg); rg.setValues = v => { wrote++; return sv(v); }; return rg; };
+  e.c.resetCaches_(); e.c.withLock_(() => e.c.writeToday_());
+  td.getRange = real;
+  assert.ok(wrote < 5, 'من غير ما يكتب Today كله (' + wrote + ')');
 });

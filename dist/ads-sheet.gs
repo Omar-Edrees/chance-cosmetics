@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.132.0',
+  VERSION: '1.133.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -2171,20 +2171,20 @@ function refreshNow() {
  */
 function quickRefresh() {
   try {
-    let r;
-    try { r = fastRun_(true); } catch (e) {
-      if (!propsQuotaErr_(e)) throw e;
-      propsGuard_(true); // the 500 KB of properties were full: what's made again by itself goes, and ⚡ once more
-      r = fastRun_(true);
-    }
+    const r = fastRun_(true);
     alert_((r.skipped ? 'الأرقام اتقرت واتحفظت، بس في تحديث تاني بيكتب التابات دلوقتي، فـ Today و ' + MC.TAB + ' هيترسموا في التحديث الجاي.\n'
       : 'اتحدث في ' + r.secs + ' ثانية ✅\n') + r.took.split('، ').join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
       '\n\nكروت شوبيفاي، وجدول الأكاونتات، والرصيد، وفانل النهارده، و ' + MC.TAB + '. والباقي من زرار 🔄، أو لوحده كل 3 ساعات.');
     ss_().setActiveSheet(tab_(APP.T.TODAY));
   } catch (e) {
     // Still full: what's in it, so it can be told (Health has the same).
+    // The 500 KB of properties were full: what's made again by itself goes, and the update runs again by itself a minute
+    // later, in a run of its own (again in this one went past Google's 6 minutes, 1.132.0).
     let more = '';
-    if (propsQuotaErr_(e)) { try { propsGuard_(true); more = '\n\nنسخة الكود ' + APP.VERSION + ' — المساحة المخفية:\n' + getStatus_('PROPS'); } catch (e2) { more = '\n\nنسخة الكود ' + APP.VERSION; } }
+    if (propsQuotaErr_(e)) {
+      try { propsGuard_(true); runLater_('fastRetry', 60000); more = '\n\nالمساحة اتفضت، والتحديث هيشتغل تاني لوحده بعد دقيقة.'; } catch (e2) { /* تحت */ }
+      try { more += '\n\nنسخة الكود ' + APP.VERSION + ' — المساحة المخفية:\n' + getStatus_('PROPS'); } catch (e2) { /* مش مهم */ }
+    }
     alert_('التحديث السريع ماكملش:\n' + errText_(e) + more);
   }
 }
@@ -3328,13 +3328,44 @@ function todayGrid_() {
  * then), g.restyled = some formats were written, g.wrote = [[from, to] rows written], g.kept = the block was left.
  * Returns true when anything but g.live was written.
  */
-const GRID = { KEY: 'GS_', SIG: 8, GAP: 2, MAX_BLOCKS: 6 };
+const GRID = { KEY: 'GS_', SIG: 8, GAP: 2, MAX_BLOCKS: 6, CACHE_S: 21600, PART: 90000 };
 function gridRowSig_(row) { return sha_(JSON.stringify(row)).slice(0, GRID.SIG); }
-function gridState_(name) { try { return JSON.parse(propGetBig_(GRID.KEY + name) || 'null'); } catch (e) { return null; } }
+/*
+ * The stamps are kept in the document cache (6 hours, GRID.CACHE_S), not in the properties (1.133.0): a stamp is ~80 bytes a
+ * row, so Meta Campaigns' thousands of rows and the other tabs filled Google's 500 KB of properties, and every update stopped
+ * ("You have exceeded the property storage quota"). A stamp gone from the cache only means the next draw writes the tab whole.
+ */
+function gridCache_() { try { return CacheService.getDocumentCache(); } catch (e) { return null; } }
+function gridState_(name) {
+  const c = gridCache_(), k = GRID.KEY + name;
+  if (!c) return null;
+  try {
+    const n = Number(c.get(k + '_N') || 0), keys = [];
+    if (!n) return null;
+    for (let i = 0; i < n; i++) keys.push(k + '_' + i);
+    const got = c.getAll(keys);
+    let out = '';
+    for (let i = 0; i < n; i++) { if (got[keys[i]] === undefined || got[keys[i]] === null) return null; out += got[keys[i]]; }
+    return JSON.parse(out);
+  } catch (e) { return null; }
+}
+function gridStateSave_(name, text) {
+  const k = GRID.KEY + name, props = PropertiesService.getDocumentProperties();
+  if (props.getProperty(k + '_N') !== null) { propSetBig_(k, ''); props.deleteProperty(k + '_N'); } // the properties' copy (before 1.133.0)
+  const c = gridCache_();
+  if (!c) return;
+  const parts = {};
+  let n = 0;
+  for (let i = 0; i < text.length; i += GRID.PART) parts[k + '_' + (n++)] = text.slice(i, i + GRID.PART);
+  parts[k + '_N'] = String(n);
+  try { c.putAll(parts, GRID.CACHE_S); } catch (e) { try { c.remove(k + '_N'); } catch (e2) { /* مش مهم */ } }
+}
 /* The next draw of the tab writes everything again (its rows were changed or moved by something else). */
 function gridReset_(name) {
-  const props = PropertiesService.getDocumentProperties();
-  if (props.getProperty(GRID.KEY + name + '_N')) propSetBig_(GRID.KEY + name, '');
+  const props = PropertiesService.getDocumentProperties(), k = GRID.KEY + name;
+  if (props.getProperty(k + '_N') !== null) { propSetBig_(k, ''); props.deleteProperty(k + '_N'); }
+  const c = gridCache_();
+  if (c) { try { c.remove(k + '_N'); } catch (e) { /* مش مهم */ } }
 }
 /* Rows [from..to] were written by something else: the next draw writes them again (only them). */
 function gridForget_(name, from, to) {
@@ -3342,7 +3373,7 @@ function gridForget_(name, from, to) {
   if (!st || !st.v) return;
   const drop = x => (String(x || '').length === 2 * GRID.SIG ? '-'.repeat(GRID.SIG) + x.slice(GRID.SIG) : ''); // its left part only (g.split)
   for (let r = from; r <= to && r <= st.v.length; r++) { st.v[r - 1] = drop(st.v[r - 1]); st.l[r - 1] = drop(st.l[r - 1]); }
-  propSetBig_(GRID.KEY + name, JSON.stringify(st));
+  gridStateSave_(name, JSON.stringify(st));
 }
 /* Changed rows (0-based) → [[from, to]] 1-based, rows close together joined; too many → the whole page. */
 function gridBlocks_(rows, R) {
@@ -3400,7 +3431,7 @@ function writeGrid_(sh, g) {
   const liveOut = () => live.forEach(x => { if (!(K && x[0] <= K.rows && x[1] <= K.cols)) sh.getRange(x[0], x[1]).setValue(v[x[0] - 1][x[1] - 1]); });
   // The kept block's part isn't known (another run wrote it): saved as unknown, so a draw that writes it writes it again.
   const known = list => list.map((x, r) => (K && r < K.rows ? '-'.repeat(GRID.SIG) + x.slice(GRID.SIG) : x));
-  const save = () => propSetBig_(GRID.KEY + name, JSON.stringify({ day: today, R: R, W: W, m: mergeSig, dv: dvSig, v: known(vs), l: known(ls) }));
+  const save = () => gridStateSave_(name, JSON.stringify({ day: today, R: R, W: W, m: mergeSig, dv: dvSig, v: known(vs), l: known(ls) }));
   g.looked = false; g.restyled = false; g.wrote = []; g.kept = !!K;
   const all = !st || !st.v || st.day !== today || st.R !== R || st.W !== W || st.m !== mergeSig || st.dv !== dvSig || old > R || !a1;
   if (!all) {
