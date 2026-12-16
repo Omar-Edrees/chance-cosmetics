@@ -62,7 +62,7 @@ function env(options) {
       const camp = /\/campaigns\?/.test(url);
       return { data: Object.keys(opt.budgets || {}).filter(x => (x.charAt(0) === 'C') === camp).map(x => Object.assign({ id: x }, opt.budgets[x])) };
     }
-    if (/\/insights\?/.test(url) && /filtering=/.test(url)) { // Today: صرف الكامبينات المختارة من أول ما بدأت لحد إمبارح
+    if (/\/insights\?/.test(url) && /filtering=/.test(url) && !/breakdowns=product_id/.test(url)) { // Today: صرف الكامبينات المختارة من أول ما بدأت لحد إمبارح
       const t = JSON.parse(decodeURIComponent(url.match(/time_range=([^&]+)/)[1])), want = JSON.parse(decodeURIComponent(url.match(/filtering=([^&]+)/)[1]))[0].value, by = {};
       (ads[id] || []).filter(r => r.date_start >= t.since && r.date_start <= t.until && want.indexOf(r.campaign_id) >= 0)
         .forEach(r => { by[r.campaign_id] = (by[r.campaign_id] || 0) + Number(r.spend); });
@@ -70,7 +70,8 @@ function env(options) {
     }
     if (/\/insights\?/.test(url) && /breakdowns=product_id/.test(url)) { // كتالوج: الصرف لكل منتج
       const t = JSON.parse(decodeURIComponent(url.match(/time_range=([^&]+)/)[1]));
-      return { data: ((opt.catalog || {})[id] || []).filter(r => r.date_start >= t.since && r.date_start <= t.until) };
+      const f = url.match(/filtering=([^&]+)/), only = f ? JSON.parse(decodeURIComponent(f[1]))[0].value : null; // شيت المشتريات: إعلانات الكتالوج بس
+      return { data: ((opt.catalog || {})[id] || []).filter(r => r.date_start >= t.since && r.date_start <= t.until && (!only || only.includes(r.ad_id))) };
     }
     if (/\/insights\?/.test(url) && /level=ad&/.test(url)) { // strictRange: زي Meta بالظبط، الفترة اللي اتطلبت بس
       const t = JSON.parse(decodeURIComponent(url.match(/time_range=([^&]+)/)[1]));
@@ -738,7 +739,7 @@ test('شيت المشتريات: 🛒 بيعمله، والكامبينز على
     ads: { [A1]: [adRow(today, '111', 600), adRow(today, '222', 400)] },
     creatives: { 111: 'https://chance-cosmetics.com/products/lip-oil?utm_source=fb', 222: 'https://chance-cosmetics.com/collections/all' },
     shop: { 'lip-oil': { title: 'Lip Oil', handle: 'lip-oil', price: 30000 } },
-    catalog: { [A1]: [cat('222', 'Lip Oil', 150), cat('222', 'Blush - Pink', 200), cat('222', 'Satin Collection', 30)] },
+    catalog: { [A1]: [cat('222', 'Lip Oil', 150), cat('222', 'Blush - Pink', 200), cat('222', 'Satin Collection', 30), cat('222', 'Lip Oil - Red', 3)] },
     activeAds: { [A1]: ['111', '222'] },
     orders: [
       flow(1, '10:00', 300, ['Camp', 'Ad 111', 'fb', 'Facebook'], 'Lip Oil x1 | Blush x2'),
@@ -769,11 +770,16 @@ test('شيت المشتريات: 🛒 بيعمله، والكامبينز على
     ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 1, 0.5],
     ['TOTAL', '1 كامبين', '', '', 600, 1, 0.5]]);
   const t = rows('الأكثر مبيعًا');
-  // Lip Oil عليه سعر و Blush لا: الأوردر 1 بيتقسم بالقطع. الصرف: Lip Oil 600 دايركت + 150 كتالوج، Blush 200 كتالوج. Satin Collection مش منتج.
+  assert.deepEqual(t[2].slice(2, 5), ['القطع المتباعة الشهر ده', 'منها من إعلانات المنتج', 'منها من غير إعلاناته (جوجل، بايو، مسجات، إعلان منتج تاني ...)']);
+  // Lip Oil عليه سعر و Blush لا: الأوردر 1 بيتقسم بالقطع. الصرف: Lip Oil 600 دايركت + 153 كتالوج (ومعاه الـ 3 الصغيرين من Lip Oil - Red، اتقروا
+  // من Meta للشهر كله)، Blush 200 كتالوج. قطعتين Blush جم من إعلان Lip Oil: مش من إعلاناتها. القطعة اللي من الكتالوج من إعلاناتها.
+  // ROAS الإعلانات = مبيعات القطع اللي جت من إعلانات المنتج ÷ الصرف. Satin Collection مش منتج، وصرف Meta اللي ماتقسمش: تحت TOTAL.
   assert.deepEqual(t.slice(3), [
-    [1, 'Blush', 3, 450, 200, 2.25],
-    [2, 'Lip Oil', 1, 100, 750, 0.13],
-    ['', 'TOTAL', 4, 550, 950, 0.58]]);
+    [1, 'Blush', 3, 1, 2, 450, 200, 1.25],
+    [2, 'Lip Oil', 1, 1, 0, 100, 753, 0.13],
+    ['', 'TOTAL', 4, 2, 2, 550, 953, 0.37],
+    ['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', 47, '']]);
+  assert.match(String(t[1][0]), /نصيبه من الكتالوج \(من Meta\)/);
   // الكامبين اتقفلت: لسه ظاهرة (صرفت الشهر ده)، رمادي
   e.doc.ACTIVE_CAMPAIGNS = '{}';
   e.c.purchasingSync_();
@@ -811,6 +817,39 @@ test('شيت المشتريات: تاب الألوان، كل ألوان الم�
   e.c.purchasingSync_();
   assert.equal(sh.slicers.length, 1, 'مااتعملش سلايسر تاني');
   assert.equal(sh.slicers[0], sl);
+});
+
+test('شيت المشتريات: صرف صفحة الباندل بيتقسم على المنتجات اللي جواه (والهدية مابتاخدش صرف ولا مبيعات)، وقطع الباندل من إعلاناته', () => {
+  const probe = env(), today = probe.c.todayKey_(), at = hm => ' ' + today + 'T' + hm + ':00+03:00', B = '(blank)';
+  const flow = (id, hm, total, a, products) => ['gid://shopify/Order/' + id, ' #' + id, ' Name', B, total, at(hm), B, B, B, B, B].concat(a, [products, '4655075']);
+  const e = env({ orderHead: FLOW_HEAD,
+    ads: { [A1]: [adRow(today, '333', 500)] },
+    creatives: { 333: 'https://chance-cosmetics.com/products/glow-set' },
+    shop: { 'glow-set': { title: 'Glow Set + free Brush', handle: 'glow-set', price: 40000 } },
+    activeAds: { [A1]: ['333'] },
+    orders: [
+      flow(1, '10:00', 400, ['Camp', 'Ad 333', 'fb', 'Facebook'], 'Lip Oil x1 | Brush x1'), // الباندل: Lip Oil و Brush هدية
+      flow(2, '11:00', 100, [B, B, B, 'Google'], 'Brush x1'),
+    ] });
+  e.c.setupAll();
+  const st = e.ss.getSheetByName('Settings'), keys = st.getDataRange().getValues().map(r => r[0]);
+  st.getRange(keys.indexOf('business.store_domains') + 1, 2).setValue('chance-cosmetics.com');
+  e.c.liveTick(); e.c.liveTick();
+  // تاب Shopify Orders: الأوردر 1 فيه الباندل
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../ads-sheet/src/32_shopify_orders.gs'), 'utf8');
+  const H = JSON.parse(src.match(/HEADERS: (\[[^\]]+\])/)[1].replace(/'/g, '"')), so = e.ss.getSheetByName('Shopify Orders') || e.ss.insertSheet('Shopify Orders'), row = new Array(H.length).fill('');
+  so.getRange(1, 1, 1, H.length).setValues([H]);
+  row[0] = 'gid://shopify/Order/1'; row[H.indexOf('Bundles')] = '99~Glow Set + free Brush~Lip Oil~Brush';
+  so.getRange(2, 1, 1, H.length).setValues([row]);
+  e.c.resetCaches_();
+  const made = purchBookFake(e);
+  e.c.purchasingNow();
+  const t = made[0].getSheetByName('الأكثر مبيعًا').getDataRange().getValues();
+  // الـ 500 كلهم على Lip Oil (Brush هدية)، والـ 400 كلهم مبيعات Lip Oil. Brush: قطعة من الباندل (من إعلاناته) وقطعة من جوجل.
+  assert.deepEqual(t.slice(3), [
+    [1, 'Brush', 2, 1, 1, 100, 0, ''],
+    [2, 'Lip Oil', 1, 1, 0, 400, 500, 0.8],
+    ['', 'TOTAL', 3, 2, 1, 500, 500, 0.8]]);
 });
 
 test('صرف الكتالوج بيتسحب على 7 أيام في المرة، ولو Meta قالت فترة أصغر بيتقسم لحد يوم واحد', () => {
