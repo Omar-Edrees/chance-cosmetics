@@ -4,8 +4,9 @@
  * moderators' sheet (where each manual order came from: ad ID, ad code, source). Nothing is ever written to Meta or Shopify.
  */
 const MSG = {
-  VERSION: '1.2.0',
+  VERSION: '1.2.1',
   TZ: 'Africa/Cairo',
+  SLOW_AFTER_MS: 270000, // past this, an update leaves Monthly Plan and Msg Analysis to the next one
   WINDOW: 35, // days of Meta numbers and orders kept: covers "this month" and the last 30 days
   T: {
     CAMPS: 'Msg Campaigns', REVIEW: 'Order Review', PLAN: 'Monthly Plan', ANALYSIS: 'Msg Analysis', ORDERS: 'Manual Orders',

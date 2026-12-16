@@ -21,9 +21,18 @@ function msgSetup() {
   msgUpdateNow();
 }
 
+/*
+ * From the menu: a toast, not an alert. An alert holds the run until OK is pressed, and that wait counts in Apps Script's
+ * 6 minutes ("Exceeded maximum execution time" while the update itself was done). What every part did is in row 3 of
+ * Msg Campaigns.
+ */
 function msgUpdateNow() {
+  try { ss_().toast('التحديث شغال… النتيجة في السطر التالت في Msg Campaigns', '💬 Messages Sheet', 10); } catch (e) { /* no UI */ }
   const res = runUpdate_();
-  try { SpreadsheetApp.getUi().alert(res); } catch (e) { /* no UI (trigger) */ }
+  const bad = /✗/.test(res), busy = /في تحديث شغال/.test(res);
+  try {
+    ss_().toast(busy ? res : bad ? 'في جزء وقع: بص على السطر التالت في Msg Campaigns' : '✓ التحديث خلص', '💬 Messages Sheet', 10);
+  } catch (e) { /* no UI (trigger) */ }
 }
 function msgHourly() { runUpdate_(); }
 
@@ -34,13 +43,17 @@ function msgHourly() { runUpdate_(); }
 function runUpdate_() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return 'في تحديث شغال دلوقتي، استنى دقيقة.';
-  const notes = [];
+  const notes = [], t0 = Date.now(), took = {};
+  let at = t0;
+  const lap = k => { const n = Date.now(); took[k] = (took[k] || 0) + (n - at); at = n; };
   try {
     CFG_ = null;
     ensureSettings_();
     const saved = harvestReview_();
     if (saved) notes.push('✓ اتحفظ ' + saved + ' مراجعة من Order Review');
+    lap('Order Review');
     try { syncMeta_(); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
+    lap('Meta');
     const since = shiftKey_(todayKey_(), -(MSG.WINDOW - 1));
     let orders = null;
     try {
@@ -48,6 +61,7 @@ function runUpdate_() {
       orders = joinOrders_(flow, mod, since);
       notes.push('✓ ' + orders.length + ' أوردر مانيوال آخر ' + MSG.WINDOW + ' يوم' + (orders.web ? ' (و ' + orders.web + ' أوردر موقع من فورم الـ COD اتشالوا)' : ''));
     } catch (e) { notes.push('✗ الأوردرات: ' + errText_(e) + ' (الأوردرات من آخر قراية)'); }
+    lap('Flow والمودريتورز');
     if (orders) {
       try {
         const st = readShopStatus_(), found = applyShopStatus_(orders, st);
@@ -58,6 +72,7 @@ function runUpdate_() {
         notes.push('✗ حالة الأوردرات من شوبيفاي: ' + errText_(e) + ' (الإلغاء من شيت المودريتورز، والمتسلم مش محسوب)');
       }
     }
+    lap('حالة شوبيفاي');
     let md = metaData_();
     if (orders) {
       const ids = [];
@@ -70,18 +85,28 @@ function runUpdate_() {
       const notMod = orders.filter(o => o.key >= m0 && !o.cancelled && !o.inMod).length;
       if (bare) notes.push('⚠️ الشهر ده: ' + bare + ' أوردر من ' + ad.length + ' جايين من إعلان من غير Ad ID ولا كود الإعلان في شيت المودريتورز (الكامبين بتاعهم تخمين لحد ما يتراجعوا في Order Review)');
       if (notMod) notes.push('⚠️ الشهر ده: ' + notMod + ' أوردر مانيوال في شوبيفاي مش متسجلين في شيت المودريتورز');
+      lap('نسبة الأوردرات للكامبينات');
       renderOrders_(orders);
       renderReview_(orders, md);
+      lap('Manual Orders و Order Review');
     }
     const shown = readOrdersTab_();
     setStatus_('LAST', nowText_());
     renderCampaigns_(md, shown);
-    renderPlan_(md, shown);
-    renderAnalysis_(md, shown);
-    notes.push('✓ التابات اتحدثت ' + nowText_());
+    lap('Msg Campaigns');
+    // Apps Script stops a run at 6 minutes: past 4.5, the two slow tabs wait for the next update.
+    if (Date.now() - t0 < MSG.SLOW_AFTER_MS) {
+      renderPlan_(md, shown);
+      lap('Monthly Plan');
+      renderAnalysis_(md, shown);
+      lap('Msg Analysis');
+      notes.push('✓ التابات اتحدثت ' + nowText_());
+    } else notes.push('⚠️ الوقت قرب يخلص: Monthly Plan و Msg Analysis هيتحدثوا في التحديث الجاي');
   } catch (e) {
     notes.push('✗ ' + errText_(e));
   } finally {
+    const secs = Math.round((Date.now() - t0) / 1000), slow = Object.keys(took).sort((a, b) => took[b] - took[a])[0];
+    notes.push((secs > 240 ? '⚠️ ' : '⏱ ') + 'التحديث خد ' + secs + ' ثانية' + (slow ? '، وأبطأ جزء ' + slow + ' (' + Math.round(took[slow] / 1000) + ' ثانية)' : ''));
     setStatus_('NOTES', notes.join('\n'));
     try { drawHealth_(); } catch (e) { /* the next update draws it */ }
     lock.releaseLock();
