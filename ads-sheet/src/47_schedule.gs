@@ -69,7 +69,11 @@ function fastRun_(manual) {
     setStatus_('FAST', (w.skipped ? 'اتقرا بس، الرسم اتأجل (تحديث تاني بيكتب)' : '✓ ' + secs + 'ث') + ' — ' + run.took.join('، ') +
       (bad.length ? ' — ✗ ' + bad.join(' | ') : ''));
     return { secs: secs, took: run.took.join('، '), skipped: !!w.skipped, bad: bad };
-  } catch (e) { setStatus_('FAST', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); throw e; }
+  } catch (e) {
+    if (propsQuotaErr_(e)) { try { propsGuard_(true); } catch (e2) { console.error('props guard: ' + errText_(e2)); } }
+    try { setStatus_('FAST', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); } catch (e2) { /* مش مهم */ }
+    throw e;
+  }
   finally { LOCK_UNTIL_ = 0; endRun_(run); }
 }
 

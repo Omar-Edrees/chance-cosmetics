@@ -398,7 +398,9 @@ function refreshMetaCamps_(force) {
       const x = camps.size ? fetchMcCatalogKinds_(Array.from(camps)) : null;
       if (x && x.ok) {
         want.forEach(id => { if (!x.by[id]) x.by[id] = { none: 1 }; }); // Meta didn't say: stays CATALOG, not asked again today
-        propSetBig_(MCP.KIND, JSON.stringify(Object.assign(have, x.by)));
+        const kinds = Object.assign(have, x.by);
+        Object.keys(kinds).forEach(id => { if (!ids.has(id)) delete kinds[id]; }); // the ads in Meta Campaigns Raw only (it grew forever)
+        propSetBig_(MCP.KIND, JSON.stringify(kinds));
         if (all) props.setProperty(MCP.KIND_DAY, todayKey_());
       }
     } catch (e) { console.error('meta camps catalog kinds: ' + errText_(e)); }

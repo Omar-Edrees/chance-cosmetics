@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.130.0',
+  VERSION: '1.131.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -485,6 +485,49 @@ function writeSortedBlock_(sh, cols, keyCol, keyFn, lo, hi, block, textCols, sor
     sh.getRange(start, 1, N, cols).setValues(out);
   }
   return keys.length - L + N;
+}
+/*
+ * Google keeps 500 KB of a file's properties (PropertiesService) and refuses any write past that ("You have exceeded the
+ * property storage quota"), which stopped ⚡ (1.131.0). propsGuard_ runs at the start of every update: past PROPS.HIGH (or
+ * force, after that error) it drops what the sheet makes again by itself, in this order, until under PROPS.LOW:
+ *   1. pieces of a big value (propSetBig_) left over past its _N,
+ *   2. the drawings' stamps (GS_ / BS_ / WH_: the next drawing writes the tab whole once),
+ *   3. the catalog kinds of Meta Campaigns (MCAMP_CAT_KIND: read again from Meta, the ads running now only).
+ * What it takes and the biggest ones are in Health (مساحة الإعدادات المخفية), so what grows is known.
+ */
+const PROPS = { LIMIT: 500 * 1024, HIGH: 380 * 1024, LOW: 250 * 1024 };
+function propBytes_(s) {
+  s = String(s);
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c > 127) n += c > 2047 ? 2 : 1; }
+  return n;
+}
+function propsQuotaErr_(e) { return /property storage quota/i.test(String(e && e.message ? e.message : e)); }
+function propsGuard_(force) {
+  const props = PropertiesService.getDocumentProperties(), all = props.getProperties();
+  const size = k => propBytes_(k) + propBytes_(all[k]);
+  let total = Object.keys(all).reduce((t, k) => t + size(k), 0);
+  const before = total, dropped = [];
+  const drop = k => { if (!(k in all)) return; total -= size(k); props.deleteProperty(k); delete all[k]; dropped.push(k); };
+  const fam = k => k.replace(/_(\d+|N)$/, '');
+  const tiers = [
+    () => Object.keys(all).forEach(k => {
+      const m = /^(.*)_(\d+)$/.exec(k);
+      if (m && (m[1] + '_N') in all && Number(m[2]) >= Number(all[m[1] + '_N'])) drop(k);
+    }),
+    () => Object.keys(all).filter(k => /^(GS_|BS_|WH_)/.test(k)).forEach(drop),
+    () => Object.keys(all).filter(k => fam(k) === 'MCAMP_CAT_KIND').forEach(drop)
+  ];
+  if (force || total > PROPS.HIGH) for (let i = 0; i < tiers.length && (force || total > PROPS.LOW); i++) tiers[i]();
+  const fams = {};
+  Object.keys(all).forEach(k => { fams[fam(k)] = (fams[fam(k)] || 0) + size(k); });
+  const top = Object.keys(fams).sort((a, b) => fams[b] - fams[a]).slice(0, 5).map(k => k + ': ' + Math.round(fams[k] / 1024) + 'KB');
+  const kb = n => Math.round(n / 1024) + 'KB';
+  try {
+    setStatus_('PROPS', (total > PROPS.HIGH ? '⚠️ ' : '✓ ') + kb(total) + ' من ' + kb(PROPS.LIMIT) +
+      (dropped.length ? '\nاتمسح ' + dropped.length + ' (كان ' + kb(before) + '): بيتعمل تاني لوحده' : '') + '\nالأكبر:\n' + top.join('\n'));
+  } catch (e) { console.error('props status: ' + errText_(e)); }
+  return { before: before, total: total, dropped: dropped.length };
 }
 function setStatus_(key, msg) { PropertiesService.getDocumentProperties().setProperty('STATUS_' + key, nowText_() + '  ' + msg); }
 function getStatus_(key) { return PropertiesService.getDocumentProperties().getProperty('STATUS_' + key) || 'لسه ما اشتغلش'; }
@@ -1667,7 +1710,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['شيت المشتريات', getStatus_('PURCH')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['مساحة الإعدادات المخفية (حد جوجل 500KB)', getStatus_('PROPS')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['شيت المشتريات', getStatus_('PURCH')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   const sh2 = ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']);
   writeRows_(sh2, rows, 2, []);
   sh2.getRange(2, 2, 4, 1).setWrap(true).setVerticalAlignment('top'); // the calls and the runs: one thing a line
@@ -2055,6 +2098,7 @@ function startRun_(manual, fast, name) {
   const props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (!manual && liveBusy_(props) && (fast || !liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props))) return null;
   const start = Date.now();
+  try { propsGuard_(false); } catch (e) { console.error('props guard: ' + errText_(e)); } // Google's 500 KB of properties
   props.setProperty('LIVE_AT', String(start));
   if (fast) props.setProperty(TODAY_FAST.FAST_KEY, String(start));
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
@@ -2112,7 +2156,12 @@ function refreshNow() {
  */
 function quickRefresh() {
   try {
-    const r = fastRun_(true);
+    let r;
+    try { r = fastRun_(true); } catch (e) {
+      if (!propsQuotaErr_(e)) throw e;
+      propsGuard_(true); // the 500 KB of properties were full: what's made again by itself goes, and ⚡ once more
+      r = fastRun_(true);
+    }
     alert_((r.skipped ? 'الأرقام اتقرت واتحفظت، بس في تحديث تاني بيكتب التابات دلوقتي، فـ Today و ' + MC.TAB + ' هيترسموا في التحديث الجاي.\n'
       : 'اتحدث في ' + r.secs + ' ثانية ✅\n') + r.took.split('، ').join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
       '\n\nكروت شوبيفاي، وجدول الأكاونتات، والرصيد، وفانل النهارده، و ' + MC.TAB + '. والباقي من زرار 🔄، أو لوحده كل 3 ساعات.');
@@ -7808,7 +7857,9 @@ function refreshMetaCamps_(force) {
       const x = camps.size ? fetchMcCatalogKinds_(Array.from(camps)) : null;
       if (x && x.ok) {
         want.forEach(id => { if (!x.by[id]) x.by[id] = { none: 1 }; }); // Meta didn't say: stays CATALOG, not asked again today
-        propSetBig_(MCP.KIND, JSON.stringify(Object.assign(have, x.by)));
+        const kinds = Object.assign(have, x.by);
+        Object.keys(kinds).forEach(id => { if (!ids.has(id)) delete kinds[id]; }); // the ads in Meta Campaigns Raw only (it grew forever)
+        propSetBig_(MCP.KIND, JSON.stringify(kinds));
         if (all) props.setProperty(MCP.KIND_DAY, todayKey_());
       }
     } catch (e) { console.error('meta camps catalog kinds: ' + errText_(e)); }
@@ -13311,7 +13362,11 @@ function fastRun_(manual) {
     setStatus_('FAST', (w.skipped ? 'اتقرا بس، الرسم اتأجل (تحديث تاني بيكتب)' : '✓ ' + secs + 'ث') + ' — ' + run.took.join('، ') +
       (bad.length ? ' — ✗ ' + bad.join(' | ') : ''));
     return { secs: secs, took: run.took.join('، '), skipped: !!w.skipped, bad: bad };
-  } catch (e) { setStatus_('FAST', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); throw e; }
+  } catch (e) {
+    if (propsQuotaErr_(e)) { try { propsGuard_(true); } catch (e2) { console.error('props guard: ' + errText_(e2)); } }
+    try { setStatus_('FAST', '✗ ' + errText_(e) + ' — ' + run.took.join('، ')); } catch (e2) { /* مش مهم */ }
+    throw e;
+  }
   finally { LOCK_UNTIL_ = 0; endRun_(run); }
 }
 

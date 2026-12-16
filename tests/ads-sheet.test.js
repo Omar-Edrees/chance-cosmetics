@@ -23,7 +23,7 @@ function env(options) {
   const opt = options || {};
   const doc = {}, user = { META_TOKEN: 'TOKEN' }, alerts = [], requests = [];
   const store = o => ({ getProperty: k => (k in o ? o[k] : null), setProperty: (k, v) => { o[k] = v; }, deleteProperty: k => { delete o[k]; },
-    setProperties: m => { Object.keys(m).forEach(k => { o[k] = String(m[k]); }); } });
+    setProperties: m => { Object.keys(m).forEach(k => { o[k] = String(m[k]); }); }, getProperties: () => Object.assign({}, o) });
   const active = new FakeSpreadsheet('Chance Ads');
   active.setActiveSheet = () => {};
   const source = new FakeSpreadsheet('Chance orders', ORDERS_ID);
@@ -5378,4 +5378,29 @@ test('🔄 تحديث الباقي (1.122.0): بيعمل اللي يلحقه، �
   assert.equal(e.doc.REST_RUN, undefined, 'كمل لآخره');
   assert.ok(c.getStatus_('REST').indexOf(skipped + ': اتقطع 3 مرات') >= 0);
   assert.equal(e.doc.REST_RUN, undefined);
+});
+
+test('مساحة الإعدادات المخفية (حد جوجل 500KB): أول ما تقرب بيتمسح اللي بيتعمل تاني لوحده، و ⚡ بيكمل لو كانت اتملت', () => {
+  const e = env();
+  e.c.setupAll();
+  const big = 'x'.repeat(8000);
+  for (let i = 0; i < 30; i++) e.doc['GS_Tab' + i] = big;               // ختم الرسم: بيتعمل تاني
+  e.doc.MCAMP_CAT_KIND_N = '1'; e.doc.MCAMP_CAT_KIND_0 = big;            // أنواع الكتالوج: بتتقري تاني
+  e.doc.MCAMP_CAT_KIND_1 = big; e.doc.MCAMP_CAT_KIND_2 = big;           // حتت زيادة عن _N
+  for (let i = 0; i < 25; i++) e.doc['KEEP_' + i] = big;                 // حاجات مهمة: ماتتمسحش
+  const r = e.c.propsGuard_(false);
+  assert.ok(r.before > 380 * 1024 && r.total < 380 * 1024, r.before + ' → ' + r.total);
+  assert.equal(e.doc.MCAMP_CAT_KIND_1, undefined, 'الحتت الزيادة');
+  assert.ok(Object.keys(e.doc).every(k => !/^GS_Tab/.test(k)), 'الختم اتمسح');
+  assert.equal(Object.keys(e.doc).filter(k => /^KEEP_/.test(k)).length, 25, 'الباقي زي ما هو');
+  assert.match(e.doc.STATUS_PROPS, /KB من 500KB/);
+  // ⚡ والمساحة مليانة: بيفضّي ويكمل من غير رسالة الخطأ
+  let n = 0;
+  const real = e.c.fastRun_;
+  e.c.fastRun_ = () => { if (n++ === 0) throw new Error('You have exceeded the property storage quota. Please remove some properties and try again.'); return { skipped: false, secs: 1, took: 'x', bad: [] }; };
+  e.doc.GS_Again = big;
+  try { e.c.quickRefresh(); } finally { e.c.fastRun_ = real; }
+  assert.equal(n, 2);
+  assert.equal(e.doc.GS_Again, undefined);
+  assert.ok(!e.alerts.some(a => /ماكملش/.test(a)), 'مفيش رسالة خطأ');
 });

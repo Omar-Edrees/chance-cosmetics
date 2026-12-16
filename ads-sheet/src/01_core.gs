@@ -221,6 +221,49 @@ function writeSortedBlock_(sh, cols, keyCol, keyFn, lo, hi, block, textCols, sor
   }
   return keys.length - L + N;
 }
+/*
+ * Google keeps 500 KB of a file's properties (PropertiesService) and refuses any write past that ("You have exceeded the
+ * property storage quota"), which stopped ⚡ (1.131.0). propsGuard_ runs at the start of every update: past PROPS.HIGH (or
+ * force, after that error) it drops what the sheet makes again by itself, in this order, until under PROPS.LOW:
+ *   1. pieces of a big value (propSetBig_) left over past its _N,
+ *   2. the drawings' stamps (GS_ / BS_ / WH_: the next drawing writes the tab whole once),
+ *   3. the catalog kinds of Meta Campaigns (MCAMP_CAT_KIND: read again from Meta, the ads running now only).
+ * What it takes and the biggest ones are in Health (مساحة الإعدادات المخفية), so what grows is known.
+ */
+const PROPS = { LIMIT: 500 * 1024, HIGH: 380 * 1024, LOW: 250 * 1024 };
+function propBytes_(s) {
+  s = String(s);
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c > 127) n += c > 2047 ? 2 : 1; }
+  return n;
+}
+function propsQuotaErr_(e) { return /property storage quota/i.test(String(e && e.message ? e.message : e)); }
+function propsGuard_(force) {
+  const props = PropertiesService.getDocumentProperties(), all = props.getProperties();
+  const size = k => propBytes_(k) + propBytes_(all[k]);
+  let total = Object.keys(all).reduce((t, k) => t + size(k), 0);
+  const before = total, dropped = [];
+  const drop = k => { if (!(k in all)) return; total -= size(k); props.deleteProperty(k); delete all[k]; dropped.push(k); };
+  const fam = k => k.replace(/_(\d+|N)$/, '');
+  const tiers = [
+    () => Object.keys(all).forEach(k => {
+      const m = /^(.*)_(\d+)$/.exec(k);
+      if (m && (m[1] + '_N') in all && Number(m[2]) >= Number(all[m[1] + '_N'])) drop(k);
+    }),
+    () => Object.keys(all).filter(k => /^(GS_|BS_|WH_)/.test(k)).forEach(drop),
+    () => Object.keys(all).filter(k => fam(k) === 'MCAMP_CAT_KIND').forEach(drop)
+  ];
+  if (force || total > PROPS.HIGH) for (let i = 0; i < tiers.length && (force || total > PROPS.LOW); i++) tiers[i]();
+  const fams = {};
+  Object.keys(all).forEach(k => { fams[fam(k)] = (fams[fam(k)] || 0) + size(k); });
+  const top = Object.keys(fams).sort((a, b) => fams[b] - fams[a]).slice(0, 5).map(k => k + ': ' + Math.round(fams[k] / 1024) + 'KB');
+  const kb = n => Math.round(n / 1024) + 'KB';
+  try {
+    setStatus_('PROPS', (total > PROPS.HIGH ? '⚠️ ' : '✓ ') + kb(total) + ' من ' + kb(PROPS.LIMIT) +
+      (dropped.length ? '\nاتمسح ' + dropped.length + ' (كان ' + kb(before) + '): بيتعمل تاني لوحده' : '') + '\nالأكبر:\n' + top.join('\n'));
+  } catch (e) { console.error('props status: ' + errText_(e)); }
+  return { before: before, total: total, dropped: dropped.length };
+}
 function setStatus_(key, msg) { PropertiesService.getDocumentProperties().setProperty('STATUS_' + key, nowText_() + '  ' + msg); }
 function getStatus_(key) { return PropertiesService.getDocumentProperties().getProperty('STATUS_' + key) || 'لسه ما اشتغلش'; }
 function alert_(msg) { try { SpreadsheetApp.getUi().alert(String(msg)); } catch (e) { console.log(String(msg)); } }

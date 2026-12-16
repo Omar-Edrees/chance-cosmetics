@@ -303,6 +303,7 @@ function startRun_(manual, fast, name) {
   const props = PropertiesService.getDocumentProperties(), entered = Date.now();
   if (!manual && liveBusy_(props) && (fast || !liveBusyFast_(props) || !waitLive_(props, true) || liveBusy_(props))) return null;
   const start = Date.now();
+  try { propsGuard_(false); } catch (e) { console.error('props guard: ' + errText_(e)); } // Google's 500 KB of properties
   props.setProperty('LIVE_AT', String(start));
   if (fast) props.setProperty(TODAY_FAST.FAST_KEY, String(start));
   DEADLINE_ = entered + 4.5 * 60000; // the time waited counts: the run has 6 minutes in all
@@ -360,7 +361,12 @@ function refreshNow() {
  */
 function quickRefresh() {
   try {
-    const r = fastRun_(true);
+    let r;
+    try { r = fastRun_(true); } catch (e) {
+      if (!propsQuotaErr_(e)) throw e;
+      propsGuard_(true); // the 500 KB of properties were full: what's made again by itself goes, and ⚡ once more
+      r = fastRun_(true);
+    }
     alert_((r.skipped ? 'الأرقام اتقرت واتحفظت، بس في تحديث تاني بيكتب التابات دلوقتي، فـ Today و ' + MC.TAB + ' هيترسموا في التحديث الجاي.\n'
       : 'اتحدث في ' + r.secs + ' ثانية ✅\n') + r.took.split('، ').join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
       '\n\nكروت شوبيفاي، وجدول الأكاونتات، والرصيد، وفانل النهارده، و ' + MC.TAB + '. والباقي من زرار 🔄، أو لوحده كل 3 ساعات.');
