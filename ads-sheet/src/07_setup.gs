@@ -371,7 +371,12 @@ function quickRefresh() {
       : 'اتحدث في ' + r.secs + ' ثانية ✅\n') + r.took.split('، ').join('\n') + (r.bad.length ? '\n\n✗ ' + r.bad.join('\n✗ ') : '') +
       '\n\nكروت شوبيفاي، وجدول الأكاونتات، والرصيد، وفانل النهارده، و ' + MC.TAB + '. والباقي من زرار 🔄، أو لوحده كل 3 ساعات.');
     ss_().setActiveSheet(tab_(APP.T.TODAY));
-  } catch (e) { alert_('التحديث السريع ماكملش:\n' + errText_(e)); }
+  } catch (e) {
+    // Still full: what's in it, so it can be told (Health has the same).
+    let more = '';
+    if (propsQuotaErr_(e)) { try { propsGuard_(true); more = '\n\nنسخة الكود ' + APP.VERSION + ' — المساحة المخفية:\n' + getStatus_('PROPS'); } catch (e2) { more = '\n\nنسخة الكود ' + APP.VERSION; } }
+    alert_('التحديث السريع ماكملش:\n' + errText_(e) + more);
+  }
 }
 
 function installTriggers() {

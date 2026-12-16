@@ -5403,4 +5403,16 @@ test('مساحة الإعدادات المخفية (حد جوجل 500KB): أول
   assert.equal(n, 2);
   assert.equal(e.doc.GS_Again, undefined);
   assert.ok(!e.alerts.some(a => /ماكملش/.test(a)), 'مفيش رسالة خطأ');
+  // لسه مليانة بحاجة تانية كبيرة متقسمة حتت (قراية من Meta): بتتمسح هي ويوم قرايتها، فتتقري تاني النهارده
+  e.doc.MCAMP_LIFE_N = '2'; e.doc.MCAMP_LIFE_0 = big; e.doc.MCAMP_LIFE_1 = big; e.doc.MCAMP_LIFE_DAY = '2026-12-16';
+  e.doc.TODAY_PICKS = '{"offers":[]}';
+  e.c.propsGuard_(true);
+  assert.deepEqual([e.doc.MCAMP_LIFE_N, e.doc.MCAMP_LIFE_0, e.doc.MCAMP_LIFE_DAY], [undefined, undefined, undefined]);
+  assert.equal(e.doc.TODAY_PICKS, '{"offers":[]}', 'اختياراتك ماتتمسحش');
+  // ولو ماكملش برضه: الرسالة فيها النسخة وأكبر حاجات في المساحة
+  e.c.fastRun_ = () => { throw new Error('You have exceeded the property storage quota.'); };
+  try { e.c.quickRefresh(); } finally { e.c.fastRun_ = real; }
+  const last = String(e.alerts[e.alerts.length - 1]);
+  assert.match(last, /نسخة الكود 1\.\d+\.\d+ — المساحة المخفية/);
+  assert.match(last, /KEEP: \d+KB/);
 });

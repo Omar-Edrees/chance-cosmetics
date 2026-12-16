@@ -227,10 +227,14 @@ function writeSortedBlock_(sh, cols, keyCol, keyFn, lo, hi, block, textCols, sor
  * force, after that error) it drops what the sheet makes again by itself, in this order, until under PROPS.LOW:
  *   1. pieces of a big value (propSetBig_) left over past its _N,
  *   2. the drawings' stamps (GS_ / BS_ / WH_: the next drawing writes the tab whole once),
- *   3. the catalog kinds of Meta Campaigns (MCAMP_CAT_KIND: read again from Meta, the ads running now only).
+ *   3. the catalog kinds of Meta Campaigns (MCAMP_CAT_KIND: read again from Meta, the ads running now only),
+ *   4. any other value in pieces bigger than PROPS.BIG (all are reads or drawings made again), the biggest first.
  * What it takes and the biggest ones are in Health (مساحة الإعدادات المخفية), so what grows is known.
  */
-const PROPS = { LIMIT: 500 * 1024, HIGH: 380 * 1024, LOW: 250 * 1024 };
+const PROPS = {
+  LIMIT: 500 * 1024, HIGH: 380 * 1024, LOW: 250 * 1024, BIG: 8 * 1024,
+  WITH: { MCAMP_LIFE: ['MCAMP_LIFE_DAY'], MCAMP_CAT_KIND: ['MCAMP_CAT_KIND_DAY'], MCAMP_STATUS: ['MCAMP_ADS_AT'], SHOP_COLLECTIONS: ['SHOP_COLLECTIONS_DAY'] }
+};
 function propBytes_(s) {
   s = String(s);
   let n = s.length;
@@ -251,7 +255,18 @@ function propsGuard_(force) {
       if (m && (m[1] + '_N') in all && Number(m[2]) >= Number(all[m[1] + '_N'])) drop(k);
     }),
     () => Object.keys(all).filter(k => /^(GS_|BS_|WH_)/.test(k)).forEach(drop),
-    () => Object.keys(all).filter(k => fam(k) === 'MCAMP_CAT_KIND').forEach(drop)
+    () => Object.keys(all).filter(k => fam(k) === 'MCAMP_CAT_KIND').forEach(drop),
+    // 4. Every other big value kept in pieces (propSetBig_): all of them are reads or drawings the next update makes again;
+    //    the day it was read goes with it, so it's read again today, not tomorrow.
+    () => {
+      const famSize = {};
+      Object.keys(all).forEach(k => { famSize[fam(k)] = (famSize[fam(k)] || 0) + size(k); });
+      Object.keys(famSize).filter(f => (f + '_N') in all && famSize[f] > PROPS.BIG).sort((a, b) => famSize[b] - famSize[a]).forEach(f => {
+        if (!force && total <= PROPS.LOW) return;
+        Object.keys(all).filter(k => fam(k) === f).forEach(drop);
+        (PROPS.WITH[f] || []).forEach(drop);
+      });
+    }
   ];
   if (force || total > PROPS.HIGH) for (let i = 0; i < tiers.length && (force || total > PROPS.LOW); i++) tiers[i]();
   const fams = {};
