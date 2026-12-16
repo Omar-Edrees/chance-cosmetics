@@ -20,9 +20,10 @@ function builder() {
 }
 
 function env(opt) {
-  const doc = {}, user = { META_TOKEN: 'TOKEN' }, alerts = [], requests = [];
+  const doc = {}, user = { META_TOKEN: 'TOKEN' }, alerts = [], requests = [], toasts = [];
   const store = o => ({ getProperty: k => (k in o ? o[k] : null), setProperty: (k, v) => { o[k] = String(v); }, deleteProperty: k => { delete o[k]; } });
   const active = new FakeSpreadsheet('Messages');
+  active.toast = m => { toasts.push(m); };
   const mod = new FakeSpreadsheet('new mod version', MOD_ID), flow = new FakeSpreadsheet('Shopify Orders', FLOW_ID);
   const ads = new FakeSpreadsheet('chance ads daily reporting', ADS_ID);
   const files = { [MOD_ID]: mod, [FLOW_ID]: flow };
@@ -74,7 +75,7 @@ function env(opt) {
   const md = d => { const p = (d || today).split('-'); return Number(p[1]) + '/' + Number(p[2]) + '/' + p[0]; };
   mod.addSheet('Sheet1', [MOD_HEAD].concat((opt.mod || []).map(m => [md(m.date), m.ref, String(m.total || 500), m.platform || 'Messenger', m.source,
     (m.who || 'Radwa') + '-500', '500', '', m.status || 'on hold', '', m.ids || '', m.code || ''])));
-  return { c, active, alerts, requests, triggers, today, user, doc };
+  return { c, active, alerts, toasts, requests, triggers, today, user, doc };
 }
 
 /* حساب مسجات فيه كامبينتين (واحدة طالعة النهارده) وحساب بيع فيه كامبين بتجيب مسجات. */
@@ -361,7 +362,9 @@ test('أوردر Draft من فورم الـ COD (ليه Order Referrer ومش ف
   assert.ok(refs.indexOf('#1008') < 0, 'أوردر الفورم مش في الأوردرات المانيوال');
   assert.ok(refs.indexOf('#1009') >= 0, 'المودريتورز سجلوه: يبقى مانيوال حتى لو ليه Referrer');
   assert.ok(!tabRows(e, 'Order Review', 6).some(r => r[0] === '#1008'));
-  assert.match(e.alerts.join('\n'), /1 أوردر موقع من فورم الـ COD اتشالوا/);
+  assert.match(tabRows(e, 'Msg Campaigns', 1)[2][0], /1 أوردر موقع من فورم الـ COD اتشالوا/);
+  assert.equal(e.alerts.length, 0, 'مفيش alert بيوقف التحديث لحد ما حد يدوس OK');
+  assert.match(e.toasts.join('\n'), /التحديث/);
 });
 
 test('حالة الأوردر من شوبيفاي (شيت الإعلانات): المتسلم ورؤاس الأوردرات ورؤاس المتسلم، والملغي في شوبيفاي مش محسوب', () => {
