@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.125.0',
+  VERSION: '1.126.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -13280,8 +13280,8 @@ function restRun_(manual) {
  *     orders don't come with the ad). Status now, the campaign, the product, its Shopify link, spend, orders (the sure ones
  *     + the estimate: an order from inside the app, shared by spend over the Meta ads on its product that day, like dupData_)
  *     and ROAS (their orders' totals ÷ the spend). Running ones first, then by spend.
- *   الأكثر مبيعًا (1.124.0): pieces sold per product (every line of every order, whatever brought it), most first: from its own
- *     ads (sure + estimate), from other ads (another product's, home, a collection), organic. Spend = the ads on its own page
+ *   الأكثر مبيعًا (1.124.0): pieces sold per product (every line of every order, whatever brought it), most first: from ads
+ *     (1.126.0: its own, sure + estimate, and other ads: another product's, home, a collection, in one column) and organic. Spend = the ads on its own page
  *     + its part of the catalog ads (Meta's split of the month, every product however small) + its part of a bundle page's
  *     ads (purchSpend_). ROAS الإعلانات = the sales of the pieces from its own ads ÷ that spend. Under TOTAL: the spend that's
  *     on none of these products.
@@ -13373,19 +13373,18 @@ function purchWrite_(book) {
   const rest = spend.total - tt.spend;
   purchTab_(book, PURCH.TOP, 1, {
     title: 'الأكثر مبيعًا — ' + month,
-    note: at + '. من إعلاناته = الأكيد (UTM) + التقديري (أوردر فيه أثر إعلان من غير ما نعرف الإعلان: ' + sales.est + ' قطعة الشهر ده). ' +
+    note: at + '. من الإعلانات = الأكيد + التقديري (' + sales.est + ' قطعة الشهر ده) + اللي جه من إعلانات تانية. ' +
       'الصرف = إعلانات صفحة المنتج + نصيبه من الكتالوج' + (spend.catalog === 'meta' ? ' (من Meta)' : ' (⚠️ من غير الصرف الصغير: Meta ماردتش)') +
-      ' + نصيبه من صفحة الباندل. ROAS الإعلانات = مبيعات القطع اللي جت من إعلاناته ÷ الصرف.',
-    headers: ['#', 'المنتج', 'القطع المتباعة الشهر ده', 'منها من إعلاناته (أكيد + تقديري)', 'منها من إعلانات تانية (منتج تاني، هوم، كوليكشن)',
-      'منها أورجانيك (جوجل، بايو، مانيوال، دايركت)', 'المبيعات (كل القطع)', 'الصرف (دايركت + كتالوج + باندل)', 'ROAS الإعلانات'],
-    rows: top.map((x, i) => [i + 1, x.name, x.units, x.own, x.other, x.units - x.own - x.other, round2_(x.revenue), round2_(x.spend),
+      ' + نصيبه من صفحة الباندل. ROAS الإعلانات = مبيعات القطع اللي جت من إعلانات المنتج نفسه ÷ الصرف.',
+    headers: ['#', 'المنتج', 'القطع المتباعة الشهر ده', 'منها من الإعلانات', 'منها أورجانيك', 'المبيعات (كل القطع)', 'الصرف (دايركت + كتالوج + باندل)', 'ROAS الإعلانات'],
+    rows: top.map((x, i) => [i + 1, x.name, x.units, x.own + x.other, x.units - x.own - x.other, round2_(x.revenue), round2_(x.spend),
       ratioOrBlank_(x.ownRevenue, x.spend, 2)]),
     empty: 'مفيش مبيعات الشهر ده لسه',
-    total: ['', 'TOTAL', tt.units, tt.own, tt.other, tt.units - tt.own - tt.other, round2_(tt.revenue), round2_(tt.spend),
+    total: ['', 'TOTAL', tt.units, tt.own + tt.other, tt.units - tt.own - tt.other, round2_(tt.revenue), round2_(tt.spend),
       ratioOrBlank_(tt.ownRevenue, tt.spend, 2)],
-    after: rest >= 1 ? [['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', '', round2_(rest), '']] : [],
-    nf: ['0', '@', PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.MONEY, PURCH.MONEY, PURCH.RATIO],
-    widths: [40, 300, 100, 120, 130, 130, 110, 130, 80], bold: [1, 2, 3, 8]
+    after: rest >= 1 ? [['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', round2_(rest), '']] : [],
+    nf: ['0', '@', PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.MONEY, PURCH.MONEY, PURCH.RATIO],
+    widths: [40, 300, 110, 110, 110, 120, 150, 90], bold: [1, 2, 3, 7]
   });
 
   // الألوان
