@@ -450,9 +450,19 @@ function todayCardDefs_() {
 }
 /* The advanced service "Google Sheets API" (identifier Sheets) is on in Apps Script: the cards need it. */
 function todayCardsReady_() { return typeof Sheets !== 'undefined' && !!Sheets && !!Sheets.Spreadsheets; }
-/* Rows kept for the cards in Today: 0 when the sheet isn't connected to Shopify; 2 for a note when the Sheets API is off. */
+/*
+ * Rows kept for the cards in Today: 0 when the sheet isn't connected to Shopify; 2 for a note when the Sheets API is off.
+ * The Shopify connection is kept for the Google account that made it (user properties), so a run by another account (its
+ * trigger made by someone else) didn't see it: Today was drawn without the cards' rows and the cards (charts, which stay on
+ * the sheet) sat on the accounts table showing its cells (1.135.0). Now the rows stay once the cards were made.
+ */
 function todayCardRows_() {
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) return 0;
+  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) {
+    let ids = {};
+    try { ids = JSON.parse(PropertiesService.getDocumentProperties().getProperty(SHOPTAB.TC_KEY) || '{}'); } catch (e) { ids = {}; }
+    if (!Object.keys(ids).length) return 0;
+    try { setStatus_('SHOPIFY_USER', '⚠️ تحديث اشتغل من حساب جوجل مش مربوط بشوبيفاي (التريجر بتاعه اتعمل من حساب تاني): الكروت فضلت مكانها بآخر أرقام'); } catch (e) { /* مش مهم */ }
+  }
   return todayCardsReady_() ? SHOPTAB.TC_ROWS : 2;
 }
 /* Where the cards would be, when the Sheets API service is off: what to do. */

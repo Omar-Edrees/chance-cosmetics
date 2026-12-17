@@ -5497,3 +5497,16 @@ test('الصورة كلها تحت Meta Campaigns: كسبان / خسران كل 
   ({ v } = all());
   assert.equal(v.slice(top).find(x => x[4] === 'Lip Oil | K4')[5], -700);
 });
+
+test('Today: تحديث من حساب جوجل مش مربوط بشوبيفاي مابيشيلش صفوف الكروت (الكروت كانت بتقعد على جدول الحسابات)', () => {
+  const e = env();
+  e.c.setupAll();
+  e.user.SHOPIFY_TOKEN = 'x';
+  const rows = e.c.todayCardRows_();
+  assert.ok(rows > 0);
+  delete e.user.SHOPIFY_TOKEN;
+  assert.equal(e.c.todayCardRows_(), 0, 'من غير كروت اتعملت قبل كده: مفيش صفوف');
+  e.doc.TODAY_CARD_CHARTS = JSON.stringify({ spend: 1, sessions: 2 });
+  assert.equal(e.c.todayCardRows_(), rows, 'الكروت موجودة: الصفوف فاضلة مكانها');
+  assert.match(e.doc.STATUS_SHOPIFY_USER, /مش مربوط بشوبيفاي/);
+});
