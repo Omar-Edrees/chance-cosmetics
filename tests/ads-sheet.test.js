@@ -5438,3 +5438,62 @@ test('ختم الرسم (GS_) في الكاش مش في الإعدادات ال�
   td.getRange = real;
   assert.ok(wrote < 5, 'من غير ما يكتب Today كله (' + wrote + ')');
 });
+
+test('الصورة كلها تحت Meta Campaigns: كسبان / خسران كل كامبين صرفت أكتر من 50 من أول الشهر لحد إمبارح، أعمدة حمرا وخضرا بنفس المقياس، وبتتحسب مرة في اليوم', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n), B = '(blank)', M = probe.c.econWindows_(today).M.to;
+  const ad = (n, camp, adId, spend, name) => Object.assign(adRow(d(n), adId, spend), { campaign_id: camp, campaign_name: name || 'Lip Oil | ' + camp,
+    adset_id: 'S' + camp, adset_name: 'Set ' + camp, ad_name: 'Ad ' + adId });
+  const flow = (id, day, adId, items, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + day + 'T10:00:00+03:00',
+    B, B, B, B, B, 'facebook', 'x', adId, 'Facebook', items, '4655075'];
+  const rows = [], orders = [], st = {};
+  let oid = 1;
+  // K3 كسبانة: صرف 30 في اليوم وأوردر بـ 400 كل يوم. K4 خسرانة: صرف 500 إمبارح من غير أوردرات.
+  // K5 صرفت 40 بس (تحت الـ 50)، وكامبين المسجات: الاتنين مش في الصورة
+  for (let n = 1; n <= 3; n++) { rows.push(ad(n, 'K3', '1200000000311', 30)); orders.push(flow(oid++, d(n), '1200000000311', 'Lip Oil x1', 400)); }
+  rows.push(ad(1, 'K4', '1200000000411', 500), ad(1, 'K5', '1200000000511', 40), ad(1, 'K6', '1200000000611', 300, 'Messages | Lip Oil'));
+  for (let i = 0; i < 25; i++) { const id = oid++; orders.push(flow(id, M, '1200000000311', 'Lip Oil x1', 400)); st[id] = i < 20 ? 'D' : 'R'; }
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), ads: { [A1]: rows }, orders,
+    activeAds: { [A1]: ['1200000000311', '1200000000411'] }, stock: [['P1', 'V1', 'Lip Oil', 'Default Title', 'LO', 'lip-oil', 40, 300]] });
+  e.c.orderStatus_ = id => (st[String(id).split('/').pop()] ? { code: st[String(id).split('/').pop()], revenue: null } : null);
+  e.c.setupAll();
+  const S = e.ss.getSheetByName('Settings'), setKey = (k, val) => S.getRange(S.getDataRange().getValues().findIndex(r => r[0] === k) + 1, 2).setValue(val);
+  setKey('costs.shipping', '80'); setKey('costs.return_shipping', '40'); setKey('costs.packaging_piece', '20'); setKey('be.min_roas', '0'); e.c.resetCaches_();
+  liveAll(e);
+  e.ss.getSheetByName('تكلفة المنتجات').getRange(1, 1, 2, 9).setValues([
+    ['المنتج', 'سعر البيع للقطعة', 'تكلفة القطعة (COGS)', 'مكسب القطعة', 'الهامش %', 'أوردرات نوفمبر', 'نسبة التسليم', 'أقصى تكلفة للأوردر لو المنتج لوحده', 'مصدر الرقم'],
+    ['Lip Oil', 300, 150, 150, 0.5, 25, 0.8, 90, 'أوردرات نوفمبر']]);
+  e.c.propSetBig_('MCAMP_PROFIT', ''); // اتحسبت قبل التكاليف: من الأول
+  liveAll(e); liveAll(e);
+  const sh = e.ss.getSheetByName('Meta Campaigns'), all = () => { const rg = sh.getDataRange(); return { v: rg.getValues(), f: rg.getFormulas() }; };
+  let { v, f } = all();
+  const top = v.findIndex(x => /^📊 الصورة كلها: كسبان \/ خسران كل كامبين صرفت أكتر من 50 جنيه/.test(String(x[0])));
+  assert.ok(top > v.findIndex(x => String(x[4]).trim() === 'Lip Oil | K3'), 'تحت جداول الكامبينات');
+  assert.deepEqual(v[top + 3].slice(0, 16), ['الحساب', '', '', '', 'الكامبين', 'كسبان / خسران (جنيه)', '◀ خسران', '', '', '', 'كسبان ▶', '', '', '', 'الصرف', 'أوردرات شوبيفاي']);
+  // صف لكل كامبين، الأكتر خسارة فوق والأكتر كسب تحت، ومن غير K5 والمسجات
+  const body = v.slice(top + 4).filter(x => x[4] !== '').map(x => [x[4], x[5], x[14]]);
+  assert.deepEqual(body.map(x => x[0]), ['Lip Oil | K4', 'Lip Oil | K3']);
+  assert.deepEqual([body[0][1], body[0][2], body[1][2]], [-500, 500, 90]);
+  const k3 = body[1][1];
+  assert.ok(k3 > 0, 'K3 كسبانة: ' + k3);
+  // العمود: الخسارة شمال لليمين (rtl) بالأحمر، والكسب يمين بالأخضر، والاتنين بنفس الأقصى (500)
+  assert.equal(f[top + 4][6], '=SPARKLINE(500,{"charttype","bar";"max",500;"color1","#c62842";"rtl",true})');
+  assert.equal(f[top + 4][10], '');
+  assert.equal(f[top + 5][10], '=SPARKLINE(' + k3 + ',{"charttype","bar";"max",500;"color1","#0b7a55"})');
+  assert.match(String(v[top + 1][0]), /^كسبانين: 1 كامبين بـ \+/);
+  assert.equal(v[top + 1][5], 'خسرانين: 1 كامبين بـ −500');
+  // نفس رقم عمود كسبان / خسران لو B2 على الشهر ده (مفيش صرف ولا أوردرات النهارده)
+  if (today.slice(8) !== '01') {
+    sh.getRange('B2').setValue('الشهر ده');
+    e.c.onEdit({ range: { getSheet: () => sh, getA1Notation: () => 'B2' } });
+    const mv = sh.getDataRange().getValues();
+    assert.equal(mv[mv.findIndex(x => String(x[4]).trim() === 'Lip Oil | K3')][16], k3);
+  }
+  // مرة في اليوم: الرسمة اللي بعدها بتاخد المتحسب النهارده زي ما هو
+  const saved = JSON.parse(e.c.propGetBig_('MCAMP_PROFIT'));
+  assert.equal(saved.day, today);
+  saved.rows[0].v = -700;
+  e.c.propSetBig_('MCAMP_PROFIT', JSON.stringify(saved));
+  e.c.resetCaches_(); e.c.withLock_(() => e.c.writeMetaCamps_());
+  ({ v } = all());
+  assert.equal(v.slice(top).find(x => x[4] === 'Lip Oil | K4')[5], -700);
+});

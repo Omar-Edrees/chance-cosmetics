@@ -1336,6 +1336,8 @@ function writeMetaCamps_() {
   };
   if (hasMeta) table('META', 'META', tree.camps, lifeGood, lifeLook);
   if (hasTT) table('TIKTOK', 'TIKTOK', tt);
+  // At the bottom: every campaign of the month as a bar, كسبان / خسران (49_profit_chart.gs, worked out once a day).
+  try { r = pchDraw_(g, r, W, ids); } catch (e) { console.error('profit chart: ' + errText_(e)); }
 
   // Everything that changes with B2, for period pi: put(row, column, value, style). The dates (row 2), the note (row 3),
   // the cards' duplication and every row's numbers. Each row's cells are next to each other (mcApplyPeriod_ writes them so).
