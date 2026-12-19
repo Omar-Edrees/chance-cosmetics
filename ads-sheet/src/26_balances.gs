@@ -16,9 +16,25 @@ const BAL = {
     STATUS_CONFIRM_FAIL_END: 'مرفوض', STATUS_LIMIT: '⚠️ مقيّد', STATUS_CONTRACT_PENDING: 'مستني العقد', STATUS_WAIT_FOR_PUBLIC_AUTH: 'مستني التفويض' }
 };
 
-/* Reads every Meta account in Accounts and keeps the result in the document properties for Today. */
+/*
+ * Reads every Meta account in Accounts and keeps the result in the document properties for Today.
+ * The tokens are kept for the Google account that pasted them (user properties), so a run by another account (its trigger
+ * made by someone else) has none: it used to save "no Meta token" over every account's balance (1.136.0). Now a run
+ * without the Meta token keeps the last Meta balances and their time, and one without the TikTok token keeps TikTok's.
+ */
 function refreshBalances_() {
+  const props = PropertiesService.getDocumentProperties(), hasMeta = !!PropertiesService.getUserProperties().getProperty('META_TOKEN'), hasTt = !!tiktokToken_();
+  let old = {};
+  try { old = JSON.parse(props.getProperty(BAL.KEY) || '{}'); } catch (e) { old = {}; }
+  if (!hasMeta && accounts_('META').length) {
+    try { setStatus_('BALANCE_USER', '⚠️ تحديث اشتغل من حساب جوجل مش مربوط بتوكن Meta (التريجر بتاعه اتعمل من حساب تاني): الرصيد فضل بآخر قراية'); } catch (e) { /* مش مهم */ }
+  }
+  if (!hasMeta && !hasTt) return old.acc || {};
   const acc = {};
+  if (!hasMeta) {
+    props.setProperty(BAL.KEY, JSON.stringify({ at: old.at || '', acc: old.acc || {}, tt: tiktokBalances_() }));
+    return old.acc || {};
+  }
   accounts_('META').forEach(a => {
     let p, note = '';
     try { p = metaGet_('act_' + a.id, { fields: BAL.FIELDS + ',' + BAL.FUNDING }); } catch (e) {
@@ -27,7 +43,7 @@ function refreshBalances_() {
     }
     acc[a.id] = balanceOf_(p, note);
   });
-  PropertiesService.getDocumentProperties().setProperty(BAL.KEY, JSON.stringify({ at: nowText_(), acc: acc, tt: tiktokBalances_() }));
+  props.setProperty(BAL.KEY, JSON.stringify({ at: nowText_(), acc: acc, tt: hasTt ? tiktokBalances_() : old.tt || {} }));
   return acc;
 }
 
@@ -95,7 +111,7 @@ function todayBalances_(g, r, today) {
   tts.forEach(a => {
     const x = (saved.tt || {})[a.id], perDay = (ttSpend[a.id] || 0) / 3;
     g.set(r, 1, a.name || a.id, { b: 'bold' });
-    if (!tiktokToken_()) g.set(r, 2, 'TikTok مش متربط — من المنيو: الإعدادات ← ربط TikTok', { fc: '#6b7280' });
+    if (!x && !tiktokToken_()) g.set(r, 2, 'TikTok مش متربط — من المنيو: الإعدادات ← ربط TikTok', { fc: '#6b7280' });
     else if (!x) g.set(r, 2, 'لسه ماتقراش — هيظهر مع التحديث الجاي', { fc: '#6b7280' });
     else if (x.error) g.set(r, 2, '✗ ' + x.error, { fc: '#b91c1c' });
     else {

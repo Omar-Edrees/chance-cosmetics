@@ -3140,6 +3140,22 @@ test('رصيد TikTok في Today تحت Meta: الرصيد المتاح ويكف
   assert.match(String(row()[1]), /^✗ TikTok code 40001: No permission/);
 });
 
+test('الرصيد: تحديث من حساب جوجل مالوش توكن Meta مابيكتبش «توكن ميتا مش موجود» مكان الرصيد، وبيسيب آخر قراية ووقتها، والسبب في Health', () => {
+  const e = scenario();
+  e.c.refreshBalances_();
+  const before = JSON.parse(e.doc.ACC_BALANCE);
+  assert.ok(Object.keys(before.acc).length && Object.values(before.acc).every(x => !x.error), 'القراية الأولى سليمة');
+  delete e.user.META_TOKEN;
+  e.c.refreshBalances_();
+  const after = JSON.parse(e.doc.ACC_BALANCE);
+  assert.deepEqual(after.acc, before.acc, 'الرصيد فضل زي ما هو');
+  assert.equal(after.at, before.at, 'ووقت القراية كمان');
+  assert.match(e.c.getStatus_('BALANCE_USER'), /مش مربوط بتوكن Meta/);
+  e.c.withLock_(() => e.c.rebuildViews_({ full: true }));
+  const v = e.ss.getSheetByName('Today').getDataRange().getValues().map(r => r.join(' '));
+  assert.ok(!v.some(r => /توكن ميتا مش موجود/.test(r)), 'مفيش غلط التوكن في Today');
+});
+
 test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة قدام شوبيفاي بالـ UTM واللي اتطلب من جوه التطبيق متوزع تقديري (و DIRECT مالوش أثر بره)، لكل كامبين وأد سيت وإعلان، و TikTok تحت Meta، وتاب Duplication القديم اتشال', () => {
   const probe = env(), today = probe.c.todayKey_(), yest = probe.c.shiftKey_(today, -1), B = '(blank)';
   const flow = (id, day, products, x) => {

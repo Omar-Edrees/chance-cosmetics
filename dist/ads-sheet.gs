@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.135.0',
+  VERSION: '1.136.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -1725,7 +1725,7 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['مساحة الإعدادات المخفية (حد جوجل 500KB)', getStatus_('PROPS')], ['تحديث من حساب مش مربوط بشوبيفاي', getStatus_('SHOPIFY_USER')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['شيت المشتريات', getStatus_('PURCH')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['مساحة الإعدادات المخفية (حد جوجل 500KB)', getStatus_('PROPS')], ['تحديث من حساب مش مربوط بشوبيفاي', getStatus_('SHOPIFY_USER')], ['تحديث من حساب مش مربوط بتوكن Meta', getStatus_('BALANCE_USER')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['شيت المشتريات', getStatus_('PURCH')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   const sh2 = ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']);
   writeRows_(sh2, rows, 2, []);
   sh2.getRange(2, 2, 4, 1).setWrap(true).setVerticalAlignment('top'); // the calls and the runs: one thing a line
@@ -4703,9 +4703,25 @@ const BAL = {
     STATUS_CONFIRM_FAIL_END: 'مرفوض', STATUS_LIMIT: '⚠️ مقيّد', STATUS_CONTRACT_PENDING: 'مستني العقد', STATUS_WAIT_FOR_PUBLIC_AUTH: 'مستني التفويض' }
 };
 
-/* Reads every Meta account in Accounts and keeps the result in the document properties for Today. */
+/*
+ * Reads every Meta account in Accounts and keeps the result in the document properties for Today.
+ * The tokens are kept for the Google account that pasted them (user properties), so a run by another account (its trigger
+ * made by someone else) has none: it used to save "no Meta token" over every account's balance (1.136.0). Now a run
+ * without the Meta token keeps the last Meta balances and their time, and one without the TikTok token keeps TikTok's.
+ */
 function refreshBalances_() {
+  const props = PropertiesService.getDocumentProperties(), hasMeta = !!PropertiesService.getUserProperties().getProperty('META_TOKEN'), hasTt = !!tiktokToken_();
+  let old = {};
+  try { old = JSON.parse(props.getProperty(BAL.KEY) || '{}'); } catch (e) { old = {}; }
+  if (!hasMeta && accounts_('META').length) {
+    try { setStatus_('BALANCE_USER', '⚠️ تحديث اشتغل من حساب جوجل مش مربوط بتوكن Meta (التريجر بتاعه اتعمل من حساب تاني): الرصيد فضل بآخر قراية'); } catch (e) { /* مش مهم */ }
+  }
+  if (!hasMeta && !hasTt) return old.acc || {};
   const acc = {};
+  if (!hasMeta) {
+    props.setProperty(BAL.KEY, JSON.stringify({ at: old.at || '', acc: old.acc || {}, tt: tiktokBalances_() }));
+    return old.acc || {};
+  }
   accounts_('META').forEach(a => {
     let p, note = '';
     try { p = metaGet_('act_' + a.id, { fields: BAL.FIELDS + ',' + BAL.FUNDING }); } catch (e) {
@@ -4714,7 +4730,7 @@ function refreshBalances_() {
     }
     acc[a.id] = balanceOf_(p, note);
   });
-  PropertiesService.getDocumentProperties().setProperty(BAL.KEY, JSON.stringify({ at: nowText_(), acc: acc, tt: tiktokBalances_() }));
+  props.setProperty(BAL.KEY, JSON.stringify({ at: nowText_(), acc: acc, tt: hasTt ? tiktokBalances_() : old.tt || {} }));
   return acc;
 }
 
@@ -4782,7 +4798,7 @@ function todayBalances_(g, r, today) {
   tts.forEach(a => {
     const x = (saved.tt || {})[a.id], perDay = (ttSpend[a.id] || 0) / 3;
     g.set(r, 1, a.name || a.id, { b: 'bold' });
-    if (!tiktokToken_()) g.set(r, 2, 'TikTok مش متربط — من المنيو: الإعدادات ← ربط TikTok', { fc: '#6b7280' });
+    if (!x && !tiktokToken_()) g.set(r, 2, 'TikTok مش متربط — من المنيو: الإعدادات ← ربط TikTok', { fc: '#6b7280' });
     else if (!x) g.set(r, 2, 'لسه ماتقراش — هيظهر مع التحديث الجاي', { fc: '#6b7280' });
     else if (x.error) g.set(r, 2, '✗ ' + x.error, { fc: '#b91c1c' });
     else {
