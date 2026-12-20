@@ -766,21 +766,21 @@ test('شيت المشتريات: 🛒 بيعمله، والكامبينز على
   assert.deepEqual(book.getSheets().map(s => s.getName()), ['الكامبينز', 'الأكثر مبيعًا', 'الألوان', 'بيانات الألوان'], 'Sheet1 بقى الكامبينز');
   const c = rows('الكامبينز');
   assert.match(String(c[0][0]), /^الكامبينز على منتجات دايركت — /);
-  assert.deepEqual(c[2], ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر']);
+  assert.deepEqual(c[2], ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر', 'عدد الألوان الناقصة']);
   // إعلان 222 كتالوج: مش هنا. الأوردر 3 اتلغى: مش محسوب.
   assert.deepEqual(c.slice(3), [
-    ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 1, 0.5, ''],
-    ['TOTAL', '1 كامبين', '', '', 600, 1, 0.5, '']]);
+    ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 1, 0.5, '', ''],
+    ['TOTAL', '1 كامبين', '', '', 600, 1, 0.5, '', '']]);
   const t = rows('الأكثر مبيعًا');
   assert.deepEqual(t[2].slice(2, 5), ['القطع المتباعة الشهر ده', 'منها من الإعلانات', 'منها أورجانيك']);
   // Lip Oil عليه سعر و Blush لا: الأوردر 1 بيتقسم بالقطع. الصرف: Lip Oil 600 دايركت + 153 كتالوج (ومعاه الـ 3 الصغيرين من Lip Oil - Red، اتقروا
   // من Meta للشهر كله)، Blush 200 كتالوج. قطعتين Blush جم من إعلان Lip Oil: من إعلانات تانية. القطعة اللي من الكتالوج من إعلاناتها.
   // ROAS الإعلانات = مبيعات القطع اللي جت من إعلانات المنتج ÷ الصرف. Satin Collection مش منتج، وصرف Meta اللي ماتقسمش: تحت TOTAL.
   assert.deepEqual(t.slice(3), [
-    [1, 'Blush', 3, 3, 0, 450, 200, 1.25, ''],
-    [2, 'Lip Oil', 1, 1, 0, 100, 753, 0.13, ''],
-    ['', 'TOTAL', 4, 4, 0, 550, 953, 0.37, ''],
-    ['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', 47, '', '']]);
+    [1, 'Blush', 3, 3, 0, 450, 200, 1.25, '', ''],
+    [2, 'Lip Oil', 1, 1, 0, 100, 753, 0.13, '', ''],
+    ['', 'TOTAL', 4, 4, 0, 550, 953, 0.37, '', ''],
+    ['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', 47, '', '', '']]);
   assert.match(String(t[1][0]), /نصيبه من الكتالوج \(من Meta\)/);
   // الكامبين اتقفلت: لسه ظاهرة (صرفت الشهر ده)، رمادي
   e.doc.ACTIVE_CAMPAIGNS = '{}';
@@ -832,6 +832,39 @@ test('شيت المشتريات: تاب الألوان، كل ألوان الم�
   assert.equal(book.getSheets().length, 4, 'مااتعملش تاب تاني');
 });
 
+test('شيت المشتريات: الستوك المتوفر متلون بيكفي كام يوم (أحمر أقل من 10، أصفر لـ 15، أخضر أكتر)، وعدد الألوان الناقصة 🔴 للون خلص وجاب 10 أوردرات أو أكتر في آخر 3 شهور', () => {
+  const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
+  const variant = (id, handle, product, title, qty) => ({ id: 'gid://shopify/ProductVariant/' + id, title, inventoryQuantity: qty, product: { handle, title: product } });
+  const variants = [variant(11, 'lip-oil', 'Lip Oil', 'Red', 0), variant(12, 'lip-oil', 'Lip Oil', 'Pink', 0), variant(13, 'lip-oil', 'Lip Oil', 'Nude', 40),
+    variant(21, 'blush', 'Blush', 'Default Title', 100), variant(31, 'mask', 'Mask', 'Default Title', 2)];
+  const line = (title, qty, v) => ({ title, quantity: qty, currentQuantity: qty, variant: { id: 'gid://shopify/ProductVariant/' + v } });
+  let id = 1;
+  const order = (day, lines) => ({ id: 'gid://shopify/Order/' + id++, createdAt: day + 'T08:00:00Z', sourceName: 'web',
+    originalTotalPriceSet: { shopMoney: { amount: '500.0' } }, customAttributes: [], lineItems: { nodes: lines }, customerJourneySummary: { lastVisit: null } });
+  const created = [];
+  for (let i = 0; i < 10; i++) created.push(order(d(2), [line('Lip Oil', 1, 11)])); // Red: 10 أوردرات وخلص → 🔴
+  for (let i = 0; i < 3; i++) created.push(order(d(3), [line('Lip Oil', 1, 12)])); // Pink: 3 أوردرات بس وخلص → مش محسوب
+  created.push(order(d(1), [line('Lip Oil', 5, 13), line('Blush', 1, 21)]), order(d(1), [line('Mask', 5, 31)]));
+  created.push(order(today, [line('Lip Oil', 1, 13), line('Blush', 1, 21), line('Mask', 1, 31)])); // النهارده: عشان يظهروا في الشهر ده
+  const e = env({ orderHead: FLOW_HEAD.slice(0, 17), orders: [] });
+  fakeShopify(e, [], { created, variants });
+  Object.assign(e.user, { SHOPIFY_TOKEN: 'TOKEN1', SHOPIFY_TOKEN_EXP: String(Date.now() + 3600000) });
+  e.c.setupAll(); e.c.liveTick(); e.c.liveTick();
+  const made = purchBookFake(e);
+  e.c.purchasingNow();
+  const sh = made[0].getSheetByName('الأكثر مبيعًا'), v = sh.getDataRange().getValues();
+  assert.deepEqual(v[2].slice(8), ['الستوك المتوفر', 'عدد الألوان الناقصة']);
+  const row = n => v.findIndex(r => r[1] === n);
+  // Lip Oil: 18 قطعة في آخر 5 أيام = 3.6 في اليوم، والستوك 40 = 11 يوم: أصفر، و 🔴 واحدة (Red)
+  assert.deepEqual(v[row('Lip Oil')].slice(8), [40, '🔴']);
+  assert.equal(sh.attr(row('Lip Oil') + 1, 9).bg, '#fff2cc');
+  // Blush: نوع واحد، 500 يوم: أخضر من غير 🔴. Mask: 5 قطع في 5 أيام والستوك 2 = يومين: أحمر
+  assert.deepEqual(v[row('Blush')].slice(8), [100, '']);
+  assert.equal(sh.attr(row('Blush') + 1, 9).bg, '#b7e1cd');
+  assert.equal(sh.attr(row('Mask') + 1, 9).bg, '#f4c7c3');
+  assert.match(String(v[1][0]), /أحمر أقل من 10 أيام، أصفر من 10 لـ 15 يوم، أخضر أكتر/);
+});
+
 test('شيت المشتريات: صرف صفحة الباندل بيتقسم على المنتجات اللي جواه (والهدية مابتاخدش صرف ولا مبيعات)، وقطع الباندل من إعلاناته', () => {
   const probe = env(), today = probe.c.todayKey_(), at = hm => ' ' + today + 'T' + hm + ':00+03:00', B = '(blank)';
   const flow = (id, hm, total, a, products) => ['gid://shopify/Order/' + id, ' #' + id, ' Name', B, total, at(hm), B, B, B, B, B].concat(a, [products, '4655075']);
@@ -860,9 +893,9 @@ test('شيت المشتريات: صرف صفحة الباندل بيتقسم ع�
   const t = made[0].getSheetByName('الأكثر مبيعًا').getDataRange().getValues();
   // الـ 500 كلهم على Lip Oil (Brush هدية)، والـ 400 كلهم مبيعات Lip Oil. Brush: قطعة من الباندل (من إعلاناته) وقطعة من جوجل.
   assert.deepEqual(t.slice(3), [
-    [1, 'Brush', 2, 1, 1, 100, 0, '', ''],
-    [2, 'Lip Oil', 1, 1, 0, 400, 500, 0.8, ''],
-    ['', 'TOTAL', 3, 2, 1, 500, 500, 0.8, '']]);
+    [1, 'Brush', 2, 1, 1, 100, 0, '', '', ''],
+    [2, 'Lip Oil', 1, 1, 0, 400, 500, 0.8, '', ''],
+    ['', 'TOTAL', 3, 2, 1, 500, 500, 0.8, '', '']]);
 });
 
 test('شيت المشتريات: التقديري (من جوه التطبيق من غير إعلان) في أوردرات الإعلانات، والكامبين من UTM ID، وإعلان منتج تاني مش أورجانيك', () => {
@@ -891,16 +924,16 @@ test('شيت المشتريات: التقديري (من جوه التطبيق م
   const rows = n => made[0].getSheetByName(n).getDataRange().getValues();
   // الكامبينز: Lip Oil = 1 + 1 (تقديري كله ليه) + 600/700 من Serum + 1 = 3.9، و Blush = 1 من UTM ID + 100/700 = 1.1. المبيعات معاهم بنفس النصيب.
   assert.deepEqual(rows('الكامبينز').slice(3), [
-    ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 3.9, 1.73, ''],
-    ['مقفولة', 'Blush Camp', 'Blush', 'https://chance-cosmetics.com/products/blush', 100, 1.1, 1.64, ''],
-    ['TOTAL', '2 كامبين', '', '', 700, 5, 1.71, '']]);
+    ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 3.9, 1.73, '', ''],
+    ['مقفولة', 'Blush Camp', 'Blush', 'https://chance-cosmetics.com/products/blush', 100, 1.1, 1.64, '', ''],
+    ['TOTAL', '2 كامبين', '', '', 700, 5, 1.71, '', '']]);
   // الأكثر مبيعًا: Lip Oil 3 من إعلاناته (منها 1 تقديري) و 1 جوجل. Blush: 1 من كامبينه و 1 من إعلان Lip Oil. Serum: تقديري بس مالوش صرف: من إعلانات تانية.
   const t = rows('الأكثر مبيعًا');
   assert.deepEqual(t.slice(3), [
-    [1, 'Lip Oil', 4, 3, 1, 1100, 600, 1.33, ''],
-    [2, 'Blush', 2, 2, 0, 300, 100, 1.5, ''],
-    [3, 'Serum', 1, 1, 0, 100, 0, '', ''],
-    ['', 'TOTAL', 7, 6, 1, 1500, 700, 1.36, '']]);
+    [1, 'Lip Oil', 4, 3, 1, 1100, 600, 1.33, '', ''],
+    [2, 'Blush', 2, 2, 0, 300, 100, 1.5, '', ''],
+    [3, 'Serum', 1, 1, 0, 100, 0, '', '', ''],
+    ['', 'TOTAL', 7, 6, 1, 1500, 700, 1.36, '', '']]);
   assert.match(String(t[1][0]), /من الإعلانات = الأكيد \+ التقديري \(1 قطعة الشهر ده\) \+ اللي جه من إعلانات تانية/);
 });
 

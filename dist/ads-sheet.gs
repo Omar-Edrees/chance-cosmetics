@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.138.0',
+  VERSION: '1.139.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -13624,6 +13624,7 @@ function restRun_(manual) {
  *     ads (purchSpend_). ROAS الإعلانات = the sales of the pieces from its own ads ÷ that spend. Under TOTAL: the spend that's
  *     on none of these products.
  *   Both tabs end with الستوك المتوفر (1.127.0): the product's stock now, all its variants (variantStock_).
+ *   1.139.0: الستوك المتوفر colored by the days it lasts, and عدد الألوان الناقصة after it (purchCover_).
  *   الألوان: the colors / sizes of every product that sold this month, pieces sold (Shopify Orders' Variants column) and
  *     the stock now, the products in the order of الأكثر مبيعًا and their variants from the most sold. A search box on top
  *     (1.125.0): a product's name or part of it, several with commas; the table (a FILTER of a hidden tab) shows only those.
@@ -13632,7 +13633,12 @@ const PURCH = {
   KEY: 'purchasing.sheet_url', NAME: 'Chance — المشتريات', CAMPS: 'الكامبينز', TOP: 'الأكثر مبيعًا', VARS: 'الألوان',
   VDATA: 'بيانات الألوان', SEARCH: '🔎 اكتب اسم المنتج:', NONE: 'مفيش منتج بالاسم ده: اكتب جزء من الاسم بس، أو امسح الخانة',
   MONEY: '#,##0', COUNT: '#,##0', ORDERS: '#,##0.0', RATIO: '0.00', DARK: '#1f2937', HEAD: '#fff200', TOTAL: '#e5e7eb', ON: '#137333',
-  OFF: '#6b7280', BOX: '#fef9c3', RED: '#b91c1c'
+  OFF: '#6b7280', BOX: '#fef9c3', RED: '#b91c1c',
+  // الستوك المتوفر (1.139.0): how many days it lasts at the last COVER.DAYS days' speed (like Today): under RED_DAYS red,
+  // up to YELLOW_DAYS yellow, above green. عدد الألوان الناقصة: colors out of stock with MISS_ORDERS orders or more in the
+  // last MISS_DAYS days, one 🔴 each (MISS_DOTS at most, then 🔴 ×n).
+  RED_DAYS: 10, YELLOW_DAYS: 15, MISS_DAYS: 90, MISS_ORDERS: 10, MISS_DOTS: 6,
+  BG_RED: '#f4c7c3', BG_YELLOW: '#fff2cc', BG_GREEN: '#b7e1cd', MISS: 'عدد الألوان الناقصة'
 };
 
 /* The purchasing spreadsheet from Settings, or null (not set). A link that doesn't open throws. */
@@ -13691,20 +13697,22 @@ function purchWrite_(book) {
   const one = v => Math.round(v * 10) / 10, vs = variantStock_();
   // The stock now of a product: all its variants (Shopify Stock); '' when the store has no such product.
   const stockOf = n => (vs[n] ? vs[n].reduce((t, v) => t + v.stock, 0) : '');
+  const cov = purchCover_(today, vs), stockBg = (n, v) => (v === '' ? null : cov.bg(n, v));
 
   // الكامبينز
   const link = purchLinks_();
   const campRows = camps.map(c => [c.running ? 'شغالة 🟢' : 'مقفولة', c.name, c.product, link[c.product] || '', round2_(c.spend), one(c.orders),
-    ratioOrBlank_(c.revenue, c.spend, 2), stockOf(c.product)]);
+    ratioOrBlank_(c.revenue, c.spend, 2), stockOf(c.product), cov.dots(c.product)]);
   const ct = camps.reduce((t, c) => { t.spend += c.spend; t.orders += c.orders; t.revenue += c.revenue; return t; }, { spend: 0, orders: 0, revenue: 0 });
   purchTab_(book, PURCH.CAMPS, 0, {
     title: 'الكامبينز على منتجات دايركت — ' + month,
     note: at + '. من غير الكتالوج وصفحات الكوليكشن والمسجات. الأوردرات = الأكيدة (الإعلان أو الأد سيت أو الكامبين في UTM) + التقديري ' +
-      '(أوردر من جوه فيسبوك أو إنستجرام من غير ما نعرف الإعلان: بيتقسم بالصرف على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم، زي Meta Campaigns).',
-    headers: ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر'],
+      '(أوردر من جوه فيسبوك أو إنستجرام من غير ما نعرف الإعلان: بيتقسم بالصرف على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم، زي Meta Campaigns). ' + cov.note,
+    headers: ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر', PURCH.MISS],
     rows: campRows, empty: 'مفيش كامبينات على منتجات دايركت صرفت الشهر ده',
-    total: ['TOTAL', camps.length + ' كامبين', '', '', round2_(ct.spend), one(ct.orders), ratioOrBlank_(ct.revenue, ct.spend, 2), ''],
-    nf: ['@', '@', '@', '@', PURCH.MONEY, PURCH.ORDERS, PURCH.RATIO, PURCH.COUNT], widths: [110, 320, 220, 300, 130, 110, 70, 110],
+    total: ['TOTAL', camps.length + ' كامبين', '', '', round2_(ct.spend), one(ct.orders), ratioOrBlank_(ct.revenue, ct.spend, 2), '', ''],
+    nf: ['@', '@', '@', '@', PURCH.MONEY, PURCH.ORDERS, PURCH.RATIO, PURCH.COUNT, '@'], widths: [110, 320, 220, 300, 130, 110, 70, 110, 130],
+    cellBg: (r, j) => (j === 7 ? stockBg(r[2], r[7]) : null), center: [7, 8],
     color: r => (r[0] === 'مقفولة' ? PURCH.OFF : null), colorCol: 0, bold: [0, 4, 5]
   });
 
@@ -13716,16 +13724,17 @@ function purchWrite_(book) {
     title: 'الأكثر مبيعًا — ' + month,
     note: at + '. من الإعلانات = الأكيد + التقديري (' + sales.est + ' قطعة الشهر ده) + اللي جه من إعلانات تانية. ' +
       'الصرف = إعلانات صفحة المنتج + نصيبه من الكتالوج' + (spend.catalog === 'meta' ? ' (من Meta)' : ' (⚠️ من غير الصرف الصغير: Meta ماردتش)') +
-      ' + نصيبه من صفحة الباندل. ROAS الإعلانات = مبيعات القطع اللي جت من إعلانات المنتج نفسه ÷ الصرف.',
-    headers: ['#', 'المنتج', 'القطع المتباعة الشهر ده', 'منها من الإعلانات', 'منها أورجانيك', 'المبيعات (كل القطع)', 'الصرف (دايركت + كتالوج + باندل)', 'ROAS الإعلانات', 'الستوك المتوفر'],
+      ' + نصيبه من صفحة الباندل. ROAS الإعلانات = مبيعات القطع اللي جت من إعلانات المنتج نفسه ÷ الصرف. ' + cov.note,
+    headers: ['#', 'المنتج', 'القطع المتباعة الشهر ده', 'منها من الإعلانات', 'منها أورجانيك', 'المبيعات (كل القطع)', 'الصرف (دايركت + كتالوج + باندل)', 'ROAS الإعلانات', 'الستوك المتوفر', PURCH.MISS],
     rows: top.map((x, i) => [i + 1, x.name, x.units, x.own + x.other, x.units - x.own - x.other, round2_(x.revenue), round2_(x.spend),
-      ratioOrBlank_(x.ownRevenue, x.spend, 2), stockOf(x.name)]),
+      ratioOrBlank_(x.ownRevenue, x.spend, 2), stockOf(x.name), cov.dots(x.name)]),
     empty: 'مفيش مبيعات الشهر ده لسه',
     total: ['', 'TOTAL', tt.units, tt.own + tt.other, tt.units - tt.own - tt.other, round2_(tt.revenue), round2_(tt.spend),
-      ratioOrBlank_(tt.ownRevenue, tt.spend, 2), ''],
-    after: rest >= 1 ? [['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', round2_(rest), '', '']] : [],
-    nf: ['0', '@', PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.MONEY, PURCH.MONEY, PURCH.RATIO, PURCH.COUNT],
-    widths: [40, 300, 110, 110, 110, 120, 150, 90, 110], bold: [1, 2, 3, 7, 8]
+      ratioOrBlank_(tt.ownRevenue, tt.spend, 2), '', ''],
+    after: rest >= 1 ? [['', 'صرف مش على المنتجات دي (هوم، كوليكشن، براند، مسجات، منتجات مااتباعتش)', '', '', '', '', round2_(rest), '', '', '']] : [],
+    nf: ['0', '@', PURCH.COUNT, PURCH.COUNT, PURCH.COUNT, PURCH.MONEY, PURCH.MONEY, PURCH.RATIO, PURCH.COUNT, '@'],
+    widths: [40, 300, 110, 110, 110, 120, 150, 90, 110, 130], bold: [1, 2, 3, 7, 8],
+    cellBg: (r, j) => (j === 8 ? stockBg(r[1], r[8]) : null), center: [8, 9]
   });
 
   // الألوان
@@ -13735,6 +13744,42 @@ function purchWrite_(book) {
     rows: vars.rows, empty: vars.why || 'مفيش ألوان اتباعت الشهر ده لسه'
   });
   return { camps: camps.length, products: top.length, variants: vars.rows.length };
+}
+
+/*
+ * الستوك المتوفر's color and عدد الألوان الناقصة (1.139.0). vs = variantStock_().
+ * Speed: pieces sold a day in the last COVER.DAYS full days (every order but the cancelled and the returned ones), like
+ * Today's stock table. Days = the stock ÷ that: under PURCH.RED_DAYS (or out of stock) red, up to YELLOW_DAYS yellow, above
+ * (or nothing sold with stock left) green.
+ * Missing colors: a product of 2 colors / sizes or more, each one with no stock now that came in PURCH.MISS_ORDERS orders
+ * or more (kept ones) in the last PURCH.MISS_DAYS days (Shopify Orders' Variants column): one 🔴 each.
+ */
+function purchCover_(today, vs) {
+  const from5 = shiftKey_(today, -COVER.DAYS), from = shiftKey_(today, -PURCH.MISS_DAYS), to = shiftKey_(today, -1);
+  const sold = {}, ids = new Set(), byVar = {};
+  if (ss_().getSheetByName(APP.T.ORDERS)) recentRows_(APP.T.ORDERS, ORDERS_HEADERS.length, 2, sortKey_, from).forEach(o => {
+    const d = asKey_(o[2]);
+    if (!d || d < from || d > to || !orderKept_(o)) return;
+    ids.add(String(o[0]));
+    if (d >= from5) lineItems_(o[6]).forEach(li => { const n = productNameOf_(li.title); sold[n] = (sold[n] || 0) + li.qty; });
+  });
+  const V = SHOP_ORDERS.HEADERS.indexOf('Variants'), so = ss_().getSheetByName(SHOP_ORDERS.TAB);
+  if (ids.size && so && so.getMaxColumns() > V) rawRows_(SHOP_ORDERS.TAB, SHOP_ORDERS.HEADERS.length).forEach(r => {
+    if (!ids.has(String(r[0]))) return;
+    const seen = new Set();
+    String(r[V] || '').split(' | ').forEach(x => { const m = x.trim().match(/^(\d+) x(\d+)$/); if (m && !seen.has(m[1])) { seen.add(m[1]); byVar[m[1]] = (byVar[m[1]] || 0) + 1; } });
+  });
+  const missing = n => (vs[n] && vs[n].length > 1 ? vs[n].filter(v => v.stock <= 0 && (byVar[v.id] || 0) >= PURCH.MISS_ORDERS).length : 0);
+  return {
+    bg: (n, stock) => {
+      const per = (sold[n] || 0) / COVER.DAYS, days = stock <= 0 ? 0 : per > 0 ? stock / per : Infinity;
+      return days < PURCH.RED_DAYS ? PURCH.BG_RED : days <= PURCH.YELLOW_DAYS ? PURCH.BG_YELLOW : PURCH.BG_GREEN;
+    },
+    dots: n => { const k = missing(n); return !k ? '' : k <= PURCH.MISS_DOTS ? '🔴'.repeat(k) : '🔴 ×' + k; },
+    note: 'لون الستوك المتوفر = يكفي كام يوم بمتوسط بيع آخر ' + COVER.DAYS + ' أيام: أحمر أقل من ' + PURCH.RED_DAYS + ' أيام، أصفر من ' + PURCH.RED_DAYS +
+      ' لـ ' + PURCH.YELLOW_DAYS + ' يوم، أخضر أكتر. ' + PURCH.MISS + ' = كل 🔴 لون أو مقاس خلص من الستوك وجاب ' + PURCH.MISS_ORDERS +
+      ' أوردرات أو أكتر في آخر ' + PURCH.MISS_DAYS + ' يوم (تفاصيله في تاب ' + PURCH.VARS + ').'
+  };
 }
 
 /*
@@ -14040,13 +14085,15 @@ function purchTab_(book, name, index, t) {
     return r.map((v, j) => (i === 0 ? '#ffffff' : i === 1 ? PURCH.OFF : c && (c === PURCH.OFF || j === t.colorCol) ? c : '#000000'));
   });
   const T = t.total && t.rows.length ? R - 1 - after.length : -1; // the TOTAL row (0-based); `after` rows under it, gray
-  const bg = all.map((r, i) => new Array(W).fill(i === 0 ? PURCH.DARK : i === 2 ? PURCH.HEAD : i === T ? PURCH.TOTAL : null));
+  const bg = all.map((r, i) => r.map((v, j) => (i === 0 ? PURCH.DARK : i === 2 ? PURCH.HEAD : i === T ? PURCH.TOTAL
+    : i > 2 && i - 3 < t.rows.length && t.cellBg ? t.cellBg(r, j) : null)));
   const fw = all.map((r, i) => r.map((v, j) => (i === 0 || i === 2 || i === T || (i > 2 && i < 3 + t.rows.length && t.bold.indexOf(j) >= 0) ? 'bold' : 'normal')));
   if (after.length) for (let i = T + 1; i < R; i++) fc[i] = fc[i].map(() => PURCH.OFF);
   const rg = sh.getRange(1, 1, R, W);
   rg.setNumberFormats(nf).setValues(all).setFontColors(fc).setBackgrounds(bg).setFontWeights(fw).setVerticalAlignment('middle');
   sh.getRange(1, 1).setFontSize(15);
   sh.getRange(3, 1, 1, W).setWrap(true).setHorizontalAlignment('center');
+  (t.center || []).forEach(j => sh.getRange(4, j + 1, Math.max(R - 3, 1), 1).setHorizontalAlignment('center'));
   sh.setRightToLeft(true);
   sh.setFrozenRows(3);
   t.widths.forEach((w, i) => sh.setColumnWidth(i + 1, w));
