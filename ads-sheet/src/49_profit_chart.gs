@@ -9,7 +9,7 @@
  * 1st of the month to yesterday (on the 1st: the whole month before), and kept in PCH.KEY; every draw in between draws the
  * same rows. Read from the sheet's own tabs only (dupData_): nothing from Meta here.
  */
-const PCH = { KEY: 'MCAMP_PROFIT', MIN_SPEND: 50, HOUR: 6, RED: '#c62842', GREEN: '#0b7a55',
+const PCH = { KEY: 'MCAMP_PROFIT', V: 2, MIN_SPEND: 50, HOUR: 6, RED: '#c62842', GREEN: '#0b7a55',
   // Where it sits on the tab's 30 columns: the account (A), the campaign (E, the name column), the number (F), the loss's bar
   // (G to J) and the win's (K to N): about the same width, so a bar's length means the same on both sides. Spend, orders.
   ACC: 1, NAME: 5, NUM: 6, LOSS: [7, 4], WIN: [11, 4], SPEND: 15, ORDERS: 16 };
@@ -28,7 +28,7 @@ function pchData_() {
   let saved = null;
   try { saved = JSON.parse(propGetBig_(PCH.KEY) || 'null'); } catch (e) { saved = null; }
   const today = todayKey_(), hour = Number(Utilities.formatDate(new Date(), tz_(), 'H'));
-  if (saved && saved.rows && (saved.day === today || hour < PCH.HOUR)) return saved;
+  if (saved && saved.rows && saved.v === PCH.V && (saved.day === today || hour < PCH.HOUR)) return saved;
   const out = pchCompute_(pchPeriod_());
   try { propSetBig_(PCH.KEY, JSON.stringify(out)); } catch (e) { console.error('profit chart: ' + errText_(e)); }
   return out;
@@ -36,7 +36,7 @@ function pchData_() {
 
 /* Every campaign of the period that spent more than PCH.MIN_SPEND, with what it left after its ads (before the fixed costs). */
 function pchCompute_(per) {
-  const out = { day: todayKey_(), at: nowText_(), from: per.from, to: per.to, rows: [], off: '' };
+  const out = { v: PCH.V, day: todayKey_(), at: nowText_(), from: per.from, to: per.to, rows: [], off: '', closing: null };
   if (!econStore_().ok) { out.off = 'مفيش تكاليف (تاب ' + ECON.TAB + ')، فمش معروف مين كسبان ومين خسران'; return out; }
   const D = dupData_(per.from, per.to), accs = accounts_('META').concat(accounts_('TIKTOK'));
   const accName = id => { const a = accs.find(x => String(x.id) === String(id)); return a ? a.name || a.id : String(id || ''); };
@@ -46,12 +46,24 @@ function pchCompute_(per) {
     // No break-even to go by (too few orders with a status): an order without its economics leaves 0 (like Losing).
     const pf = econProfit_(s, p, econCampTarget_(p, n.id, n.acc) || { contrib: 0, loss: true }, s.econN || 0);
     if (!pf || typeof pf.pre !== 'number' || !isFinite(pf.pre)) return;
-    out.rows.push({ name: n.name || n.id, acc: accName(n.acc), plat: p, v: Math.round(pf.pre), spend: Math.round(s.spend),
+    out.rows.push({ name: n.name || n.id, acc: accName(n.acc), plat: p, v: Math.round(pf.pre), post: Math.round(pf.post), spend: Math.round(s.spend),
       orders: Math.round((s.utm + (p === 'META' ? s.direct : 0)) * 10) / 10, on: !!n.on });
   }));
   out.rows.sort((a, b) => a.v - b.v);
+  out.closing = pchClosingNet_(per);
   if (!out.rows.length) out.off = 'مفيش كامبين صرفت أكتر من ' + PCH.MIN_SPEND + ' جنيه في الفترة دي';
   return out;
+}
+
+/*
+ * The whole store's NET PROFIT of the period, as Closing works it out (28_closing.gs): what all the store's orders leave − all
+ * the spend − each day's share of the fixed costs. For the indicator, next to the campaigns' own; null without the costs tab.
+ */
+function pchClosingNet_(per) {
+  if (!closingEcon_()) return null;
+  const days = bizDays_(per.from, per.to, true), n = Number(per.to.slice(8)) - Number(per.from.slice(8)) + 1;
+  const fix = econFixMonth_() / closingDays_(per.from.slice(0, 7)) * n;
+  return Math.round(Object.keys(days).reduce((t, k) => t + days[k].profit, 0) - fix);
 }
 
 /* A bar in one cell (merged across its columns): SPARKLINE of the size, all bars on the same scale (max). */
@@ -111,6 +123,26 @@ function pchDraw_(g, r, W, ids) {
     g.set(r, PCH.ORDERS, x.orders, Object.assign({ nf: '#,##0.#', al: 'center' }, st));
     push();
   });
+  // The indicator (1.138.0): the campaigns' net after everything, their orders' share of the fixed costs too (the same as the
+  // بعد الثابتة column), and the whole store's NET PROFIT of the same days (Closing) under it.
+  const post = rows.reduce((t, x) => t + (typeof x.post === 'number' ? x.post : 0), 0), bg = post >= 0 ? '#0b7a55' : '#c62842';
+  g.set(r, 1, ''); push();
+  g.set(r, 1, '💰 صافي ربح الكامبينات دي بعد كل حاجة', { bg: bg, fc: '#ffffff', b: 'bold', al: 'center', va: 'middle' });
+  g.fill(r, 2, 9, { bg: bg }); g.merge(r, 1, 1, 10);
+  g.set(r, 11, post, { nf: '+#,##0;-#,##0;0', bg: bg, fc: '#ffffff', b: 'bold', al: 'center', va: 'middle' });
+  g.fill(r, 12, W - 11, { bg: bg }); g.merge(r, 11, 1, W - 10);
+  push();
+  g.set(r, 1, 'بعد الإعلانات والبضاعة والشحن والتغليف والمرتجع، وبعد نصيب أوردرات الكامبينات دي من المصاريف الثابتة (نفس عمود «بعد الثابتة»). ' +
+    'أوردرات من غير كامبين معروفة (بايو، أورجانيك، مجهولة) مش جواه.', { fc: '#374151', wr: true, va: 'middle' });
+  g.merge(r, 1, 1, W);
+  push();
+  if (typeof P.closing === 'number') {
+    g.set(r, 1, 'صافي الشركة كلها في Closing لنفس الأيام (كل الأوردرات − كل الصرف − المصاريف الثابتة كاملة)', { b: 'bold', va: 'middle' });
+    g.merge(r, 1, 1, 10);
+    g.set(r, 11, P.closing, { nf: '+#,##0;-#,##0;0', b: 'bold', al: 'center', va: 'middle', fc: P.closing >= 0 ? '#38761d' : '#cc0000' });
+    g.merge(r, 11, 1, W - 10);
+    push();
+  }
   g.set(r, 1, ''); push();
   return r;
 }

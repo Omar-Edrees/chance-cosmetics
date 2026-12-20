@@ -5521,6 +5521,15 @@ test('الصورة كلها تحت Meta Campaigns: كسبان / خسران كل 
   assert.equal(f[top + 5][10], '=SPARKLINE(' + k3 + ',{"charttype","bar";"max",500;"color1","#0b7a55"})');
   assert.match(String(v[top + 1][0]), /^كسبانين: 1 كامبين بـ \+/);
   assert.equal(v[top + 1][5], 'خسرانين: 1 كامبين بـ −500');
+  // المؤشر في الآخر: صافي الكامبينات بعد نصيبها من الثابتة (مجموع «بعد الثابتة»)، وتحته صافي Closing لنفس الأيام
+  const pch = JSON.parse(e.c.propGetBig_('MCAMP_PROFIT')), ind = v.findIndex(x => /^💰 صافي ربح الكامبينات دي بعد كل حاجة/.test(String(x[0])));
+  assert.ok(ind > top + 5, 'تحت صفوف الكامبينات');
+  assert.equal(v[ind][10], pch.rows.reduce((t, x) => t + x.post, 0));
+  assert.ok(pch.rows.every(x => x.post <= x.v), 'بعد الثابتة مش أكتر من قبلها');
+  assert.match(String(v[ind + 1][0]), /نصيب أوردرات الكامبينات دي من المصاريف الثابتة/);
+  assert.match(String(v[ind + 2][0]), /^صافي الشركة كلها في Closing لنفس الأيام/);
+  assert.equal(v[ind + 2][10], pch.closing);
+  assert.equal(typeof pch.closing, 'number');
   // نفس رقم عمود كسبان / خسران لو B2 على الشهر ده (مفيش صرف ولا أوردرات النهارده)
   if (today.slice(8) !== '01') {
     sh.getRange('B2').setValue('الشهر ده');
