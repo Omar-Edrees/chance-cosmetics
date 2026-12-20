@@ -100,6 +100,7 @@ function env(options) {
     if (campAds && !id && opt.campAds) return { data: opt.campAds[campAds] || [] };
     if (/\/ads\?/.test(url) && /url_tags/.test(url)) return { data: (opt.utmAds || {})[id] || [] }; // التشيك ليست: الـ UTMs في كل إعلان شغال
     if (/\/ads\?/.test(url) && /fields=id%2Cstatus&/.test(url)) return { data: Object.keys(opt.adStatus || {}).map(x => ({ id: x, status: opt.adStatus[x] })) }; // حالة كل إعلان
+    if (/\/ads\?/.test(url) && /preview_shareable_link/.test(url)) return { data: (activeAds[id] || []).map(x => ({ id: x, campaign_id: 'C1', name: 'Ad ' + x, preview_shareable_link: 'https://fb.me/p' + x })) }; // شيت المشتريات: لينك المعاينة
     if (/\/ads\?/.test(url)) return { data: (activeAds[id] || []).map(x => ({ id: x, campaign_id: 'C1' })) };
     const adId = (url.match(/\/v[\d.]+\/(\d+)\?/) || [])[1];
     if (adId && creatives[adId]) return { creative: { object_story_spec: { link_data: { link: creatives[adId] } } } };
@@ -131,7 +132,7 @@ function env(options) {
       BorderStyle: { SOLID_THICK: 'SOLID_THICK' },
       newTextStyle: () => { const st = {}, b = { build: () => st }; ['Bold', 'FontSize', 'ForegroundColor', 'Underline'].forEach(k => { b['set' + k] = v => { st[k] = v; return b; }; }); return b; },
       newRichTextValue: () => { const rt = { text: '', runs: [], link: null }, b = { build: () => rt, setText: t => { rt.text = t; return b; },
-        setTextStyle: (from, to, st) => { rt.runs.push({ from, to, st }); return b; }, setLinkUrl: (from, to, url) => { rt.link = url; return b; } }; return b; },
+        setTextStyle: (from, to, st) => { rt.runs.push({ from, to, st }); return b; }, setLinkUrl: (from, to, url) => { rt.link = url; (rt.links = rt.links || []).push([from, to, url]); return b; } }; return b; },
       GroupControlTogglePosition: { BEFORE: 'BEFORE', AFTER: 'AFTER' }, Dimension: { ROWS: 'ROWS', COLUMNS: 'COLUMNS' },
       getUi: () => ({ alert: m => { alerts.push(m); } }),
     },
@@ -766,11 +767,14 @@ test('شيت المشتريات: 🛒 بيعمله، والكامبينز على
   assert.deepEqual(book.getSheets().map(s => s.getName()), ['الكامبينز', 'الأكثر مبيعًا', 'الألوان', 'بيانات الألوان'], 'Sheet1 بقى الكامبينز');
   const c = rows('الكامبينز');
   assert.match(String(c[0][0]), /^الكامبينز على منتجات دايركت — /);
-  assert.deepEqual(c[2], ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر', 'عدد الألوان الناقصة']);
+  assert.deepEqual(c[2], ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'الإعلانات الشغالة (لينك المعاينة)', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر', 'عدد الألوان الناقصة']);
   // إعلان 222 كتالوج: مش هنا. الأوردر 3 اتلغى: مش محسوب.
   assert.deepEqual(c.slice(3), [
-    ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 1, 0.5, '', ''],
-    ['TOTAL', '1 كامبين', '', '', 600, 1, 0.5, '', '']]);
+    ['شغالة 🟢', 'Camp', 'Lip Oil', 'Ad 111', 'https://chance-cosmetics.com/products/lip-oil', 600, 1, 0.5, '', ''],
+    ['TOTAL', '1 كامبين', '', '', '', 600, 1, 0.5, '', '']]);
+  // اسم الإعلان الشغال لينك بيفتح معاينته (إعلان 222 كتالوج: مش هنا)
+  assert.deepEqual(book.getSheetByName('الكامبينز').attr(4, 4).rich.links, [[0, 6, 'https://fb.me/p111']]);
+  assert.equal(book.getSheetByName('الكامبينز').attr(4, 4).wr, true);
   const t = rows('الأكثر مبيعًا');
   assert.deepEqual(t[2].slice(2, 5), ['القطع المتباعة الشهر ده', 'منها من الإعلانات', 'منها أورجانيك']);
   // Lip Oil عليه سعر و Blush لا: الأوردر 1 بيتقسم بالقطع. الصرف: Lip Oil 600 دايركت + 153 كتالوج (ومعاه الـ 3 الصغيرين من Lip Oil - Red، اتقروا
@@ -924,9 +928,9 @@ test('شيت المشتريات: التقديري (من جوه التطبيق م
   const rows = n => made[0].getSheetByName(n).getDataRange().getValues();
   // الكامبينز: Lip Oil = 1 + 1 (تقديري كله ليه) + 600/700 من Serum + 1 = 3.9، و Blush = 1 من UTM ID + 100/700 = 1.1. المبيعات معاهم بنفس النصيب.
   assert.deepEqual(rows('الكامبينز').slice(3), [
-    ['شغالة 🟢', 'Camp', 'Lip Oil', 'https://chance-cosmetics.com/products/lip-oil', 600, 3.9, 1.73, '', ''],
-    ['مقفولة', 'Blush Camp', 'Blush', 'https://chance-cosmetics.com/products/blush', 100, 1.1, 1.64, '', ''],
-    ['TOTAL', '2 كامبين', '', '', 700, 5, 1.71, '', '']]);
+    ['شغالة 🟢', 'Camp', 'Lip Oil', 'Ad 111', 'https://chance-cosmetics.com/products/lip-oil', 600, 3.9, 1.73, '', ''],
+    ['مقفولة', 'Blush Camp', 'Blush', '', 'https://chance-cosmetics.com/products/blush', 100, 1.1, 1.64, '', ''],
+    ['TOTAL', '2 كامبين', '', '', '', 700, 5, 1.71, '', '']]);
   // الأكثر مبيعًا: Lip Oil 3 من إعلاناته (منها 1 تقديري) و 1 جوجل. Blush: 1 من كامبينه و 1 من إعلان Lip Oil. Serum: تقديري بس مالوش صرف: من إعلانات تانية.
   const t = rows('الأكثر مبيعًا');
   assert.deepEqual(t.slice(3), [

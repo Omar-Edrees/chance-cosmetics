@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.139.0',
+  VERSION: '1.140.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -13625,6 +13625,7 @@ function restRun_(manual) {
  *     on none of these products.
  *   Both tabs end with الستوك المتوفر (1.127.0): the product's stock now, all its variants (variantStock_).
  *   1.139.0: الستوك المتوفر colored by the days it lasts, and عدد الألوان الناقصة after it (purchCover_).
+ *   1.140.0: الكامبينز has الإعلانات الشغالة after the product: links to each running ad's preview (purchPreviews_).
  *   الألوان: the colors / sizes of every product that sold this month, pieces sold (Shopify Orders' Variants column) and
  *     the stock now, the products in the order of الأكثر مبيعًا and their variants from the most sold. A search box on top
  *     (1.125.0): a product's name or part of it, several with commas; the table (a FILTER of a hidden tab) shows only those.
@@ -13638,7 +13639,10 @@ const PURCH = {
   // up to YELLOW_DAYS yellow, above green. عدد الألوان الناقصة: colors out of stock with MISS_ORDERS orders or more in the
   // last MISS_DAYS days, one 🔴 each (MISS_DOTS at most, then 🔴 ×n).
   RED_DAYS: 10, YELLOW_DAYS: 15, MISS_DAYS: 90, MISS_ORDERS: 10, MISS_DOTS: 6,
-  BG_RED: '#f4c7c3', BG_YELLOW: '#fff2cc', BG_GREEN: '#b7e1cd', MISS: 'عدد الألوان الناقصة'
+  BG_RED: '#f4c7c3', BG_YELLOW: '#fff2cc', BG_GREEN: '#b7e1cd', MISS: 'عدد الألوان الناقصة',
+  // الإعلانات الشغالة (1.140.0): each running ad of the campaign on its product, its name a link to Meta's preview (fb.me,
+  // opens for anyone), one a line; the ADS_MAX most spent this month, then how many more.
+  ADS: 'الإعلانات الشغالة (لينك المعاينة)', ADS_MAX: 3, ADS_COL: 3
 };
 
 /* The purchasing spreadsheet from Settings, or null (not set). A link that doesn't open throws. */
@@ -13700,21 +13704,23 @@ function purchWrite_(book) {
   const cov = purchCover_(today, vs), stockBg = (n, v) => (v === '' ? null : cov.bg(n, v));
 
   // الكامبينز
-  const link = purchLinks_();
-  const campRows = camps.map(c => [c.running ? 'شغالة 🟢' : 'مقفولة', c.name, c.product, link[c.product] || '', round2_(c.spend), one(c.orders),
+  const link = purchLinks_(), prev = purchPreviews_(), adLinks = camps.map(c => purchCampAds_(c, prev.by, X));
+  const campRows = camps.map((c, i) => [c.running ? 'شغالة 🟢' : 'مقفولة', c.name, c.product, adLinks[i].text, link[c.product] || '', round2_(c.spend), one(c.orders),
     ratioOrBlank_(c.revenue, c.spend, 2), stockOf(c.product), cov.dots(c.product)]);
   const ct = camps.reduce((t, c) => { t.spend += c.spend; t.orders += c.orders; t.revenue += c.revenue; return t; }, { spend: 0, orders: 0, revenue: 0 });
-  purchTab_(book, PURCH.CAMPS, 0, {
+  const campTab = purchTab_(book, PURCH.CAMPS, 0, {
     title: 'الكامبينز على منتجات دايركت — ' + month,
     note: at + '. من غير الكتالوج وصفحات الكوليكشن والمسجات. الأوردرات = الأكيدة (الإعلان أو الأد سيت أو الكامبين في UTM) + التقديري ' +
-      '(أوردر من جوه فيسبوك أو إنستجرام من غير ما نعرف الإعلان: بيتقسم بالصرف على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم، زي Meta Campaigns). ' + cov.note,
-    headers: ['الحالة دلوقتي', 'الكامبين', 'المنتج', 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر', PURCH.MISS],
+      '(أوردر من جوه فيسبوك أو إنستجرام من غير ما نعرف الإعلان: بيتقسم بالصرف على الإعلانات اللي صرفت على نفس المنتج في نفس اليوم، زي Meta Campaigns). ' +
+      'الإعلانات الشغالة: اسم كل إعلان شغال لينك بيفتح معاينته (أي حد يقدر يفتحه)، أكتر ' + PURCH.ADS_MAX + ' صرفًا الشهر ده. ' + cov.note + prev.note,
+    headers: ['الحالة دلوقتي', 'الكامبين', 'المنتج', PURCH.ADS, 'لينك المنتج على شوبيفاي', 'الصرف الشهر ده', 'الأوردرات (أكيد + تقديري)', 'ROAS', 'الستوك المتوفر', PURCH.MISS],
     rows: campRows, empty: 'مفيش كامبينات على منتجات دايركت صرفت الشهر ده',
-    total: ['TOTAL', camps.length + ' كامبين', '', '', round2_(ct.spend), one(ct.orders), ratioOrBlank_(ct.revenue, ct.spend, 2), '', ''],
-    nf: ['@', '@', '@', '@', PURCH.MONEY, PURCH.ORDERS, PURCH.RATIO, PURCH.COUNT, '@'], widths: [110, 320, 220, 300, 130, 110, 70, 110, 130],
-    cellBg: (r, j) => (j === 7 ? stockBg(r[2], r[7]) : null), center: [7, 8],
-    color: r => (r[0] === 'مقفولة' ? PURCH.OFF : null), colorCol: 0, bold: [0, 4, 5]
+    total: ['TOTAL', camps.length + ' كامبين', '', '', '', round2_(ct.spend), one(ct.orders), ratioOrBlank_(ct.revenue, ct.spend, 2), '', ''],
+    nf: ['@', '@', '@', '@', '@', PURCH.MONEY, PURCH.ORDERS, PURCH.RATIO, PURCH.COUNT, '@'], widths: [110, 320, 220, 260, 300, 130, 110, 70, 110, 130],
+    cellBg: (r, j) => (j === 8 ? stockBg(r[2], r[8]) : null), center: [8, 9],
+    color: r => (r[0] === 'مقفولة' ? PURCH.OFF : null), colorCol: 0, bold: [0, 5, 6]
   });
+  purchAdLinks_(campTab.sh, adLinks);
 
   // الأكثر مبيعًا
   const tt = top.reduce((t, x) => { ['units', 'own', 'other', 'revenue', 'ownRevenue', 'spend'].forEach(k => { t[k] += x[k]; }); return t; },
@@ -13744,6 +13750,58 @@ function purchWrite_(book) {
     rows: vars.rows, empty: vars.why || 'مفيش ألوان اتباعت الشهر ده لسه'
   });
   return { camps: camps.length, products: top.length, variants: vars.rows.length };
+}
+
+/*
+ * Every running Meta ad now with its preview link (Meta's preview_shareable_link, fb.me: opens for anyone, no ad account
+ * needed): {by: {campaign ID: [{id, name, link}]}, note}. One read per account (read-only); an account that fails is left
+ * out and named in the note.
+ */
+function purchPreviews_() {
+  const by = {}, failed = [];
+  accounts_('META').forEach(acc => {
+    if (msgAccounts_().has(String(acc.id))) return;
+    try {
+      metaAll_('act_' + acc.id + '/ads', { fields: 'id,name,campaign_id,preview_shareable_link', effective_status: JSON.stringify(['ACTIVE']) }).forEach(a => {
+        if (!a.campaign_id || !a.preview_shareable_link) return;
+        (by[String(a.campaign_id)] = by[String(a.campaign_id)] || []).push({ id: String(a.id), name: String(a.name || a.id), link: String(a.preview_shareable_link) });
+      });
+    } catch (e) { failed.push((acc.name || acc.id) + ': ' + errText_(e).split('\n')[0]); }
+  });
+  return { by: by, note: failed.length ? ' ⚠️ ماقدرتش أقرا إعلانات: ' + failed.join('، ') + '.' : '' };
+}
+
+/*
+ * A campaign row's running ads: the ones on its product (Ad Map) or not mapped yet (new), most spent this month first
+ * (c.adSpend), PURCH.ADS_MAX at most. {text (one name a line, + how many more), links: [[from, to, url]]}.
+ */
+function purchCampAds_(c, by, X) {
+  const all = (by[String(c.id)] || []).filter(a => {
+    const m = X.idx.get(adKey_('META', a.id, '', '', ''));
+    return !X.catAds.has('META|' + a.id) && (!m || m.product === c.product);
+  }).sort((a, b) => ((c.adSpend || {})[b.id] || 0) - ((c.adSpend || {})[a.id] || 0) || (a.name < b.name ? -1 : 1));
+  const shown = all.slice(0, PURCH.ADS_MAX), links = [];
+  let text = '';
+  shown.forEach((a, i) => {
+    if (i) text += '\n';
+    links.push([text.length, text.length + a.name.length, a.link]);
+    text += a.name;
+  });
+  if (all.length > shown.length) text += '\n+ ' + (all.length - shown.length) + ' إعلان كمان';
+  return { text: text, links: links };
+}
+
+/* The links on الإعلانات الشغالة's cells (rows from 4), each name its own link; the cells wrap. */
+function purchAdLinks_(sh, adLinks) {
+  if (!adLinks.length) return;
+  const col = PURCH.ADS_COL + 1;
+  adLinks.forEach((x, i) => {
+    if (!x.links.length) return;
+    let b = SpreadsheetApp.newRichTextValue().setText(x.text);
+    x.links.forEach(l => { b = b.setLinkUrl(l[0], l[1], l[2]); });
+    sh.getRange(4 + i, col).setRichTextValue(b.build());
+  });
+  sh.getRange(4, col, adLinks.length, 1).setWraps(adLinks.map(() => [true]));
 }
 
 /*
@@ -13992,6 +14050,8 @@ function purchCamps_(month0, today, X) {
       k = id + '|' + m.product;
       if (!rows.has(k)) rows.set(k, { id: id, name: String(a[5] || id), product: m.product, running: !!running[id], spend: 0, orders: 0, revenue: 0 });
       rows.get(k).spend += s;
+      const r0 = rows.get(k);
+      (r0.adSpend = r0.adSpend || {})[ad] = (r0.adSpend[ad] || 0) + s;
       adOf[ad] = k;
     }
     if (s > 0 && a[4]) (dayAds[d] = dayAds[d] || []).push({ k: k, spend: s, product: cat ? APP.CATALOG : m ? m.product : '' });
