@@ -96,6 +96,9 @@ function pchDraw_(g, r, W, ids) {
   g.set(r, 1, 'كسبانين: ' + won.length + ' كامبين بـ ' + money(sum(won)), Object.assign({ fc: '#38761d' }, mid)); g.merge(r, 1, 1, 5);
   g.set(r, 6, 'خسرانين: ' + lost.length + ' كامبين بـ ' + money(sum(lost)), Object.assign({ fc: '#cc0000' }, mid)); g.merge(r, 6, 1, 5);
   g.set(r, 11, 'الصافي بعد الإعلانات: ' + money(tot), Object.assign({ fc: tot >= 0 ? '#38761d' : '#cc0000' }, mid)); g.merge(r, 11, 1, 6);
+  // 1.141.0: and after the fixed costs (their orders' share, the same as the indicator at the bottom)
+  const net = rows.reduce((t, x) => t + (typeof x.post === 'number' ? x.post : 0), 0);
+  g.set(r, 17, 'الصافي بعد المصاريف الثابتة: ' + money(net), Object.assign({ fc: net >= 0 ? '#38761d' : '#cc0000' }, mid)); g.merge(r, 17, 1, 7);
   push();
   g.set(r, 1, 'كسبان / خسران = نفس عمود كسبان / خسران لو B2 على «الشهر ده»: كل أوردر شوبيفاي بحالته دلوقتي (اتسلّم، رجع، اتلغى، لسه مفتوح بنسب الكامبين) − الصرف، قبل المصاريف الثابتة. ' +
     'الخسارة شمال (أحمر) والكسب يمين (أخضر)، والأعمدة كلها بنفس المقياس. من غير كامبينات المسجات.', { fc: '#374151', wr: true, va: 'middle' });

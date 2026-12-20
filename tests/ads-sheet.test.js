@@ -5562,6 +5562,8 @@ test('الصورة كلها تحت Meta Campaigns: كسبان / خسران كل 
   const pch = JSON.parse(e.c.propGetBig_('MCAMP_PROFIT')), ind = v.findIndex(x => /^💰 صافي ربح الكامبينات دي بعد كل حاجة/.test(String(x[0])));
   assert.ok(ind > top + 5, 'تحت صفوف الكامبينات');
   assert.equal(v[ind][10], pch.rows.reduce((t, x) => t + x.post, 0));
+  const net = pch.rows.reduce((t, x) => t + x.post, 0);
+  assert.equal(v[top + 1][16], 'الصافي بعد المصاريف الثابتة: ' + (net > 0 ? '+' : net < 0 ? '−' : '') + Math.abs(net).toLocaleString('en-US'), 'جنب الصافي بعد الإعلانات');
   assert.ok(pch.rows.every(x => x.post <= x.v), 'بعد الثابتة مش أكتر من قبلها');
   assert.match(String(v[ind + 1][0]), /نصيب أوردرات الكامبينات دي من المصاريف الثابتة/);
   assert.match(String(v[ind + 2][0]), /^صافي الشركة كلها في Closing لنفس الأيام/);
