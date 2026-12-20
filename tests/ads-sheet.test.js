@@ -3156,6 +3156,30 @@ test('الرصيد: تحديث من حساب جوجل مالوش توكن Meta �
   assert.ok(!v.some(r => /توكن ميتا مش موجود/.test(r)), 'مفيش غلط التوكن في Today');
 });
 
+test('META BENCHMARK: فشل قراية آخر 3 شهور مابيعلّمش الحساب ⚠️ وبيسيب الـ 3 شهور القديمة، وفشل النهارده بيسيب آخر أرقام نفس اليوم، والسبب في Health', () => {
+  const e = scenario();
+  e.c.refreshTodayFunnel_();
+  const first = JSON.parse(e.doc.TODAY_FUNNEL), best = JSON.parse(e.doc.TODAY_FUNNEL_BEST);
+  assert.ok(first.accounts.length && first.accounts.every(a => !a.error && a.raw));
+  const real = e.c.metaAll_;
+  e.doc.TODAY_FUNNEL_BEST = JSON.stringify(Object.assign({}, best, { day: 'امبارح' })); // يوم جديد: الـ 3 شهور تتقري تاني
+  e.c.metaAll_ = (path, q) => { if (q && q.time_increment === 'monthly') throw new Error('Meta code 80000: rate limit'); return real(path, q); };
+  e.c.refreshTodayFunnel_();
+  let now = JSON.parse(e.doc.TODAY_FUNNEL);
+  assert.ok(now.accounts.every(a => !a.error && a.raw), 'مفيش ⚠️ على الحسابات');
+  assert.deepEqual(JSON.parse(e.doc.TODAY_FUNNEL_BEST).months, best.months, 'الـ 3 شهور القديمة فضلت');
+  assert.match(e.c.getStatus_('TODAY_BENCH'), /⚠️[\s\S]*آخر 3 شهور[\s\S]*80000/);
+  e.c.metaAll_ = (path, q) => { if (q && !q.time_increment) throw new Error('Meta code 17: User request limit reached'); return real(path, q); };
+  e.c.refreshTodayFunnel_();
+  now = JSON.parse(e.doc.TODAY_FUNNEL);
+  assert.ok(now.accounts.every(a => /code 17/.test(a.error)), 'الحساب متعلّم');
+  assert.deepEqual(now.accounts.map(a => a.raw), first.accounts.map(a => a.raw), 'بآخر أرقام نفس اليوم');
+  assert.match(e.c.getStatus_('TODAY_BENCH'), /\(النهارده\): Meta code 17/);
+  e.c.metaAll_ = real;
+  e.c.refreshTodayFunnel_();
+  assert.match(e.c.getStatus_('TODAY_BENCH'), /^.*✓/);
+});
+
 test('Meta Campaigns فيه الدوبليكيشن: أوردرات المنصة قدام شوبيفاي بالـ UTM واللي اتطلب من جوه التطبيق متوزع تقديري (و DIRECT مالوش أثر بره)، لكل كامبين وأد سيت وإعلان، و TikTok تحت Meta، وتاب Duplication القديم اتشال', () => {
   const probe = env(), today = probe.c.todayKey_(), yest = probe.c.shiftKey_(today, -1), B = '(blank)';
   const flow = (id, day, products, x) => {

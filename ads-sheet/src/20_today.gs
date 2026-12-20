@@ -71,19 +71,33 @@ function refreshTodayFunnel_() {
   const from = new Date(Date.UTC(p[0], p[1] - 1 - TODAY.BEST_MONTHS, 1)).toISOString().slice(0, 10);
   const to = new Date(Date.UTC(p[0], p[1] - 1, 0)).toISOString().slice(0, 10);
   const needBest = !best || best.day !== today || best.from !== from || best.v !== TODAY.BEST_VERSION; // new day or metrics changed
-  const out = { day: today, accounts: [] }, months = {};
-  let bestOk = true;
+  const out = { day: today, accounts: [] }, months = {}, failed = [];
+  let bestOk = true, prev = null;
+  try { prev = JSON.parse(props.getProperty(TODAY.FUNNEL_KEY) || 'null'); } catch (e) { prev = null; }
+  // Today's numbers and the 3 months are read apart (1.137.0): the 3 months (read once a day, right after midnight, for
+  // every account) failing used to mark the account ⚠️ in the benchmark though its today was read fine. Now that only
+  // keeps the last 3 months and is retried next run; a today that fails keeps the account's last numbers of the same day.
   accs.forEach(acc => {
     const row = { id: acc.id, name: acc.name || acc.id };
     try {
       row.raw = funnelRaw_(metaAll_('act_' + acc.id + '/insights', { level: 'account', time_range: range(today, today), fields: TODAY.FIELDS }));
-      if (needBest) metaAll_('act_' + acc.id + '/insights', { level: 'account', time_range: range(from, to), time_increment: 'monthly', fields: TODAY.FIELDS })
-        .forEach(m => { const ym = String(m.date_start).slice(0, 7); months[ym] = funnelAdd_(months[ym] || {}, funnelRaw_([m])); });
-    } catch (e) { row.error = errText_(e); bestOk = false; }
+    } catch (e) {
+      const old = prev && prev.day === today ? (prev.accounts || []).find(x => x.id === acc.id && x.raw) : null;
+      row.error = errText_(e).split('\n')[0];
+      if (old) row.raw = old.raw;
+      failed.push(row.name + ' (النهارده): ' + row.error);
+    }
+    if (needBest) {
+      try {
+        metaAll_('act_' + acc.id + '/insights', { level: 'account', time_range: range(from, to), time_increment: 'monthly', fields: TODAY.FIELDS })
+          .forEach(m => { const ym = String(m.date_start).slice(0, 7); months[ym] = funnelAdd_(months[ym] || {}, funnelRaw_([m])); });
+      } catch (e) { bestOk = false; failed.push(row.name + ' (آخر ' + TODAY.BEST_MONTHS + ' شهور): ' + errText_(e).split('\n')[0]); }
+    }
     out.accounts.push(row);
   });
   if (needBest && bestOk) props.setProperty(TODAY.BEST_KEY, JSON.stringify({ day: today, from: from, to: to, v: TODAY.BEST_VERSION, months: months }));
   props.setProperty(TODAY.FUNNEL_KEY, JSON.stringify(out));
+  try { setStatus_('TODAY_BENCH', failed.length ? '⚠️ ' + failed.join('\n') : '✓ ' + accs.length + ' حساب'); } catch (e) { /* مش مهم */ }
 }
 function todayFunnel_() {
   const props = PropertiesService.getDocumentProperties(), read = k => { try { return JSON.parse(props.getProperty(k) || 'null'); } catch (e) { return null; } };

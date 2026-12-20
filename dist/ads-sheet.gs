@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.136.0',
+  VERSION: '1.137.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -1725,10 +1725,12 @@ function writeHealth_() {
     ['إعلانات ❌ / ⚠️ / ✅', st['❌'] + ' / ' + st['⚠️'] + ' / ' + st['✅']],
     ['أوردرات الشهر مش معروف منصتها', unk.p], ['أوردرات الشهر مش معروف منتجها', unk.pr],
     ['صفحات منتجات مش متسجلة', PropertiesService.getDocumentProperties().getProperty('UNASSIGNED_SLUGS') || 'مفيش ✅'],
-    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['مساحة الإعدادات المخفية (حد جوجل 500KB)', getStatus_('PROPS')], ['تحديث من حساب مش مربوط بشوبيفاي', getStatus_('SHOPIFY_USER')], ['تحديث من حساب مش مربوط بتوكن Meta', getStatus_('BALANCE_USER')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['شيت المشتريات', getStatus_('PURCH')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
+    ['حسابات إعلانية لقيتها من الأوردرات', getStatus_('ACC_DISCOVER')], ['مطابقة الصرف مع Meta', getStatus_('SPEND_CHECK')], ['تكلفة المنتجات (التعادل)', costTabHealth_()], ['التشيك ليست (Today)', getStatus_('CHECKLIST')], ['OFFERS & NEW TESTING', getStatus_('TODAY_PICKS')], ['مساحة الإعدادات المخفية (حد جوجل 500KB)', getStatus_('PROPS')], ['تحديث من حساب مش مربوط بشوبيفاي', getStatus_('SHOPIFY_USER')], ['تحديث من حساب مش مربوط بتوكن Meta', getStatus_('BALANCE_USER')], ['TikTok', tiktokToken_() ? getStatus_('TIKTOK') : 'من تاب ' + (cfgStr_('tiktok.tab') || 'TikTok Data') + ' (مش متربط بالـ API)'], ['META BENCHMARK vs TODAY', getStatus_('TODAY_BENCH')], ['Daily Account Funnel', getStatus_('FUNNEL')], ['Meta Campaigns', getStatus_('MCAMP')], ['شيت المشتريات', getStatus_('PURCH')], ['صرف الكتالوج', getStatus_('CATALOG')], ['الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOP_ORDERS')], ['مطابقة الأوردرات مع شوبيفاي', getStatus_('SHOP_ORDERS_CHECK')], ['محافظة الأوردرات', getStatus_('SHOP_ORDERS_ADDR')], ['حالة الأوردرات من شوبيفاي (الأبليكيشن)', getStatus_('SHOPIFY')], ['الأوردرات اللي اتعدلت في شوبيفاي', getStatus_('SHOP_ORDERS_EDITED')], ['الجروس سيلز من شوبيفاي', getStatus_('SHOP_GROSS')], ['NET SALES في Closing (Total sales من غير الشحن)', getStatus_('SHOP_NET')], ['ألوان الأوردرات من شوبيفاي', getStatus_('SHOP_VARIANTS')], ['الإعلانات الشغالة', getStatus_('ACTIVE')], ['الستوك من شوبيفاي (الأبليكيشن)', getStatus_('STOCK_APP')], ['تاب توب 100 (كل يوم)', getStatus_('DAILY_TABS')], ['تاب Shopify', getStatus_('SHOPTAB')], ['كروت Today', typeof Sheets === 'undefined' ? '⚠️ فعّل Google Sheets API من Services في Apps Script' : getStatus_('TODAY_CARDS')]];
   const sh2 = ensureTab_(APP.T.HEALTH, ['البند', 'الحالة']);
   writeRows_(sh2, rows, 2, []);
   sh2.getRange(2, 2, 4, 1).setWrap(true).setVerticalAlignment('top'); // the calls and the runs: one thing a line
+  const bench = rows.findIndex(x => x[0] === 'META BENCHMARK vs TODAY'); // one account a line
+  if (bench >= 0) sh2.getRange(2 + bench, 2).setWrap(true).setVerticalAlignment('top');
 }
 
 /* Intraday snapshots at intraday.hours (the first update in the hour after each). Taken by writeToday_ so the slot shows at once. */
@@ -3269,19 +3271,33 @@ function refreshTodayFunnel_() {
   const from = new Date(Date.UTC(p[0], p[1] - 1 - TODAY.BEST_MONTHS, 1)).toISOString().slice(0, 10);
   const to = new Date(Date.UTC(p[0], p[1] - 1, 0)).toISOString().slice(0, 10);
   const needBest = !best || best.day !== today || best.from !== from || best.v !== TODAY.BEST_VERSION; // new day or metrics changed
-  const out = { day: today, accounts: [] }, months = {};
-  let bestOk = true;
+  const out = { day: today, accounts: [] }, months = {}, failed = [];
+  let bestOk = true, prev = null;
+  try { prev = JSON.parse(props.getProperty(TODAY.FUNNEL_KEY) || 'null'); } catch (e) { prev = null; }
+  // Today's numbers and the 3 months are read apart (1.137.0): the 3 months (read once a day, right after midnight, for
+  // every account) failing used to mark the account ⚠️ in the benchmark though its today was read fine. Now that only
+  // keeps the last 3 months and is retried next run; a today that fails keeps the account's last numbers of the same day.
   accs.forEach(acc => {
     const row = { id: acc.id, name: acc.name || acc.id };
     try {
       row.raw = funnelRaw_(metaAll_('act_' + acc.id + '/insights', { level: 'account', time_range: range(today, today), fields: TODAY.FIELDS }));
-      if (needBest) metaAll_('act_' + acc.id + '/insights', { level: 'account', time_range: range(from, to), time_increment: 'monthly', fields: TODAY.FIELDS })
-        .forEach(m => { const ym = String(m.date_start).slice(0, 7); months[ym] = funnelAdd_(months[ym] || {}, funnelRaw_([m])); });
-    } catch (e) { row.error = errText_(e); bestOk = false; }
+    } catch (e) {
+      const old = prev && prev.day === today ? (prev.accounts || []).find(x => x.id === acc.id && x.raw) : null;
+      row.error = errText_(e).split('\n')[0];
+      if (old) row.raw = old.raw;
+      failed.push(row.name + ' (النهارده): ' + row.error);
+    }
+    if (needBest) {
+      try {
+        metaAll_('act_' + acc.id + '/insights', { level: 'account', time_range: range(from, to), time_increment: 'monthly', fields: TODAY.FIELDS })
+          .forEach(m => { const ym = String(m.date_start).slice(0, 7); months[ym] = funnelAdd_(months[ym] || {}, funnelRaw_([m])); });
+      } catch (e) { bestOk = false; failed.push(row.name + ' (آخر ' + TODAY.BEST_MONTHS + ' شهور): ' + errText_(e).split('\n')[0]); }
+    }
     out.accounts.push(row);
   });
   if (needBest && bestOk) props.setProperty(TODAY.BEST_KEY, JSON.stringify({ day: today, from: from, to: to, v: TODAY.BEST_VERSION, months: months }));
   props.setProperty(TODAY.FUNNEL_KEY, JSON.stringify(out));
+  try { setStatus_('TODAY_BENCH', failed.length ? '⚠️ ' + failed.join('\n') : '✓ ' + accs.length + ' حساب'); } catch (e) { /* مش مهم */ }
 }
 function todayFunnel_() {
   const props = PropertiesService.getDocumentProperties(), read = k => { try { return JSON.parse(props.getProperty(k) || 'null'); } catch (e) { return null; } };
