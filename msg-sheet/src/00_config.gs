@@ -4,7 +4,7 @@
  * moderators' sheet (where each manual order came from: ad ID, ad code, source). Nothing is ever written to Meta or Shopify.
  */
 const MSG = {
-  VERSION: '1.3.0',
+  VERSION: '1.3.1',
   TZ: 'Africa/Cairo',
   SLOW_AFTER_MS: 270000, // past this, an update leaves Monthly Plan and Msg Analysis to the next one
   WINDOW: 35, // days of Meta numbers and orders kept: covers "this month" and the last 30 days
@@ -75,7 +75,25 @@ function ensureSettings_() {
     sh.getRange(1, 1, 1, 3).setValues([['Key', 'Value', 'What it is']]).setFontWeight('bold').setBackground(MSG.C.DARK).setFontColor('#ffffff');
   }
   const add = MSG_SETTINGS.filter(s => have.indexOf(s[0]) < 0).map(s => [s[0], s[1], s[2]]);
+  // values are text: a list of accounts with commas typed in a number cell becomes one huge number (1.3.1)
+  sh.getRange(2, 2, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('@');
   if (add.length) sh.getRange(Math.max(sh.getLastRow(), 1) + 1, 1, add.length, 3).setValues(add);
+  fixAccountCells_(sh);
   CFG_ = null;
   return sh;
+}
+
+/*
+ * An accounts list that Sheets turned into a number (e.g. 5.08335131173392e+77 for the sales accounts, so the sheet
+ * read no sales account at all): written back as its default, as text. One account (a whole number) is kept as is.
+ */
+function fixAccountCells_(sh) {
+  const n = sh.getLastRow();
+  if (n < 2) return;
+  sh.getRange(2, 1, n - 1, 2).getValues().forEach((r, i) => {
+    const k = String(r[0]).trim(), def = MSG_SETTINGS.filter(x => x[0] === k)[0];
+    if (!def || !/^meta\..*accounts$/.test(k) || typeof r[1] !== 'number') return;
+    if (Number.isSafeInteger(r[1])) return;
+    sh.getRange(i + 2, 2).setNumberFormat('@').setValue(def[1]);
+  });
 }

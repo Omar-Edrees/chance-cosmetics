@@ -53,7 +53,7 @@ function renderCampaigns_(md, orders) {
   const tot = sumOf_(camps.map(e => get('c|' + e.id)));
   const avgCpm = div_(tot.spend, tot.msgs), avgCpo = div_(tot.spend, tot.orders);
   const inRange = orders.filter(o => o.key >= from && o.key <= to && !o.cancelled);
-  const notReviewed = orders.filter(needsReview_).length;
+  const notReviewed = orders.filter(o => needsReview_(o) && o.key >= from && o.key <= to).length; // the period's, like the other cards (1.3.1)
 
   // --- KPI cards
   const cards = [['SPEND', tot.spend, MSG.NF.MONEY, 1, 2], ['MESSAGES', tot.msgs, MSG.NF.MONEY, 3, 1], ['COST / MSG', avgCpm, MSG.NF.COST, 4, 2],
@@ -127,8 +127,9 @@ function renderCampaigns_(md, orders) {
   if (monthOnly.length) {
     const M = monthOnly[0].M, mt = sumOf_(monthOnly.map(x => M.agg['c|' + x.e.id]));
     const mAvg = { cpm: div_(mt.spend, mt.msgs), cpo: div_(mt.spend, mt.orders) };
-    g.set(r, 1, 'صرفت الشهر ده ومصرفتش في ' + period + '  ·  الأرقام هنا للشهر كله: ' + shortDate_(m0) + ' → ' + shortDate_(today), { bg: C.LAB, b: 'bold', fc: C.MUTED, al: 'right' });
-    g.fill(r, 2, W - 1, { bg: C.LAB }); g.merge(r, 1, 1, W);
+    g.set(r, 1, '⏸ كامبينات صرفت الشهر ده ومصرفتش في ' + period + ' (' + monthOnly.length + ')  ·  أرقامها للشهر كله: ' + shortDate_(m0) + ' → ' + shortDate_(today),
+      { bg: '#4b5563', fc: '#ffffff', b: 'bold', al: 'right' });
+    g.fill(r, 2, W - 1, { bg: '#4b5563' }); g.merge(r, 1, 1, W);
     r++;
     monthOnly.forEach(x => block(x.e, M, mAvg));
     totalRow('TOTAL — ' + monthOnly.length + ' campaigns  (This month)', mt, mAvg.cpm, mAvg.cpo);

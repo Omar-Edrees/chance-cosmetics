@@ -486,3 +486,28 @@ test('المواعيد (1.3.0): السريع لما يلاقي الباقي شغ
   assert.equal(e.doc.MSG_FAST_PENDING, undefined);
   assert.ok(!e.triggers.some(t => t.getHandlerFunction() === 'msgFastRetry'));
 });
+
+test('حسابات البيع اللي الشيت قلبها رقم كبير (5.08e+77) بترجع ليستة، وكامبينات الكونفرجن اللي جابت مسجات بتظهر (1.3.1)', () => {
+  const e = run(base());
+  const set = e.active.getSheetByName('Settings');
+  const rows = set.getRange(2, 1, set.getLastRow() - 1, 1).getValues().map(r => String(r[0]));
+  const i = rows.indexOf('meta.sales_accounts') + 2, j = rows.indexOf('meta.msg_accounts') + 2;
+  set.getRange(i, 2).setValue(5.08335131173392e+77);
+  set.getRange(j, 2).setValue(Number(A1));
+  e.c.msgQuickNow();
+  assert.match(String(set.getRange(i, 2).getValue()), /^508335131173392,/);
+  assert.equal(String(set.getRange(j, 2).getValue()), A1, 'حساب واحد بيفضل زي ما هو');
+  assert.ok(e.c.salesAccounts_().indexOf(A2) >= 0);
+});
+
+test('NOT REVIEWED بيعد أوردرات الفترة اللي في B2 بس، زي باقي الكروت (1.3.1)', () => {
+  const e = run(base());
+  const sh = e.active.getSheetByName('Msg Campaigns');
+  const card = () => { const r = tabRows(e, 'Msg Campaigns', 4); const k = r[0].indexOf('NOT REVIEWED'); return Number(r[1][k] || 0); };
+  sh.getRange(2, 2).setValue('This month'); e.c.onEdit({ range: sh.getRange(2, 2) });
+  const month = card();
+  sh.getRange(2, 2).setValue('Yesterday'); e.c.onEdit({ range: sh.getRange(2, 2) });
+  const orders = e.c.readOrdersTab_(), y = e.c.shiftKey_(e.c.todayKey_(), -1);
+  assert.equal(card(), orders.filter(o => e.c.needsReview_(o) && o.key === y).length);
+  assert.ok(card() <= month);
+});
