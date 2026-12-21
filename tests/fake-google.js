@@ -250,6 +250,7 @@ class FakeSheet {
   getRowGroupDepth(row) { return (this.depth || [])[row] || 0; }
   collapseAllRowGroups() { this.collapsed = new Set(this.rowGroups().map(g => g.start + ':' + g.depth)); return this; }
   setRowGroupControlPosition(p) { this.groupControl = p; return this; }
+  showRows(r, n) { this.shownFrom = [r, n || 1]; return this; }
   getSheetId() { return this.sheetId || (this.sheetId = 1000 + this.name.length * 7 + this.name.charCodeAt(0)); }
   isSheetHidden() { return !!this.hidden; }
   /* رسوم بيانية: الـ builder بيسجل كل نداء، و build بيرجعهم */

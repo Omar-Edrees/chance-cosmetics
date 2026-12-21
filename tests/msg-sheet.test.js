@@ -511,3 +511,18 @@ test('NOT REVIEWED بيعد أوردرات الفترة اللي في B2 بس، 
   assert.equal(card(), orders.filter(o => e.c.needsReview_(o) && o.key === y).length);
   assert.ok(card() <= month);
 });
+
+test('حسابات Settings اللي اتقلبت نص رقم (1.35495E+15 و 508,335,131,...) بترجع صح، والحساب السليم بيفضل (1.3.2)', () => {
+  const e = run(base());
+  const set = e.active.getSheetByName('Settings');
+  const rows = set.getRange(2, 1, set.getLastRow() - 1, 1).getValues().map(r => String(r[0]));
+  const i = rows.indexOf('meta.sales_accounts') + 2, j = rows.indexOf('meta.msg_accounts') + 2;
+  set.getRange(i, 2).setValue('508,335,131,173,392,000,000,000,000,000');
+  set.getRange(j, 2).setValue('1.35495E+15');
+  e.c.msgQuickNow();
+  assert.match(String(set.getRange(i, 2).getValue()), /^508335131173392,299886782679777/);
+  assert.equal(String(set.getRange(j, 2).getValue()), A1);
+  set.getRange(j, 2).setValue(A1 + ', 1980884485605243');
+  e.c.msgQuickNow();
+  assert.equal(String(set.getRange(j, 2).getValue()), A1 + ', 1980884485605243', 'ليستة سليمة مابتتغيرش');
+});

@@ -4,7 +4,7 @@
  * moderators' sheet (where each manual order came from: ad ID, ad code, source). Nothing is ever written to Meta or Shopify.
  */
 const MSG = {
-  VERSION: '1.3.1',
+  VERSION: '1.3.2',
   TZ: 'Africa/Cairo',
   SLOW_AFTER_MS: 270000, // past this, an update leaves Monthly Plan and Msg Analysis to the next one
   WINDOW: 35, // days of Meta numbers and orders kept: covers "this month" and the last 30 days
@@ -75,25 +75,32 @@ function ensureSettings_() {
     sh.getRange(1, 1, 1, 3).setValues([['Key', 'Value', 'What it is']]).setFontWeight('bold').setBackground(MSG.C.DARK).setFontColor('#ffffff');
   }
   const add = MSG_SETTINGS.filter(s => have.indexOf(s[0]) < 0).map(s => [s[0], s[1], s[2]]);
+  fixAccountCells_(sh);
   // values are text: a list of accounts with commas typed in a number cell becomes one huge number (1.3.1)
   sh.getRange(2, 2, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('@');
   if (add.length) sh.getRange(Math.max(sh.getLastRow(), 1) + 1, 1, add.length, 3).setValues(add);
-  fixAccountCells_(sh);
   CFG_ = null;
   return sh;
 }
 
 /*
- * An accounts list that Sheets turned into a number (e.g. 5.08335131173392e+77 for the sales accounts, so the sheet
- * read no sales account at all): written back as its default, as text. One account (a whole number) is kept as is.
+ * An accounts list that Sheets turned into a number or into a number's text (5.08335131173392e+77, 1.35495E+15,
+ * 508,335,131,...): written back as text. A whole account number is kept; anything that isn't a list of account IDs
+ * (10 to 20 digits each) goes back to its default. 1.3.2: also the text forms, read before the column becomes text.
  */
 function fixAccountCells_(sh) {
   const n = sh.getLastRow();
   if (n < 2) return;
   sh.getRange(2, 1, n - 1, 2).getValues().forEach((r, i) => {
     const k = String(r[0]).trim(), def = MSG_SETTINGS.filter(x => x[0] === k)[0];
-    if (!def || !/^meta\..*accounts$/.test(k) || typeof r[1] !== 'number') return;
-    if (Number.isSafeInteger(r[1])) return;
-    sh.getRange(i + 2, 2).setNumberFormat('@').setValue(def[1]);
+    if (!def || !/^meta\..*accounts$/.test(k)) return;
+    const v = r[1];
+    let good = '';
+    if (typeof v === 'number') good = Number.isSafeInteger(v) && v >= 1e9 ? String(v) : '';
+    else {
+      const t = String(v).trim(), parts = t.split(/[,\s]+/).map(x => x.replace(/^act_/i, '')).filter(Boolean);
+      if (t === '' || (parts.length && parts.every(x => /^\d{10,20}$/.test(x)))) return; // already right (or empty)
+    }
+    sh.getRange(i + 2, 2).setNumberFormat('@').setValue(good || def[1]);
   });
 }

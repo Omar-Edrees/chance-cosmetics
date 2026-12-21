@@ -108,6 +108,8 @@ function writeGrid_(sh, g) {
   all.breakApart();
   all.setDataValidation(null);
   try { sh.getRange(1, 1, sh.getMaxRows(), 1).shiftRowGroupDepth(-3); } catch (e) { /* no groups */ }
+  // rows a collapsed group hid stay hidden after the group goes: everything shown first, then the new groups collapse (1.3.2)
+  sh.showRows(1, sh.getMaxRows());
   if (old > R) sh.getRange(R + 1, 1, old - R, Math.max(W, sh.getLastColumn(), 1)).clear();
   const rg = sh.getRange(1, 1, R, W);
   rg.setNumberFormats(pick('nf', 'General')).setValues(pick('v', '')).setBackgrounds(pick('bg', null)).setFontColors(pick('fc', '#000000'))
