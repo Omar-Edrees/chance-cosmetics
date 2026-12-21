@@ -29,7 +29,7 @@ function renderAnalysis_(md, orders) {
   g.merge(2, 1, 1, W);
 
   // ranking
-  const camps = md.ent.filter(e => e.level === 'campaign' && e.kind === 'msg' && get('c|' + e.id).spend > 0)
+  const camps = msgCampaigns_(md).filter(e => get('c|' + e.id).spend > 0) // archived ones too (1.3.3)
     .sort((a, b) => get('c|' + b.id).spend - get('c|' + a.id).spend);
   const t = camps.reduce((s, e) => { const x = get('c|' + e.id); s.spend += x.spend; s.msgs += x.msgs; s.orders += x.orders; return s; }, { spend: 0, msgs: 0, orders: 0 });
   const avg = { cpm: t.msgs ? t.spend / t.msgs : 0, conv: t.msgs ? t.orders / t.msgs : 0, cpo: t.orders ? t.spend / t.orders : 0 };

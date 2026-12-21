@@ -32,6 +32,7 @@ function env(opt) {
   const reply = url => {
     requests.push(url);
     const acc = (url.match(/act_(\d+)/) || [])[1], today = c.todayKey_();
+    if (acc && (opt.deny || []).indexOf(acc) >= 0) return { error: { code: 200, message: '(#200) Ad account owner has NOT grant ads_management or ads_read permission' } };
     if (/\/insights\?/.test(url)) {
       const lvl = (url.match(/level=(\w+)/) || [])[1];
       return { data: (opt.raw || []).filter(r => r.acc === acc && (lvl === 'ad' ? r.ad : !r.ad)).map(r => ({
@@ -75,7 +76,7 @@ function env(opt) {
   const md = d => { const p = (d || today).split('-'); return Number(p[1]) + '/' + Number(p[2]) + '/' + p[0]; };
   mod.addSheet('Sheet1', [MOD_HEAD].concat((opt.mod || []).map(m => [md(m.date), m.ref, String(m.total || 500), m.platform || 'Messenger', m.source,
     (m.who || 'Radwa') + '-500', '500', '', m.status || 'on hold', '', m.ids || '', m.code || ''])));
-  return { c, active, alerts, toasts, requests, triggers, today, user, doc };
+  return { c, active, alerts, toasts, requests, triggers, today, user, doc, opt };
 }
 
 /* حساب مسجات فيه كامبينتين (واحدة طالعة النهارده) وحساب بيع فيه كامبين بتجيب مسجات. */
@@ -437,7 +438,7 @@ test('المواعيد (1.3.0): كل ساعة السريع (Meta آخر 3 أيا
   assert.deepEqual([count.renderCampaigns_, count.renderOrders_, count.renderReview_, count.renderPlan_ || 0, count.renderAnalysis_ || 0], [1, 1, 1, 0, 0]);
   const insights = e.requests.filter(u => /\/insights\?/.test(u));
   assert.ok(insights.length && insights.every(u => u.indexOf(encodeURIComponent(c.shiftKey_(c.todayKey_(), -2))) >= 0), 'Meta آخر 3 أيام بس');
-  assert.ok(!e.requests.some(u => /act_508335131173392\/campaigns/.test(u)), 'كامبينات حسابات البيع مش في السريع');
+  assert.ok(e.requests.some(u => /act_508335131173392\/campaigns/.test(u)), 'من 1.3.3 أسامي كامبينات حسابات البيع في السريع كمان (جدول الكونفرجن)');
   assert.ok(e.requests.some(u => /\/ads\?/.test(u)), 'إعلانات حساب المسجات (الكود والحالة) في السريع');
   assert.equal(e.doc.MSG_REST_RUN, undefined);
   assert.match(c.getStatus_('NOTES'), /^⚡ السريع:\n/, 'السطر التالت فيه السريع والباقي');
@@ -525,4 +526,69 @@ test('حسابات Settings اللي اتقلبت نص رقم (1.35495E+15 و 50
   set.getRange(j, 2).setValue(A1 + ', 1980884485605243');
   e.c.msgQuickNow();
   assert.equal(String(set.getRange(j, 2).getValue()), A1 + ', 1980884485605243', 'ليستة سليمة مابتتغيرش');
+});
+
+test('كامبين واقفة صرفها النهارده صفر وجابت مسجات من إعلانات قديمة مش فوق مع اللي صرفت، بتنزل تحت ⏸ بأرقام الشهر (1.3.3)', () => {
+  const probe = env({}), m0 = probe.c.monthStart_(probe.today);
+  if (m0 === probe.today) return;
+  const b = base();
+  b.ent[A1 + '|campaigns'] = b.ent[A1 + '|campaigns'].concat([{ id: '23861316037080793', name: '-SHEGLAM Butter Glow | Messages | ABO', start_time: '2026-12-17T09:00:00+0200', effective_status: 'PAUSED' }]);
+  b.raw = b.raw.concat([{ acc: A1, c: '23861316037080793', s: '23861316037090793', ad: '23861316144170793', spend: 0, msgs: 2 },
+    { acc: A1, c: '23861316037080793', s: '23861316037090793', ad: '23861316144170793', spend: 300, msgs: 40, date: m0 }]);
+  const e = run(b);
+  const sh = e.active.getSheetByName('Msg Campaigns');
+  sh.getRange(2, 2).setValue('Today'); e.c.onEdit({ range: sh.getRange(2, 2) });
+  const rows = tabRows(e, 'Msg Campaigns', 1);
+  const head = rows.findIndex(r => /⏸ كامبينات صرفت الشهر ده ومصرفتش في Today/.test(r[0]));
+  const bg = rows.findIndex(r => r[1].indexOf('-SHEGLAM Butter Glow') === 0);
+  assert.ok(head > 0 && bg > head, 'تحت ⏸ مش فوق');
+  assert.equal(rows[bg][15], 'PAUSED');
+  assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(Today\)/.test(r[1])), 'فوق: اللي صرفوا النهارده بس');
+});
+
+test('جدول الكونفرجن: كامبين حساب بيع جابت مسجات بتظهر حتى لو اسمها لسه ماتقراش، وبالاسم بعد القراية (1.3.3)', () => {
+  const b = base();
+  b.raw = b.raw.concat([{ acc: A2, c: '120251725408280297', spend: 900, msgs: 12 }]);
+  const e = run(b);
+  let rows = tabRows(e, 'Msg Campaigns', 1);
+  const at = rows.findIndex(r => /CONVERSION ADS THAT ALSO BRING MESSAGES/.test(r[0]));
+  const conv = rows.slice(at).filter(r => r[2] === C3 || r[2] === '120251725408280297');
+  assert.equal(conv.length, 2, 'الاتنين في الجدول');
+  assert.match(conv.find(r => r[2] === '120251725408280297')[1], /الاسم بيتقري في التحديث الجاي/);
+  e.opt.ent[A2 + '|campaigns'] = e.opt.ent[A2 + '|campaigns'].concat([{ id: '120251725408280297', name: 'DPA - Ad Scale | Catalog | ABO', start_time: '2026-12-08T09:00:00+0200', effective_status: 'ACTIVE' }]);
+  e.c.msgQuickNow();
+  rows = tabRows(e, 'Msg Campaigns', 1);
+  assert.ok(rows.some(r => r[1] === 'DPA - Ad Scale | Catalog | ABO' && r[6] === '12'), 'الاسم من السريع');
+  assert.ok(rows.some(r => /TOTAL — conversion ads/.test(r[1]) && r[6] === '16'));
+});
+
+test('حساب Meta رافضة (code 200) مابيوقفش الباقي: أرقامه القديمة بتفضل، والسطر التالت فيه ⚠️ برقم الحساب (1.3.3)', () => {
+  const e = run(base());
+  const before = e.c.metaData_().raw.filter(r => r.account === A2).length;
+  assert.ok(before > 0);
+  e.opt.deny = [A2];
+  e.opt.raw = e.opt.raw.map(r => (r.acc === A1 ? Object.assign({}, r, { spend: r.spend + 1 }) : r));
+  e.c.msgQuickNow();
+  const md = e.c.metaData_();
+  assert.equal(md.raw.filter(r => r.account === A2).length, before, 'أرقام الحساب المرفوض زي ما هي');
+  assert.ok(md.raw.some(r => r.account === A1 && r.spend === 101), 'باقي الحسابات اتقرت');
+  assert.ok(md.ent.some(e2 => e2.id === C3), 'كامبينات الحساب المرفوض فضلت');
+  const notes = e.c.getStatus_('NOTES');
+  assert.match(notes, /⚠️ Meta/);
+  assert.match(notes, new RegExp('حساب ' + A2 + ': التوكن مالوش صلاحية'));
+  assert.doesNotMatch(notes, /✗ Meta/);
+});
+
+test('لما حسابات Settings تتغير أو تتصلح، السريع بيقرا الـ 35 يوم تاني (1.3.3)', () => {
+  const e = run(base()), c = e.c;
+  e.requests.length = 0;
+  c.msgQuickNow();
+  const d34 = encodeURIComponent(c.shiftKey_(c.todayKey_(), -34));
+  assert.ok(!e.requests.some(u => /\/insights\?/.test(u) && u.indexOf(d34) >= 0), 'من غير تغيير: آخر 3 أيام');
+  const set = e.active.getSheetByName('Settings');
+  const keys = set.getRange(2, 1, set.getLastRow() - 1, 1).getValues().map(r => String(r[0]));
+  set.getRange(keys.indexOf('meta.sales_accounts') + 2, 2).setValue(A2 + ',1443770363884823');
+  e.requests.length = 0;
+  c.msgQuickNow();
+  assert.ok(e.requests.some(u => /act_1443770363884823\/insights\?/.test(u) && u.indexOf(d34) >= 0), 'الحساب الجديد اتقرا 35 يوم');
 });

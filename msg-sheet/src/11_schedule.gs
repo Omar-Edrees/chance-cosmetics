@@ -47,7 +47,7 @@ function msgFastRun_(manual) {
     ensureSettings_();
     msgReviewPart_(notes);
     lap('Order Review');
-    try { syncMeta_({ quick: true }); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
+    try { syncMeta_({ quick: true }); notes.push(metaNote_()); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
     lap('Meta');
     const md = msgOrdersPart_(notes, lap);
     setStatus_('LAST', nowText_());
@@ -88,7 +88,7 @@ function msgFastRetry() {
 function msgRestStages_() {
   return [
     { name: 'Meta', fn: notes => {
-      try { syncMeta_({ rest: true }); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); return; }
+      try { syncMeta_({ rest: true }); notes.push(metaNote_()); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); return; }
       renderCampaigns_(metaData_(), readOrdersTab_());
     } },
     { name: 'Monthly Plan', fn: () => renderPlan_(metaData_(), readOrdersTab_()) },
@@ -138,6 +138,7 @@ function msgRestRun_(manual) {
   try { dur = JSON.parse(props.getProperty(MSG_REST.DUR_KEY) || '{}'); } catch (e) { dur = {}; }
   try {
     CFG_ = null;
+    ensureSettings_(); // 1.3.3: the rest reads Settings fixed too, not the list a broken cell gave
     while (st.i < stages.length) {
       const s = stages[st.i], guess = (dur[s.name] || MSG_REST.GUESS_S) * 1300 + 20000;
       if (here.length && end - Date.now() < guess) break;

@@ -10,7 +10,7 @@
  * moderators' sheet (where each manual order came from: ad ID, ad code, source). Nothing is ever written to Meta or Shopify.
  */
 const MSG = {
-  VERSION: '1.3.2',
+  VERSION: '1.3.3',
   TZ: 'Africa/Cairo',
   SLOW_AFTER_MS: 270000, // past this, an update leaves Monthly Plan and Msg Analysis to the next one
   WINDOW: 35, // days of Meta numbers and orders kept: covers "this month" and the last 30 days
@@ -329,56 +329,91 @@ function normCode_(c) { return String(c || '').toUpperCase().replace(/[\s-]/g, '
 
 /*
  * opt (1.3.0, 11_schedule.gs): none = the whole update (the first of a day reads the window, the others 3 days, every
- * account's campaigns). quick (⚡, every hour): the last 3 days, and the messages accounts' campaigns, ad sets and ads (their
- * names, codes and statuses); the window only while Meta Raw is empty. rest (🔄, every 3 hours): the whole window when the
- * day's first read wasn't done yet (nothing else: ⚡ read the 3 days a minute ago), and the sales accounts' campaigns.
+ * account's campaigns). quick (⚡, every hour): the last 3 days and every account's campaigns (and the messages accounts'
+ * ad sets and ads: names, codes, statuses); the window only while Meta Raw is empty or the accounts in Settings changed.
+ * rest (🔄, every 3 hours): the whole window when the day's first read wasn't done yet (nothing else: ⚡ read the 3 days
+ * a minute ago), and the sales accounts' campaigns.
+ * 1.3.3: an account Meta refuses (no access, wrong ID) doesn't stop the others: its old rows are kept and it's named
+ * in the status (⚠️). The window is read again whenever the accounts in Settings change, so a fixed list gets its 35 days.
  */
 function syncMeta_(opt) {
   opt = opt || {};
   const today = todayKey_(), since = shiftKey_(today, -(MSG.WINDOW - 1)), props = docProps_();
-  const empty = !readRows_(MSG.T.RAW, 1).length, fullDue = props.getProperty('META_FULL_DAY') !== today || empty;
-  const full = opt.quick ? empty : fullDue;
+  const accts = msgAccounts_().join(',') + '|' + salesAccounts_().join(',');
+  if (!msgAccounts_().length && !salesAccounts_().length) throw new Error('مفيش حسابات Meta في Settings (meta.msg_accounts و meta.sales_accounts).');
+  const empty = !readRows_(MSG.T.RAW, 1).length, changed = props.getProperty('META_FULL_ACCTS') !== accts;
+  const fullDue = props.getProperty('META_FULL_DAY') !== today || empty || changed;
+  const full = opt.quick ? empty || changed : fullDue;
+  const bad = {};
   if (opt.rest && !full) {
-    syncEntities_(['sales']);
-    setStatus_('META', '✓ ' + nowText_() + ' (حسابات البيع)');
+    syncEntities_(['sales'], bad);
+    setStatus_('META', metaStatus_('(حسابات البيع)', bad));
     return;
   }
   const from = full ? since : shiftKey_(today, -2);
   const range = JSON.stringify({ since: from, until: today }), fresh = [];
-  msgAccounts_().forEach(acc => {
-    metaAll_('act_' + acc + '/insights', { level: 'ad', time_increment: 1, time_range: range, fields: 'campaign_id,adset_id,ad_id,spend,actions' })
-      .forEach(x => fresh.push([x.date_start, acc, 'msg', String(x.campaign_id), String(x.adset_id), String(x.ad_id), num_(x.spend), msgsOf_(x)]));
-  });
-  salesAccounts_().forEach(acc => {
-    metaAll_('act_' + acc + '/insights', { level: 'campaign', time_increment: 1, time_range: range, fields: 'campaign_id,spend,actions' })
-      .forEach(x => fresh.push([x.date_start, acc, 'sales', String(x.campaign_id), '', '', num_(x.spend), msgsOf_(x)]));
-  });
+  const read = (acc, kind, level, fields) => {
+    try {
+      metaAll_('act_' + acc + '/insights', { level: level, time_increment: 1, time_range: range, fields: fields })
+        .forEach(x => fresh.push([x.date_start, acc, kind, String(x.campaign_id), kind === 'msg' ? String(x.adset_id) : '',
+          kind === 'msg' ? String(x.ad_id) : '', num_(x.spend), msgsOf_(x)]));
+    } catch (e) { bad[acc] = errText_(e); }
+  };
+  msgAccounts_().forEach(acc => read(acc, 'msg', 'ad', 'campaign_id,adset_id,ad_id,spend,actions'));
+  salesAccounts_().forEach(acc => read(acc, 'sales', 'campaign', 'campaign_id,spend,actions'));
+  const all = msgAccounts_().concat(salesAccounts_());
+  if (all.every(a => bad[a])) throw new Error(metaBadText_(bad));
+  // kept: the days before this read, and for an account Meta refused this time, all its rows
   const kept = readRows_(MSG.T.RAW, RAW_HEAD.length).map(r => [anyToKey_(r[0])].concat(r.slice(1)))
-    .filter(r => r[0] >= since && r[0] < from);
-  const all = fresh.concat(kept).sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
-  writeRows_(MSG.T.RAW, RAW_HEAD, all, true);
-  syncEntities_(opt.quick ? ['msg'] : opt.rest ? ['sales'] : ['msg', 'sales']);
-  if (full) props.setProperty('META_FULL_DAY', today);
-  setStatus_('META', '✓ ' + nowText_() + (full ? ' (35 يوم)' : ' (آخر 3 أيام)'));
+    .filter(r => r[0] >= since && (r[0] < from || bad[String(r[1])]));
+  writeRows_(MSG.T.RAW, RAW_HEAD, fresh.concat(kept).sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0)), true);
+  syncEntities_(opt.rest ? ['sales'] : ['msg', 'sales'], bad);
+  if (full) {
+    props.setProperty('META_FULL_ACCTS', accts);
+    if (!Object.keys(bad).length) props.setProperty('META_FULL_DAY', today); // an account refused: the window again next 🔄
+  }
+  setStatus_('META', metaStatus_(full ? '(35 يوم)' : '(آخر 3 أيام)', bad));
+}
+/* "✓ 21-Dec 18:08 (35 يوم)", with a ⚠️ line per account Meta refused. */
+function metaStatus_(what, bad) {
+  const b = Object.keys(bad || {});
+  return '✓ ' + nowText_() + ' ' + what + (b.length ? '\n⚠️ ' + metaBadText_(bad) + ' (أرقامه من آخر قراية)' : '');
+}
+function metaBadText_(bad) {
+  return Object.keys(bad).map(a => 'حساب ' + a + ': ' + (/#200|permission|code 200/i.test(bad[a])
+    ? 'التوكن مالوش صلاحية عليه (ads_read)، أو رقم الحساب غلط في Settings' : String(bad[a]).slice(0, 120))).join('\n⚠️ ');
+}
+/* The line row 3 shows for Meta: ✓, or ⚠️ when an account was refused. */
+function metaNote_() {
+  const s = getStatus_('META') || '';
+  return (/⚠️/.test(s) ? '⚠️ Meta ' : '✓ Meta ') + s;
 }
 
-/* The campaigns (and for the messages accounts their ad sets and ads) of the kinds given; the other kind's rows are kept. */
-function syncEntities_(kinds) {
+/*
+ * The campaigns (and for the messages accounts their ad sets and ads) of the kinds given; the other kind's rows are kept,
+ * and so are the rows of an account Meta refuses (written in bad).
+ */
+function syncEntities_(kinds, bad) {
   kinds = kinds || ['msg', 'sales'];
-  const rows = [];
-  if (kinds.indexOf('msg') >= 0) msgAccounts_().forEach(acc => {
+  bad = bad || {};
+  const rows = [], failed = {};
+  const each = (acc, fn) => {
+    const mine = [];
+    try { fn(mine); mine.forEach(r => rows.push(r)); } catch (e) { failed[acc] = true; bad[acc] = bad[acc] || errText_(e); }
+  };
+  if (kinds.indexOf('msg') >= 0) msgAccounts_().forEach(acc => each(acc, out => {
     metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,created_time,effective_status' })
-      .forEach(c => rows.push(['campaign', c.id, c.name, c.id, '', acc, 'msg', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
+      .forEach(c => out.push(['campaign', c.id, c.name, c.id, '', acc, 'msg', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
     metaAll_('act_' + acc + '/adsets', { fields: 'id,name,campaign_id,start_time,created_time,effective_status' })
-      .forEach(s => rows.push(['adset', s.id, s.name, s.campaign_id, s.id, acc, 'msg', anyToKey_(s.start_time || s.created_time), s.effective_status, '']));
+      .forEach(s => out.push(['adset', s.id, s.name, s.campaign_id, s.id, acc, 'msg', anyToKey_(s.start_time || s.created_time), s.effective_status, '']));
     metaAll_('act_' + acc + '/ads', { fields: 'id,name,campaign_id,adset_id,created_time,effective_status' })
-      .forEach(a => rows.push(['ad', a.id, a.name, a.campaign_id, a.adset_id, acc, 'msg', anyToKey_(a.created_time), a.effective_status, adCode_(a.name)]));
-  });
-  if (kinds.indexOf('sales') >= 0) salesAccounts_().forEach(acc => {
+      .forEach(a => out.push(['ad', a.id, a.name, a.campaign_id, a.adset_id, acc, 'msg', anyToKey_(a.created_time), a.effective_status, adCode_(a.name)]));
+  }));
+  if (kinds.indexOf('sales') >= 0) salesAccounts_().forEach(acc => each(acc, out => {
     metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,created_time,effective_status' })
-      .forEach(c => rows.push(['campaign', c.id, c.name, c.id, '', acc, 'sales', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
-  });
-  const keep = readRows_(MSG.T.ENT, ENT_HEAD.length).filter(r => kinds.indexOf(String(r[6])) < 0);
+      .forEach(c => out.push(['campaign', c.id, c.name, c.id, '', acc, 'sales', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
+  }));
+  const keep = readRows_(MSG.T.ENT, ENT_HEAD.length).filter(r => kinds.indexOf(String(r[6])) < 0 || failed[String(r[5])]);
   writeRows_(MSG.T.ENT, ENT_HEAD, rows.map(r => r.map(v => (v === undefined || v === null ? '' : String(v)))).concat(keep), true);
 }
 
@@ -938,7 +973,8 @@ function renderCampaigns_(md, orders) {
 
   // --- campaigns of the messages accounts that spent
   const all = msgCampaigns_(md);
-  const camps = all.filter(e => (get('c|' + e.id).spend > 0 || get('c|' + e.id).msgs > 0))
+  // spent in the period: a stopped campaign whose old ads still bring a few messages is under ⏸ with its month (1.3.3)
+  const camps = all.filter(e => get('c|' + e.id).spend > 0)
     .sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : get('c|' + b.id).spend - get('c|' + a.id).spend));
   const tot = sumOf_(camps.map(e => get('c|' + e.id)));
   const avgCpm = div_(tot.spend, tot.msgs), avgCpo = div_(tot.spend, tot.orders);
@@ -1039,7 +1075,7 @@ function renderCampaigns_(md, orders) {
   ['', 'Campaign', 'ID', 'Start Date', 'Days', 'Spend', 'Msgs', '', 'Orders ✔', 'Pending', 'Msg → Order', '', '', 'Delivered', '', 'Status']
     .forEach((h, i) => g.set(r, i + 1, h, thSt_(i === 13 ? MSG.C.FINAL : null)));
   r++;
-  const conv = md.ent.filter(e => e.level === 'campaign' && e.kind === 'sales' && get('c|' + e.id).msgs > 0)
+  const conv = salesCampaigns_(md).filter(e => get('c|' + e.id).msgs > 0)
     .sort((a, b) => get('c|' + b.id).msgs - get('c|' + a.id).msgs);
   const ctot = { spend: 0, msgs: 0, orders: 0, pending: 0, del: 0 };
   conv.forEach((e, i) => {
@@ -1094,6 +1130,21 @@ function msgCampaigns_(md) {
     const k = md.byId[r.campaign_id];
     out.push({ level: 'campaign', id: r.campaign_id, name: k ? k.name : r.campaign_id + '  (مش ظاهرة في Meta: متأرشفة أو ممسوحة)',
       campaign_id: r.campaign_id, adset_id: '', account: r.account, kind: 'msg', start: '', status: '', code: '' });
+  });
+  return out;
+}
+/*
+ * The sales accounts' campaigns: Meta Entities, plus any campaign with numbers in Meta Raw that isn't listed there yet
+ * (its name comes with the next read), so a conversion campaign that brought messages is never left out (1.3.3).
+ */
+function salesCampaigns_(md) {
+  const out = md.ent.filter(e => e.level === 'campaign' && e.kind === 'sales'), have = {};
+  out.forEach(e => { have[e.id] = true; });
+  md.raw.forEach(r => {
+    if (r.kind !== 'sales' || have[r.campaign_id]) return;
+    have[r.campaign_id] = true;
+    out.push({ level: 'campaign', id: r.campaign_id, name: r.campaign_id + '  (الاسم بيتقري في التحديث الجاي)', campaign_id: r.campaign_id,
+      adset_id: '', account: r.account, kind: 'sales', start: '', status: '', code: '' });
   });
   return out;
 }
@@ -1270,7 +1321,7 @@ function renderAnalysis_(md, orders) {
   g.merge(2, 1, 1, W);
 
   // ranking
-  const camps = md.ent.filter(e => e.level === 'campaign' && e.kind === 'msg' && get('c|' + e.id).spend > 0)
+  const camps = msgCampaigns_(md).filter(e => get('c|' + e.id).spend > 0) // archived ones too (1.3.3)
     .sort((a, b) => get('c|' + b.id).spend - get('c|' + a.id).spend);
   const t = camps.reduce((s, e) => { const x = get('c|' + e.id); s.spend += x.spend; s.msgs += x.msgs; s.orders += x.orders; return s; }, { spend: 0, msgs: 0, orders: 0 });
   const avg = { cpm: t.msgs ? t.spend / t.msgs : 0, conv: t.msgs ? t.orders / t.msgs : 0, cpo: t.orders ? t.spend / t.orders : 0 };
@@ -1477,7 +1528,7 @@ function runUpdate_() {
     ensureSettings_();
     msgReviewPart_(notes);
     lap('Order Review');
-    try { syncMeta_(); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
+    try { syncMeta_(); notes.push(metaNote_()); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
     lap('Meta');
     const md = msgOrdersPart_(notes, lap), shown = readOrdersTab_();
     setStatus_('LAST', nowText_());
@@ -1562,7 +1613,7 @@ function msgFastRun_(manual) {
     ensureSettings_();
     msgReviewPart_(notes);
     lap('Order Review');
-    try { syncMeta_({ quick: true }); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
+    try { syncMeta_({ quick: true }); notes.push(metaNote_()); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
     lap('Meta');
     const md = msgOrdersPart_(notes, lap);
     setStatus_('LAST', nowText_());
@@ -1603,7 +1654,7 @@ function msgFastRetry() {
 function msgRestStages_() {
   return [
     { name: 'Meta', fn: notes => {
-      try { syncMeta_({ rest: true }); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); return; }
+      try { syncMeta_({ rest: true }); notes.push(metaNote_()); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); return; }
       renderCampaigns_(metaData_(), readOrdersTab_());
     } },
     { name: 'Monthly Plan', fn: () => renderPlan_(metaData_(), readOrdersTab_()) },
@@ -1653,6 +1704,7 @@ function msgRestRun_(manual) {
   try { dur = JSON.parse(props.getProperty(MSG_REST.DUR_KEY) || '{}'); } catch (e) { dur = {}; }
   try {
     CFG_ = null;
+    ensureSettings_(); // 1.3.3: the rest reads Settings fixed too, not the list a broken cell gave
     while (st.i < stages.length) {
       const s = stages[st.i], guess = (dur[s.name] || MSG_REST.GUESS_S) * 1300 + 20000;
       if (here.length && end - Date.now() < guess) break;

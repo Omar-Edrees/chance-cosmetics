@@ -48,7 +48,8 @@ function renderCampaigns_(md, orders) {
 
   // --- campaigns of the messages accounts that spent
   const all = msgCampaigns_(md);
-  const camps = all.filter(e => (get('c|' + e.id).spend > 0 || get('c|' + e.id).msgs > 0))
+  // spent in the period: a stopped campaign whose old ads still bring a few messages is under ⏸ with its month (1.3.3)
+  const camps = all.filter(e => get('c|' + e.id).spend > 0)
     .sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : get('c|' + b.id).spend - get('c|' + a.id).spend));
   const tot = sumOf_(camps.map(e => get('c|' + e.id)));
   const avgCpm = div_(tot.spend, tot.msgs), avgCpo = div_(tot.spend, tot.orders);
@@ -149,7 +150,7 @@ function renderCampaigns_(md, orders) {
   ['', 'Campaign', 'ID', 'Start Date', 'Days', 'Spend', 'Msgs', '', 'Orders ✔', 'Pending', 'Msg → Order', '', '', 'Delivered', '', 'Status']
     .forEach((h, i) => g.set(r, i + 1, h, thSt_(i === 13 ? MSG.C.FINAL : null)));
   r++;
-  const conv = md.ent.filter(e => e.level === 'campaign' && e.kind === 'sales' && get('c|' + e.id).msgs > 0)
+  const conv = salesCampaigns_(md).filter(e => get('c|' + e.id).msgs > 0)
     .sort((a, b) => get('c|' + b.id).msgs - get('c|' + a.id).msgs);
   const ctot = { spend: 0, msgs: 0, orders: 0, pending: 0, del: 0 };
   conv.forEach((e, i) => {
@@ -204,6 +205,21 @@ function msgCampaigns_(md) {
     const k = md.byId[r.campaign_id];
     out.push({ level: 'campaign', id: r.campaign_id, name: k ? k.name : r.campaign_id + '  (مش ظاهرة في Meta: متأرشفة أو ممسوحة)',
       campaign_id: r.campaign_id, adset_id: '', account: r.account, kind: 'msg', start: '', status: '', code: '' });
+  });
+  return out;
+}
+/*
+ * The sales accounts' campaigns: Meta Entities, plus any campaign with numbers in Meta Raw that isn't listed there yet
+ * (its name comes with the next read), so a conversion campaign that brought messages is never left out (1.3.3).
+ */
+function salesCampaigns_(md) {
+  const out = md.ent.filter(e => e.level === 'campaign' && e.kind === 'sales'), have = {};
+  out.forEach(e => { have[e.id] = true; });
+  md.raw.forEach(r => {
+    if (r.kind !== 'sales' || have[r.campaign_id]) return;
+    have[r.campaign_id] = true;
+    out.push({ level: 'campaign', id: r.campaign_id, name: r.campaign_id + '  (الاسم بيتقري في التحديث الجاي)', campaign_id: r.campaign_id,
+      adset_id: '', account: r.account, kind: 'sales', start: '', status: '', code: '' });
   });
   return out;
 }

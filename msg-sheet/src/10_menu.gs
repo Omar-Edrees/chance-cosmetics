@@ -116,7 +116,7 @@ function runUpdate_() {
     ensureSettings_();
     msgReviewPart_(notes);
     lap('Order Review');
-    try { syncMeta_(); notes.push('✓ Meta ' + getStatus_('META')); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
+    try { syncMeta_(); notes.push(metaNote_()); } catch (e) { notes.push('✗ Meta: ' + errText_(e) + ' (الأرقام من آخر قراية)'); }
     lap('Meta');
     const md = msgOrdersPart_(notes, lap), shown = readOrdersTab_();
     setStatus_('LAST', nowText_());
