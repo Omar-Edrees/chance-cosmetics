@@ -960,6 +960,29 @@ test('صرف الكتالوج بيتسحب على 7 أيام في المرة، �
   assert.ok(rows.length >= 3);
 });
 
+test('صرف الكتالوج: ألوان المنتج الواحد (أكتر من product ID بنفس الاسم) بتتجمع ومابيضيعش منها حاجة (1.142.0)', () => {
+  const probe = env(), today = probe.c.todayKey_();
+  const e = env({ ads: { [A1]: [adRow(today, '222', 100)] } });
+  e.c.setupAll();
+  const old = e.c.metaAll_;
+  e.c.metaAll_ = (path, params) => {
+    if (!/breakdowns/.test(JSON.stringify(params || {}))) return old(path, params);
+    return [
+      { date_start: today, ad_id: '222', product_id: '1, Lip Oil', spend: '40', actions: [] },
+      { date_start: today, ad_id: '222', product_id: '2, Lip Oil', spend: '25', actions: [] },
+      { date_start: today, ad_id: '222', product_id: '3, Lip Oil', spend: '3', actions: [] },
+      { date_start: today, ad_id: '222', product_id: '4, Blush', spend: '2', actions: [] },
+      { date_start: today, ad_id: '222', product_id: '5, Serum', spend: '1.5', actions: [] }];
+  };
+  const rows = e.c.fetchMetaCatalog_(today, today).filter(r => r[2] === A1); // كل حساب بيرجع نفس الصفوف هنا
+  const lip = rows.filter(r => r[4] === 'Lip Oil');
+  assert.equal(lip.length, 1, 'صف واحد للمنتج');
+  assert.equal(lip[0][5], 68, 'الألوان التلاتة مع بعض');
+  const other = rows.find(r => r[4] === 'منتجات تانية من الكتالوج (صرف صغير)');
+  assert.equal(other[5], 3.5, 'الصغير لكل منتج بعد التجميع');
+  assert.equal(rows.reduce((t, r) => t + r[5], 0), 71.5, 'كل الصرف موجود');
+});
+
 test('أيام ناقصة في الصرف بتتسحب لوحدها، والتحديث التلقائي بيتشغل لو مش شغال', () => {
   const probe = env(), today = probe.c.todayKey_(), d = n => probe.c.shiftKey_(today, -n);
   const e = env({ ads: { [A1]: [adRow(d(12), '111', 100), adRow(today, '111', 50)] } });

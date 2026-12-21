@@ -11,7 +11,7 @@
  * Ad accounts and stores are read-only from here: no writes to Meta, TikTok or order sources.
  */
 const APP = {
-  VERSION: '1.141.0',
+  VERSION: '1.142.0',
   T: {
     SETTINGS: 'Settings', ACCOUNTS: 'Accounts', PRODUCTS: 'Products', ADMAP: 'Ad Map',
     ADS: 'Ads Raw', ACC_RAW: 'Account Raw', ORDERS: 'Orders Raw', DAILY: 'Daily Log',
@@ -2504,15 +2504,25 @@ function metaCatalogPiece_(accId, since, until) {
     return metaCatalogPiece_(accId, since, mid).concat(metaCatalogPiece_(accId, shiftKey_(mid, 1), until));
   }
 }
-/* Rows under CATALOG.MIN_SPEND are summed into one "other" row per ad and day. */
+/*
+ * Rows under CATALOG.MIN_SPEND are summed into one "other" row per ad and day. 1.142.0: Meta sends one row per product ID, so
+ * a product with colors or sizes comes as several rows with the same title; they're summed first (before, only the first
+ * was kept, as Catalog Raw keeps one row per day, ad and product, and the rest of its spend was lost).
+ */
 function fetchMetaCatalog_(since, until, onlyId) {
   const out = [];
   accounts_('META').filter(a => !onlyId || a.id === onlyId).forEach(acc => {
-    const small = {};
+    const small = {}, same = {}, order = [];
     metaCatalogRows_(acc.id, since, until).forEach(r => {
       const spend = num_(r.spend), raw = String(r.product_id || ''), name = raw.indexOf(', ') > 0 ? raw.slice(raw.indexOf(', ') + 2).trim() : '';
       if (spend <= 0 || !name || raw === 'null') return;
-      const row = [r.date_start, 'META', acc.id, String(r.ad_id || ''), name, spend, metaPick_(r.actions), metaPick_(r.action_values)];
+      const k = r.date_start + '|' + String(r.ad_id || '') + '|' + name, t = same[k];
+      if (t) { t[5] += spend; t[6] += metaPick_(r.actions); t[7] += metaPick_(r.action_values); return; }
+      same[k] = [r.date_start, 'META', acc.id, String(r.ad_id || ''), name, spend, metaPick_(r.actions), metaPick_(r.action_values)];
+      order.push(k);
+    });
+    order.forEach(key => {
+      const row = same[key], spend = row[5];
       if (spend >= CATALOG.MIN_SPEND) { out.push(row.map((v, i) => (i === 5 || i === 7 ? round2_(v) : v))); return; }
       const k = row[0] + '|' + row[3];
       const s = small[k] = small[k] || [row[0], 'META', acc.id, row[3], CATALOG.OTHER, 0, 0, 0];
