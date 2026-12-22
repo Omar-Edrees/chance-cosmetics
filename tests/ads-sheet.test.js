@@ -1993,7 +1993,7 @@ test('شوبيفاي عن طريق السيستم: الشيت بيبعت نفس 
   e.c.shopifyProxyConnect(); // السيستم لسه مايعرفش كلمة السر
   const key = e.user.SHOPIFY_PROXY_KEY;
   assert.match(key, /^[0-9a-f]{64}$/, 'كلمة سر طويلة');
-  assert.ok(dialogs[0].indexOf(key) >= 0 && /SHEET_SHOPIFY_KEY/.test(dialogs[0]), 'بيوريه كلمة السر وفين يحطها');
+  assert.ok(dialogs[0].indexOf(key) >= 0 && /chance-ads\.pages\.dev\/health/.test(dialogs[0]), 'بيوريه كلمة السر وفين يحطها');
   assert.equal(e.user.SHOPIFY_PROXY_ON, undefined, 'مااتحولش قبل ما السيستم يعرفها');
   assert.equal(e.user.SHOPIFY_TOKEN, 'OLD', 'والمفتاح القديم لسه شغال لحد كده');
 

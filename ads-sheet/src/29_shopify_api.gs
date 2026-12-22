@@ -5,7 +5,7 @@
  * From 1.143.0 the sheet reads Shopify THROUGH THE SYSTEM (Chance ads system, Supabase function shopify-proxy): Shopify keeps
  * one live token per app and store, and the sheet and the system use the same app, so each connection cancelled the other's
  * token. Now only the system connects and refreshes; the sheet sends the same read-only GraphQL queries to SHOPIFY.PROXY with
- * its key (x-sheet-key, UserProperties SHOPIFY_PROXY_KEY = the system's secret SHEET_SHOPIFY_KEY) and gets Shopify's answer
+ * its key (x-sheet-key, UserProperties SHOPIFY_PROXY_KEY = the key the owner saves on the system's Health page) and gets Shopify's answer
  * back as it came, so it still works out its own numbers. Menu: 🔑 ربط شوبيفاي عن طريق السيستم (shopifyProxyConnect).
  * The direct connection below is only used by a sheet not switched yet (SHOPIFY_PROXY_ON not set); it is off the menu.
  *
@@ -24,7 +24,7 @@ const SHOPIFY = {
   // The system's Shopify proxy (Supabase edge function), and where its key is saved.
   PROXY: 'https://bpfgfingtesfqvmpdjae.supabase.co/functions/v1/shopify-proxy',
   SYSTEM_CONNECT: 'https://bpfgfingtesfqvmpdjae.supabase.co/functions/v1/shopify-auth?start=1',
-  SECRETS_PAGE: 'https://supabase.com/dashboard/project/bpfgfingtesfqvmpdjae/functions/secrets',
+  HEALTH_PAGE: 'https://chance-ads.pages.dev/health',
   SCOPES: 'read_orders,read_products,read_inventory,read_returns,read_order_edits,read_reports,read_analytics',
   HEADERS: ['Order ID', 'Created at', 'Updated at', 'Code', 'Revenue', 'Cross-sell', 'Units'],
   FIRST_FROM: '2026-11-07T15:00:00Z', // the fixed file was read at 2026-11-07 17:45 Cairo: read again from a bit before
@@ -44,7 +44,7 @@ function shopifyOn_() { return shopifyViaSystem_() || !!shopifyProps_().getPrope
 
 /*
  * Menu 🔑 ربط شوبيفاي عن طريق السيستم. Makes the sheet's key once (kept in UserProperties), then asks the system with it.
- * The system knows the key (its secret SHEET_SHOPIFY_KEY) → the sheet switches to the system for good, and its own Shopify
+ * The system knows the key (saved on its Health page) → the sheet switches to the system for good, and its own Shopify
  * token is dropped, so it never takes the token from the system again. Not yet → a window with the key and where to paste
  * it; press the same menu item again after that.
  */
@@ -70,8 +70,8 @@ function shopifyProxyConnect() {
   const html = '<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.8">' +
     '<p>الشيت هيقرا شوبيفاي عن طريق السيستم، والسيستم محتاج يعرف كلمة السر بتاعة الشيت دي:</p>' +
     '<p dir="ltr" style="background:#f3f4f6;padding:8px;word-break:break-all;font-family:monospace;user-select:all">' + esc(key) + '</p>' +
-    '<p>1) افتح <a href="' + SHOPIFY.SECRETS_PAGE + '" target="_blank">صفحة الأسرار في Supabase</a>، ودوس Add new secret.</p>' +
-    '<p>2) الاسم: <b dir="ltr">SHEET_SHOPIFY_KEY</b>، والقيمة: كلمة السر اللي فوق (انسخها كلها)، ودوس Save.</p>' +
+    '<p>1) افتح <a href="' + SHOPIFY.HEALTH_PAGE + '" target="_blank">صفحة الصحة في السيستم</a>، وفي كارت «الربط» دوس <b>غيّر</b> جنب «الشيت».</p>' +
+    '<p>2) الصق كلمة السر اللي فوق (انسخها كلها)، ودوس <b>احفظ كلمة السر</b>.</p>' +
     '<p>3) ارجع للشيت ودوس <b>🔑 ربط شوبيفاي عن طريق السيستم</b> تاني.</p>' +
     '<p style="color:#6b7280">ماتبعتش كلمة السر دي في أي شات. ' + (t.text ? 'رد السيستم دلوقتي: ' + esc(t.text) : '') + '</p></div>';
   ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(600).setHeight(400), 'ربط شوبيفاي عن طريق السيستم');
