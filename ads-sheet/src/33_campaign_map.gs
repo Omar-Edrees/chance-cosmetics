@@ -109,7 +109,7 @@ function propGetBig_(key) {
 /* EXT.live, once a day: every Shopify collection's handle → name (for the choices and the pages table). */
 function syncShopifyCollections_() {
   const props = PropertiesService.getDocumentProperties();
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || props.getProperty(CMAP.COLLECTIONS_DAY) === todayKey_()) return 0;
+  if (!shopifyOn_() || props.getProperty(CMAP.COLLECTIONS_DAY) === todayKey_()) return 0;
   const out = {};
   let after = null, more = true, pages = 0;
   try {

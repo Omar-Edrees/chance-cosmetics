@@ -2,7 +2,14 @@
  * Shopify app "Chance Ads Sheet." (Dev Dashboard, custom distribution) → where each order stands, read by the sheet itself.
  * Read-only: the app's scopes are read_*, and the sheet only sends GraphQL queries.
  *
- * Connecting (once, from the menu 🔑): the code is deployed as a Web app; its /exec URL is the app's Redirect URL.
+ * From 1.143.0 the sheet reads Shopify THROUGH THE SYSTEM (Chance ads system, Supabase function shopify-proxy): Shopify keeps
+ * one live token per app and store, and the sheet and the system use the same app, so each connection cancelled the other's
+ * token. Now only the system connects and refreshes; the sheet sends the same read-only GraphQL queries to SHOPIFY.PROXY with
+ * its key (x-sheet-key, UserProperties SHOPIFY_PROXY_KEY = the system's secret SHEET_SHOPIFY_KEY) and gets Shopify's answer
+ * back as it came, so it still works out its own numbers. Menu: 🔑 ربط شوبيفاي عن طريق السيستم (shopifyProxyConnect).
+ * The direct connection below is only used by a sheet not switched yet (SHOPIFY_PROXY_ON not set); it is off the menu.
+ *
+ * Direct connection (before 1.143.0, from the old menu 🔑): the code is deployed as a Web app; its /exec URL is the app's Redirect URL.
  * The menu asks for the app's Client ID and Client secret (kept in the user's properties, never in the sheet), then opens
  * Shopify's approval page. Shopify sends the browser back to doGet with a code; doGet checks state + HMAC and trades the code
  * for an expiring offline token (1 hour) + refresh token (90 days, renewed with every refresh). The token is refreshed by itself.
@@ -14,6 +21,10 @@
  */
 const SHOPIFY = {
   API: '2026-10', DOMAIN: 'chance-eg.myshopify.com', TAB: 'Order Status',
+  // The system's Shopify proxy (Supabase edge function), and where its key is saved.
+  PROXY: 'https://bpfgfingtesfqvmpdjae.supabase.co/functions/v1/shopify-proxy',
+  SYSTEM_CONNECT: 'https://bpfgfingtesfqvmpdjae.supabase.co/functions/v1/shopify-auth?start=1',
+  SECRETS_PAGE: 'https://supabase.com/dashboard/project/bpfgfingtesfqvmpdjae/functions/secrets',
   SCOPES: 'read_orders,read_products,read_inventory,read_returns,read_order_edits,read_reports,read_analytics',
   HEADERS: ['Order ID', 'Created at', 'Updated at', 'Code', 'Revenue', 'Cross-sell', 'Units'],
   FIRST_FROM: '2026-11-07T15:00:00Z', // the fixed file was read at 2026-11-07 17:45 Cairo: read again from a bit before
@@ -26,6 +37,58 @@ const SHOPIFY = {
 
 function shopifyDomain_() { return (cfgStr_('shopify.domain') || SHOPIFY.DOMAIN).replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase(); }
 function shopifyProps_() { return PropertiesService.getUserProperties(); }
+/* The sheet reads Shopify through the system (1.143.0). */
+function shopifyViaSystem_() { const up = shopifyProps_(); return up.getProperty('SHOPIFY_PROXY_ON') === '1' && !!up.getProperty('SHOPIFY_PROXY_KEY'); }
+/* Can the sheet read Shopify at all: through the system, or (not switched yet) with its own token. */
+function shopifyOn_() { return shopifyViaSystem_() || !!shopifyProps_().getProperty('SHOPIFY_TOKEN'); }
+
+/*
+ * Menu 🔑 ربط شوبيفاي عن طريق السيستم. Makes the sheet's key once (kept in UserProperties), then asks the system with it.
+ * The system knows the key (its secret SHEET_SHOPIFY_KEY) → the sheet switches to the system for good, and its own Shopify
+ * token is dropped, so it never takes the token from the system again. Not yet → a window with the key and where to paste
+ * it; press the same menu item again after that.
+ */
+function shopifyProxyConnect() {
+  const ui = SpreadsheetApp.getUi(), up = shopifyProps_();
+  let key = up.getProperty('SHOPIFY_PROXY_KEY');
+  if (!key) { key = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''); up.setProperty('SHOPIFY_PROXY_KEY', key); }
+  const t = shopifyProxyTest_(key);
+  if (t.keyOk) {
+    up.setProperty('SHOPIFY_PROXY_ON', '1');
+    ['SHOPIFY_TOKEN', 'SHOPIFY_TOKEN_EXP', 'SHOPIFY_REFRESH', 'SHOPIFY_REFRESH_EXP', 'SHOPIFY_STATE', 'SHOPIFY_CLIENT_SECRET'].forEach(k => up.deleteProperty(k));
+    if (t.ok) {
+      setStatus_('SHOPIFY', '✓ الشيت بيقرا شوبيفاي عن طريق السيستم');
+      ui.alert('اتربط ✅', 'الشيت بقى بيقرا شوبيفاي عن طريق السيستم (' + t.shop + ').\nمن هنا ورايح السيستم بس هو اللي بيربط بشوبيفاي، فماتربطش الشيت بالأبليكيشن تاني.', ui.ButtonSet.OK);
+    } else {
+      setStatus_('SHOPIFY', '✗ السيستم مش مربوط بشوبيفاي: ' + t.text);
+      ui.alert('كلمة السر تمام ✅، فاضل خطوة', 'الشيت اتحول يقرا عن طريق السيستم، بس السيستم نفسه مش مربوط بشوبيفاي دلوقتي:\n' + t.text +
+        '\n\nافتح لينك ربط السيستم ده ووافق في شوبيفاي، وبعدها الشيت هيقرا لوحده في التحديث الجاي:\n' + SHOPIFY.SYSTEM_CONNECT, ui.ButtonSet.OK);
+    }
+    return;
+  }
+  const esc = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const html = '<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;line-height:1.8">' +
+    '<p>الشيت هيقرا شوبيفاي عن طريق السيستم، والسيستم محتاج يعرف كلمة السر بتاعة الشيت دي:</p>' +
+    '<p dir="ltr" style="background:#f3f4f6;padding:8px;word-break:break-all;font-family:monospace;user-select:all">' + esc(key) + '</p>' +
+    '<p>1) افتح <a href="' + SHOPIFY.SECRETS_PAGE + '" target="_blank">صفحة الأسرار في Supabase</a>، ودوس Add new secret.</p>' +
+    '<p>2) الاسم: <b dir="ltr">SHEET_SHOPIFY_KEY</b>، والقيمة: كلمة السر اللي فوق (انسخها كلها)، ودوس Save.</p>' +
+    '<p>3) ارجع للشيت ودوس <b>🔑 ربط شوبيفاي عن طريق السيستم</b> تاني.</p>' +
+    '<p style="color:#6b7280">ماتبعتش كلمة السر دي في أي شات. ' + (t.text ? 'رد السيستم دلوقتي: ' + esc(t.text) : '') + '</p></div>';
+  ui.showModalDialog(HtmlService.createHtmlOutput(html).setWidth(600).setHeight(400), 'ربط شوبيفاي عن طريق السيستم');
+}
+/* One small question to the system with the key: {keyOk (the system knows the key), ok (and Shopify answered), shop, text}. */
+function shopifyProxyTest_(key) {
+  let r;
+  try {
+    r = netFetch_('shopify', SHOPIFY.PROXY, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { 'x-sheet-key': key }, payload: JSON.stringify({ query: '{shop{name}}' }) });
+  } catch (e) { return { keyOk: false, ok: false, shop: '', text: 'السيستم مابيردش: ' + errText_(e) }; }
+  const code = r.getResponseCode(), body = shopifyJson_(r);
+  const keyOk = code !== 401 && ['no_key', 'bad_key'].indexOf(body.proxy_error) < 0;
+  const shop = ((body.data || {}).shop || {}).name || '';
+  return { keyOk: keyOk, ok: keyOk && code === 200 && !!shop, shop: shop,
+    text: body.message || (body.errors ? JSON.stringify(body.errors).slice(0, 200) : code === 200 ? '' : 'رد ' + code) };
+}
 function shopifyHtml_(text) {
   const esc = String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
   return HtmlService.createHtmlOutput('<div dir="rtl" style="font-family:Arial,sans-serif;font-size:17px;line-height:1.8;padding:24px">' + esc + '</div>')
@@ -35,6 +98,7 @@ function shopifyHtml_(text) {
 /* Menu 🔑: Client ID + secret, then Shopify's approval page. */
 function shopifyConnect() {
   const ui = SpreadsheetApp.getUi(), up = shopifyProps_();
+  if (shopifyViaSystem_()) { ui.alert('الشيت بيقرا شوبيفاي عن طريق السيستم، ومش محتاج ربط لوحده. لو السيستم مفصول، اربطه هو من لينك الربط بتاعه.'); return; }
   // Always asked: ScriptApp.getService().getUrl() can return an ID that isn't the deployment's /exec link.
   // An empty answer keeps what was saved last time (link, Client ID, secret).
   const ask = (title, text, saved) => {
@@ -83,6 +147,8 @@ function shopifyHmacOk_(p, secret) {
 function shopifyCallback_(p) {
   const up = shopifyProps_(), secret = up.getProperty('SHOPIFY_CLIENT_SECRET'), clientId = up.getProperty('SHOPIFY_CLIENT_ID');
   if (!p.code) return 'الصفحة دي بتاعة ربط الشيت بشوبيفاي. ابدأ الربط من منيو الشيت: 🔑 ربط أبليكيشن شوبيفاي.';
+  // A sheet that reads through the system never takes its own token again: that would cancel the system's (1.143.0).
+  if (shopifyViaSystem_()) throw new Error('الشيت بيقرا شوبيفاي عن طريق السيستم ومش محتاج ربط لوحده. لو السيستم مفصول، اربطه هو من لينك الربط بتاعه.');
   if (!secret || !clientId) throw new Error('ابدأ الربط من منيو الشيت الأول (🔑 ربط أبليكيشن شوبيفاي).');
   if (!p.state || p.state !== up.getProperty('SHOPIFY_STATE')) throw new Error('الطلب ده قديم أو مش من الشيت. ابدأ الربط من المنيو تاني.');
   if (String(p.shop || '').toLowerCase() !== shopifyDomain_()) throw new Error('المتجر ' + p.shop + ' مش متجر الشيت (' + shopifyDomain_() + ').');
@@ -117,7 +183,7 @@ function shopifyToken_() {
       grant_type: 'refresh_token', refresh_token: up.getProperty('SHOPIFY_REFRESH') || '' } });
   const body = shopifyJson_(r);
   if (r.getResponseCode() !== 200 || !body.access_token) {
-    throw new Error('مفتاح شوبيفاي خلص ومااتجددش (' + r.getResponseCode() + '). اعمل 🔑 ربط أبليكيشن شوبيفاي تاني.');
+    throw new Error('مفتاح شوبيفاي خلص ومااتجددش (' + r.getResponseCode() + '). اعمل 🔑 ربط شوبيفاي عن طريق السيستم.');
   }
   shopifySaveToken_(body);
   return body.access_token;
@@ -125,14 +191,19 @@ function shopifyToken_() {
 
 /* One GraphQL Admin API query (read-only), with retries when Shopify says slow down. */
 function shopifyGql_(query, variables) {
+  const via = shopifyViaSystem_(), payload = JSON.stringify({ query: query, variables: variables || {} });
   for (let i = 0; ; i++) {
-    const r = netFetch_('shopify', 'https://' + shopifyDomain_() + '/admin/api/' + SHOPIFY.API + '/graphql.json', { method: 'post',
-      contentType: 'application/json', muteHttpExceptions: true, headers: { 'X-Shopify-Access-Token': shopifyToken_() },
-      payload: JSON.stringify({ query: query, variables: variables || {} }) });
+    // Through the system: the same query, Shopify's answer back as it came (1.143.0). Else (not switched yet) straight to Shopify.
+    const r = via
+      ? netFetch_('shopify', SHOPIFY.PROXY, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        headers: { 'x-sheet-key': shopifyProps_().getProperty('SHOPIFY_PROXY_KEY') || '' }, payload: payload })
+      : netFetch_('shopify', 'https://' + shopifyDomain_() + '/admin/api/' + SHOPIFY.API + '/graphql.json', { method: 'post',
+        contentType: 'application/json', muteHttpExceptions: true, headers: { 'X-Shopify-Access-Token': shopifyToken_() }, payload: payload });
     const code = r.getResponseCode(), body = shopifyJson_(r);
+    if (body.proxy_error) throw new Error('السيستم (' + code + '): ' + (body.message || body.proxy_error));
     const throttled = code === 429 || [].concat(body.errors || []).some(x => ((x && x.extensions || {}).code || '') === 'THROTTLED');
     if (throttled && i < 4) { Utilities.sleep(2000 * (i + 1)); continue; }
-    if (code === 401 || code === 403) throw new Error('شوبيفاي رفض الطلب (' + code + '): ' + String(r.getContentText()).slice(0, 200) + ' — اعمل 🔑 ربط أبليكيشن شوبيفاي تاني.');
+    if (code === 401 || code === 403) throw new Error('شوبيفاي رفض الطلب (' + code + '): ' + String(r.getContentText()).slice(0, 200) + ' — ' + (via ? 'اربط السيستم بشوبيفاي تاني.' : 'اعمل 🔑 ربط شوبيفاي عن طريق السيستم.'));
     if (code !== 200) throw new Error('شوبيفاي (' + code + '): ' + String(r.getContentText()).slice(0, 200));
     if (body.errors && body.errors.length) throw new Error('شوبيفاي: ' + JSON.stringify(body.errors).slice(0, 300));
     return body.data;
@@ -170,7 +241,7 @@ function shopifyStatusRow_(o) {
  * starts from the last change read, so a long backlog is read over a few updates. Errors go to Health, never stop the update.
  */
 function syncShopifyStatus_() {
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) return 0;
+  if (!shopifyOn_()) return 0;
   const props = PropertiesService.getDocumentProperties();
   let since = props.getProperty(SHOPIFY.SINCE_KEY) || SHOPIFY.FIRST_FROM, after = null, more = true, pages = 0;
   // Once, on a sheet already reading: the last 10 days again, so orders edited before the sheet looked at edits get fixed too.

@@ -161,7 +161,7 @@ function shopOrderItems_(o) {
 
 /* Returns the orders read in this run. Errors go to Health and never stop the update. */
 function syncShopifyOrders_() {
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) return 0;
+  if (!shopifyOn_()) return 0;
   const m = cfgStr_('orders.method');
   if (m !== 'shopify_flow_sheet' && m !== 'shopify_app') return 0;
   const props = PropertiesService.getDocumentProperties(), tab = ss_().getSheetByName(SHOP_ORDERS.TAB);
@@ -229,7 +229,7 @@ function shopOrderProvinces_(orders) {
  * The result is in Health.
  */
 function checkShopifyOrders_() {
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !appOrdersReady_() || !ss_().getSheetByName(APP.T.ORDERS)) return;
+  if (!shopifyOn_() || !appOrdersReady_() || !ss_().getSheetByName(APP.T.ORDERS)) return;
   const today = todayKey_(), days = [];
   for (let i = 1; i <= SHOP_ORDERS.CHECK_DAYS; i++) days.push(shiftKey_(today, -i));
   const utc = d => Utilities.parseDate(d + ' 00:00', tz_(), 'yyyy-MM-dd HH:mm').toISOString().replace(/\.\d+Z$/, 'Z');
@@ -341,7 +341,7 @@ function regrossOnce_(sh, G, cut) {
 }
 function fillGrossSales_() {
   const sh = ss_().getSheetByName(SHOP_ORDERS.TAB);
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !sh || sh.getLastRow() < 2) return 0;
+  if (!shopifyOn_() || !sh || sh.getLastRow() < 2) return 0;
   const G = SHOP_ORDERS.HEADERS.indexOf('Gross Sales') + 1, N = SHOP_ORDERS.HEADERS.indexOf('Net Sales') + 1, L = sh.getLastRow();
   if (sh.getMaxColumns() < N) sh.insertColumnsAfter(sh.getMaxColumns(), N - sh.getMaxColumns());
   if (String(sh.getRange(1, G).getValue()) !== 'Gross Sales') sh.getRange(1, G).setValue('Gross Sales');
@@ -463,7 +463,7 @@ function fixEditedOrders_() {
  */
 function fillOrderVariants_() {
   const sh = ss_().getSheetByName(SHOP_ORDERS.TAB);
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !sh || sh.getLastRow() < 2) return 0;
+  if (!shopifyOn_() || !sh || sh.getLastRow() < 2) return 0;
   const V = SHOP_ORDERS.HEADERS.indexOf('Variants') + 1, L = sh.getLastRow();
   if (sh.getMaxColumns() < V) sh.insertColumnsAfter(sh.getMaxColumns(), V - sh.getMaxColumns());
   if (String(sh.getRange(1, V).getValue()) !== 'Variants') sh.getRange(1, V).setValue('Variants');
@@ -500,7 +500,7 @@ function fillOrderVariants_() {
  */
 function fillOrderBundles_() {
   const sh = ss_().getSheetByName(SHOP_ORDERS.TAB);
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !sh || sh.getLastRow() < 2) return 0;
+  if (!shopifyOn_() || !sh || sh.getLastRow() < 2) return 0;
   const B = SHOP_ORDERS.HEADERS.indexOf('Bundles') + 1, L = sh.getLastRow();
   if (sh.getMaxColumns() < B) sh.insertColumnsAfter(sh.getMaxColumns(), B - sh.getMaxColumns());
   if (String(sh.getRange(1, B).getValue()) !== 'Bundles') sh.getRange(1, B).setValue('Bundles');
@@ -549,7 +549,7 @@ function fillOrderBundles_() {
  */
 function fillOrderJourney_() {
   const sh = ss_().getSheetByName(SHOP_ORDERS.TAB);
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !sh || sh.getLastRow() < 2) return 0;
+  if (!shopifyOn_() || !sh || sh.getLastRow() < 2) return 0;
   const J = SHOP_ORDERS.HEADERS.indexOf('Journey') + 1, L = sh.getLastRow();
   if (sh.getMaxColumns() < J) sh.insertColumnsAfter(sh.getMaxColumns(), J - sh.getMaxColumns());
   if (String(sh.getRange(1, J).getValue()) !== 'Journey') sh.getRange(1, J).setValue('Journey');

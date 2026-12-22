@@ -1968,6 +1968,59 @@ test('شوبيفاي: صفحة الرجوع بتتأكد من state و HMAC وب
   assert.match(e.c.doGet({ parameter: {} }).html, /ابدأ الربط من منيو الشيت/);
 });
 
+test('شوبيفاي عن طريق السيستم: الشيت بيبعت نفس الأسئلة للسيستم، ومابيرجعش ياخد مفتاح لوحده', () => {
+  const e = env(), today = e.c.todayKey_();
+  fakeShopify(e, [shopOrder(1, today, { updatedAt: today + 'T08:00:00Z' })]);
+  const inner = e.c.UrlFetchApp.fetch, proxied = [], direct = [];
+  let systemKey = '', connected = true;
+  e.c.UrlFetchApp.fetch = (url, p) => {
+    const json = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
+    if (url === 'https://bpfgfingtesfqvmpdjae.supabase.co/functions/v1/shopify-proxy') {
+      proxied.push(p);
+      if (!systemKey) return json(401, { proxy_error: 'no_key', message: 'مش متحطة' });
+      if (p.headers['x-sheet-key'] !== systemKey) return json(401, { proxy_error: 'bad_key', message: 'مش زيها' });
+      if (!connected) return json(502, { proxy_error: 'not_connected', message: 'السيستم مش مربوط بشوبيفاي دلوقتي.' });
+      if (/\{shop\{name\}\}/.test(JSON.parse(p.payload).query)) return json(200, { data: { shop: { name: 'Chance' } } });
+      return inner('https://chance-eg.myshopify.com/admin/api/2026-10/graphql.json', { method: 'post', payload: p.payload });
+    }
+    if (/myshopify\.com/.test(url)) direct.push(p);
+    return inner(url, p);
+  };
+  const asked = [], dialogs = [];
+  e.c.SpreadsheetApp.getUi = () => ({ alert: (a, b) => { asked.push([a, b].join('\n')); }, ButtonSet: { OK: 'OK' }, showModalDialog: h => dialogs.push(h.html) });
+  Object.assign(e.user, { SHOPIFY_TOKEN: 'OLD', SHOPIFY_TOKEN_EXP: String(Date.now() + 3600000), SHOPIFY_REFRESH: 'R0', SHOPIFY_CLIENT_ID: 'CID', SHOPIFY_CLIENT_SECRET: 'SECRET' });
+
+  e.c.shopifyProxyConnect(); // السيستم لسه مايعرفش كلمة السر
+  const key = e.user.SHOPIFY_PROXY_KEY;
+  assert.match(key, /^[0-9a-f]{64}$/, 'كلمة سر طويلة');
+  assert.ok(dialogs[0].indexOf(key) >= 0 && /SHEET_SHOPIFY_KEY/.test(dialogs[0]), 'بيوريه كلمة السر وفين يحطها');
+  assert.equal(e.user.SHOPIFY_PROXY_ON, undefined, 'مااتحولش قبل ما السيستم يعرفها');
+  assert.equal(e.user.SHOPIFY_TOKEN, 'OLD', 'والمفتاح القديم لسه شغال لحد كده');
+
+  systemKey = key; connected = false;
+  e.c.shopifyProxyConnect(); // السيستم عرفها، بس مش مربوط بشوبيفاي
+  assert.equal(e.user.SHOPIFY_PROXY_KEY, key, 'نفس كلمة السر، مااتغيرتش');
+  assert.equal(e.user.SHOPIFY_PROXY_ON, '1');
+  assert.match(asked.pop(), /كلمة السر تمام[\s\S]*shopify-auth\?start=1/, 'بيقوله يربط السيستم');
+  ['SHOPIFY_TOKEN', 'SHOPIFY_REFRESH', 'SHOPIFY_CLIENT_SECRET'].forEach(k => assert.equal(e.user[k], undefined, k + ' اتشال'));
+  assert.throws(() => e.c.shopifyGql_('{orders(first:1){nodes{id}}}'), /السيستم \(502\): السيستم مش مربوط/);
+
+  connected = true;
+  e.c.shopifyProxyConnect();
+  assert.match(asked.pop(), /اتربط ✅[\s\S]*Chance/);
+  const n = direct.length;
+  assert.ok(e.c.syncShopifyStatus_() > 0, 'الأوردرات اتقرت عن طريق السيستم');
+  assert.equal(direct.length, n, 'ولا طلب راح لشوبيفاي على طول');
+  assert.ok(proxied.every(p => p.headers['x-sheet-key'] === key));
+  assert.equal(e.c.shopifyOn_(), true);
+
+  // صفحة الرجوع القديمة: حتى لو جه كود سليم، الشيت مابياخدش مفتاح (كان هيلغي مفتاح السيستم).
+  Object.assign(e.user, { SHOPIFY_CLIENT_SECRET: 'SECRET', SHOPIFY_STATE: 'ST1' });
+  const html = e.c.doGet({ parameter: signed(e.c, { code: 'GOOD', shop: 'chance-eg.myshopify.com', state: 'ST1', timestamp: '1', host: 'h' }, 'SECRET') }).html;
+  assert.match(html, /عن طريق السيستم/);
+  assert.equal(e.user.SHOPIFY_TOKEN, undefined);
+});
+
 test('شوبيفاي: كل تحديث بيقرا الأوردرات اللي اتغيرت، و Closing و Actual ROAS بياخدوا منها', () => {
   const probe = env(), today = probe.c.todayKey_(), d1 = today.slice(0, 8) + '01', B = '(blank)';
   const flow = (id, total) => ['gid://shopify/Order/' + id, ' #' + id, ' N', B, total, ' ' + d1 + 'T10:00:00+03:00', B, B, B, B, B, '', '', '', '', 'Lip Oil x1', 'web'];

@@ -225,7 +225,7 @@ function shopTabSlow_() {
 /* EXT.live (outside the lock): reads Shopify for the tab; the views draw it. force: the slow part too. */
 function refreshShopTab_(force) {
   SHOPTAB_FAST_ = null;
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN') || !timeLeft_()) return false;
+  if (!shopifyOn_() || !timeLeft_()) return false;
   try {
     const fast = time_('Shopify tab', () => shopTabFetchFast_());
     const slow = shopTabSlow_();
@@ -242,7 +242,7 @@ function refreshShopTab_(force) {
 }
 function refreshShopTabNow() {
   try {
-    if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) { alert_('الشيت مش مربوط بشوبيفاي. اعمل 🔑 ربط أبليكيشن شوبيفاي الأول.'); return; }
+    if (!shopifyOn_()) { alert_('الشيت مش مربوط بشوبيفاي. اعمل 🔑 ربط شوبيفاي عن طريق السيستم الأول.'); return; }
     resetCaches_();
     if (!refreshShopTab_(true)) { alert_('تاب ' + SHOPTAB.TAB + ' ماتحدثش:\n' + getStatus_('SHOPTAB')); return; }
     withLock_(() => writeShopTab_(), 120000);
@@ -371,7 +371,7 @@ function shopTabCards_() {
 }
 /* EXT.today (⚡): the cards only (Shopify by hour + Meta spend by hour), so Today shows them fresh. */
 function refreshShopCards_() {
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) return;
+  if (!shopifyOn_()) return;
   try { shopTabSaveCards_(shopTabFetchFast_(true)); } catch (e) { setStatus_('SHOPTAB', '✗ الكروت: ' + errText_(e)); }
 }
 
@@ -383,7 +383,7 @@ function refreshShopCards_() {
  * (up to SHOPTAB.MONTHS months more). A day with no sales comes back 0.
  */
 function refreshShopNet_() {
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) return false;
+  if (!shopifyOn_()) return false;
   try {
     const today = todayKey_(), p = today.split('-').map(Number);
     const from = new Date(Date.UTC(p[0], p[1] - 1 - SHOPTAB.MONTHS, 1)).toISOString().slice(0, 10);
@@ -457,7 +457,7 @@ function todayCardsReady_() { return typeof Sheets !== 'undefined' && !!Sheets &
  * the sheet) sat on the accounts table showing its cells (1.135.0). Now the rows stay once the cards were made.
  */
 function todayCardRows_() {
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) {
+  if (!shopifyOn_()) {
     let ids = {};
     try { ids = JSON.parse(PropertiesService.getDocumentProperties().getProperty(SHOPTAB.TC_KEY) || '{}'); } catch (e) { ids = {}; }
     if (!Object.keys(ids).length) return 0;
@@ -537,7 +537,7 @@ function todayCardsEdit(e) {
 }
 /* The edit trigger above exists when the sheet is connected to Shopify. have: the triggers' function names. */
 function ensureCardEditTrigger_(have) {
-  if (have.indexOf('todayCardsEdit') >= 0 || !shopifyProps_().getProperty('SHOPIFY_TOKEN')) return;
+  if (have.indexOf('todayCardsEdit') >= 0 || !shopifyOn_()) return;
   ScriptApp.newTrigger('todayCardsEdit').forSpreadsheet(ss_()).onEdit().create();
 }
 function shopTabRgb_(hex) { return { red: parseInt(hex.slice(1, 3), 16) / 255, green: parseInt(hex.slice(3, 5), 16) / 255, blue: parseInt(hex.slice(5, 7), 16) / 255 }; }

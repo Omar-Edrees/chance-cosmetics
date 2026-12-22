@@ -14,7 +14,7 @@ const STOCK_APP = {
 
 /* force = read now even if the last read is fresh (📦). Returns the variants read in this run. Errors go to Health. */
 function syncShopifyStock_(force) {
-  if (!shopifyProps_().getProperty('SHOPIFY_TOKEN')) return 0;
+  if (!shopifyOn_()) return 0;
   const props = PropertiesService.getDocumentProperties(), now = Date.now();
   let after = props.getProperty(STOCK_APP.CURSOR) || null, read = props.getProperty(STOCK_APP.READ) || '';
   if (!after && !force && now - Number(props.getProperty(STOCK_APP.DONE) || 0) < STOCK_APP.EVERY_MIN * 60000) return 0;
