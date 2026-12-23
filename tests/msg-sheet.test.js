@@ -39,6 +39,7 @@ function env(opt) {
         date_start: r.date || today, campaign_id: r.c, adset_id: r.s, ad_id: r.ad, spend: String(r.spend),
         actions: [{ action_type: 'onsite_conversion.messaging_conversation_started_7d', value: String(r.msgs) }] })) };
     }
+    if (/\/act_\d+\?/.test(url)) return { id: 'act_' + acc, name: (opt.accNames || {})[acc] || 'Account ' + acc };
     const list = (url.match(/act_\d+\/(campaigns|adsets|ads)\?/) || [])[1];
     if (list) return { data: ((opt.ent || {})[acc + '|' + list] || []) };
     const obj = (url.match(/\/v[\d.]+\/(\d+)\?/) || [])[1];
@@ -200,24 +201,24 @@ test('تاب الكامبينات: الكامبين الطالعة النهار�
   assert.equal(sh.attr(sun, 2).bg, '#fff2cc');
   assert.doesNotMatch(rows[marsh - 1][1], /NEW/);
   assert.notEqual(sh.attr(marsh, 2).bg, '#fff2cc');
-  assert.equal(rows[marsh - 1][2], C1);
-  assert.equal(rows[marsh - 1][8], '1', 'أوردر 1001 بس: 1005 ملغي');
-  assert.equal(rows[sun - 1][9], '1', 'أوردر 1002 مستني مراجعة على Sunspell');
+  assert.equal(rows[marsh - 1][3], C1);
+  assert.equal(rows[marsh - 1][10], '1', 'أوردر 1001 بس: 1005 ملغي');
+  assert.equal(rows[sun - 1][11], '1', 'أوردر 1002 مستني مراجعة على Sunspell');
   // تحت Marshmallow: الأد سيت (عمق 1) وتحته الإعلانات (عمق 2)
   assert.equal(sh.getRowGroupDepth(marsh), 0);
   assert.equal(sh.getRowGroupDepth(marsh + 1), 1);
   assert.match(rows[marsh][1], /Broad \| Women/);
-  assert.equal(rows[marsh][2], S1);
+  assert.equal(rows[marsh][3], S1);
   assert.equal(sh.getRowGroupDepth(marsh + 2), 2);
   assert.equal(rows[marsh + 1][0], 'M4');
-  assert.equal(rows[marsh + 1][2], AD1);
+  assert.equal(rows[marsh + 1][3], AD1);
   assert.equal(sh.groupControl, 'BEFORE');
   // الكامبين الـ ACTIVE اللي ماصرفتش مش في الجدول
   assert.equal(at('Old idle'), 0);
   assert.ok(rows.some(r => /1 كامبين تانية حالتها ACTIVE/.test(r[0])));
   // كامبين البيع في جدول الكونفرجن بأوردرها
   const conv = at('Scaling | Catalog');
-  assert.equal(rows[conv - 1][8], '1');
+  assert.equal(rows[conv - 1][10], '1');
 });
 
 test('تغيير الفترة بيرسم تاب الكامبينات تاني: امبارح مفيش صرف، فكامبينات الشهر تحت بأرقام الشهر', () => {
@@ -232,8 +233,8 @@ test('تغيير الفترة بيرسم تاب الكامبينات تاني: �
   assert.ok(head > 0, 'عنوان كامبينات الشهر ظاهر');
   const marsh = rows.findIndex(r => r[1].indexOf('Message camp Marshmallow') === 0);
   assert.ok(marsh > head);
-  assert.equal(rows[marsh][5], '150', 'صرف الشهر');
-  assert.equal(rows[marsh][8], '1', 'أوردرات الشهر');
+  assert.equal(rows[marsh][7], '150', 'صرف الشهر');
+  assert.equal(rows[marsh][10], '1', 'أوردرات الشهر');
   assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(This month\)/.test(r[1])));
   assert.equal(rows.findIndex(r => /Old idle/.test(r[1])), -1);
 });
@@ -255,19 +256,19 @@ test('كل كامبين صرفت الشهر ده ظاهرة حتى لو الفت
   const marsh = rows.findIndex(r => r[1].indexOf('Message camp Marshmallow') === 0);
   assert.ok(marsh > 0 && marsh < head, 'اللي صرفت النهارده فوق');
   assert.ok(pore > head, 'الواقفة تحت');
-  assert.equal(rows[pore][5], '400');
-  assert.equal(rows[pore][15], 'PAUSED');
+  assert.equal(rows[pore][7], '400');
+  assert.equal(rows[pore][17], 'PAUSED');
   assert.ok(gone > head, 'كامبين ليها صرف ومش في ليستة Meta');
   assert.match(rows[gone][1], /متأرشفة أو ممسوحة/);
-  assert.equal(rows[gone][5], '90');
+  assert.equal(rows[gone][7], '90');
   assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(Today\)/.test(r[1])));
-  assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(This month\)/.test(r[1]) && r[5] === '490'));
+  assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(This month\)/.test(r[1]) && r[7] === '490'));
   // الشهر ده: كلهم في جدول واحد
   sh.getRange(2, 2).setValue('This month');
   e.c.onEdit({ range: sh.getRange(2, 2) });
   const all = tabRows(e, 'Msg Campaigns', 1);
   assert.equal(all.findIndex(r => /صرفت الشهر ده ومصرفتش/.test(r[0])), -1);
-  assert.ok(all.some(r => /TOTAL — 4 campaigns {2}\(This month\)/.test(r[1]) && r[5] === '670'));
+  assert.ok(all.some(r => /TOTAL — 4 campaigns {2}\(This month\)/.test(r[1]) && r[7] === '670'));
 });
 
 test('✅ في Order Review بيتحفظ والأوردر بيتنسب للكامبين المقترحة', () => {
@@ -383,11 +384,11 @@ test('حالة الأوردر من شوبيفاي (شيت الإعلانات): �
   assert.ok(!tabRows(e, 'Order Review', 6).some(r => r[0] === '#1002'), 'الملغي مش محتاج مراجعة');
   const rows = tabRows(e, 'Msg Campaigns', 1), m = rows.find(r => r[1].indexOf('Message camp Marshmallow') === 0);
   const head = rows.find(r => r[0] === 'Ad Code');
-  assert.deepEqual(head.slice(12, 16), ['ROAS (orders)', 'Delivered', 'Delivered ROAS', 'Status']);
-  assert.equal(m[8], '2', '1001 و 1005 (1005 مش ملغي في شوبيفاي)');
-  assert.ok(Math.abs(Number(m[12]) - (575 + 1150) / 150) < 0.01, 'رؤاس الأوردرات اللي جات كلها');
-  assert.equal(m[13], '1');
-  assert.ok(Math.abs(Number(m[14]) - 700 / 150) < 0.01, 'رؤاس المتسلم بس');
+  assert.deepEqual(head.slice(14, 18), ['ROAS (orders)', 'Delivered', 'Delivered ROAS', 'Status']);
+  assert.equal(m[10], '2', '1001 و 1005 (1005 مش ملغي في شوبيفاي)');
+  assert.ok(Math.abs(Number(m[14]) - (575 + 1150) / 150) < 0.01, 'رؤاس الأوردرات اللي جات كلها');
+  assert.equal(m[15], '1');
+  assert.ok(Math.abs(Number(m[16]) - 700 / 150) < 0.01, 'رؤاس المتسلم بس');
   assert.match(rows[2][0], /حالة الأوردرات من شوبيفاي: 4 من 4/);
   assert.equal(e.active.getSheetByName('Msg Campaigns').attr(3, 1).bg, '#d9ead3', 'كله تمام: أخضر');
 });
@@ -542,7 +543,7 @@ test('كامبين واقفة صرفها النهارده صفر وجابت مس
   const head = rows.findIndex(r => /⏸ كامبينات صرفت الشهر ده ومصرفتش في Today/.test(r[0]));
   const bg = rows.findIndex(r => r[1].indexOf('-SHEGLAM Butter Glow') === 0);
   assert.ok(head > 0 && bg > head, 'تحت ⏸ مش فوق');
-  assert.equal(rows[bg][15], 'PAUSED');
+  assert.equal(rows[bg][17], 'PAUSED');
   assert.ok(rows.some(r => /TOTAL — 2 campaigns {2}\(Today\)/.test(r[1])), 'فوق: اللي صرفوا النهارده بس');
 });
 
@@ -552,14 +553,14 @@ test('جدول الكونفرجن: كامبين حساب بيع جابت مسج�
   const e = run(b);
   let rows = tabRows(e, 'Msg Campaigns', 1);
   const at = rows.findIndex(r => /CONVERSION ADS THAT ALSO BRING MESSAGES/.test(r[0]));
-  const conv = rows.slice(at).filter(r => r[2] === C3 || r[2] === '120251725408280297');
+  const conv = rows.slice(at).filter(r => r[3] === C3 || r[3] === '120251725408280297');
   assert.equal(conv.length, 2, 'الاتنين في الجدول');
-  assert.match(conv.find(r => r[2] === '120251725408280297')[1], /الاسم بيتقري في التحديث الجاي/);
+  assert.match(conv.find(r => r[3] === '120251725408280297')[1], /الاسم بيتقري في التحديث الجاي/);
   e.opt.ent[A2 + '|campaigns'] = e.opt.ent[A2 + '|campaigns'].concat([{ id: '120251725408280297', name: 'DPA - Ad Scale | Catalog | ABO', start_time: '2026-12-08T09:00:00+0200', effective_status: 'ACTIVE' }]);
   e.c.msgQuickNow();
   rows = tabRows(e, 'Msg Campaigns', 1);
-  assert.ok(rows.some(r => r[1] === 'DPA - Ad Scale | Catalog | ABO' && r[6] === '12'), 'الاسم من السريع');
-  assert.ok(rows.some(r => /TOTAL — conversion ads/.test(r[1]) && r[6] === '16'));
+  assert.ok(rows.some(r => r[1] === 'DPA - Ad Scale | Catalog | ABO' && r[8] === '12'), 'الاسم من السريع');
+  assert.ok(rows.some(r => /TOTAL — conversion ads/.test(r[1]) && r[8] === '16'));
 });
 
 test('حساب Meta رافضة (code 200) مابيوقفش الباقي: أرقامه القديمة بتفضل، والسطر التالت فيه ⚠️ برقم الحساب (1.3.3)', () => {
@@ -591,4 +592,33 @@ test('لما حسابات Settings تتغير أو تتصلح، السريع ب�
   e.requests.length = 0;
   c.msgQuickNow();
   assert.ok(e.requests.some(u => /act_1443770363884823\/insights\?/.test(u) && u.indexOf(d34) >= 0), 'الحساب الجديد اتقرا 35 يوم');
+});
+
+test('Msg Campaigns (1.4.0): اسم الأد أكاونت جنب اسم الكامبين، و End Date جنب Start Date (من Meta، أو آخر أد سيت، أو Ongoing)', () => {
+  const b = base({ accNames: { [A1]: 'Chance 26', [A2]: 'Chance Golden Era' } });
+  b.ent[A1 + '|campaigns'][0].stop_time = '2026-12-31T23:59:00+0200';
+  b.ent[A1 + '|adsets'][1].end_time = '2026-12-28T23:59:00+0200';
+  const e = run(b), rows = tabRows(e, 'Msg Campaigns', 1);
+  const head = rows.find(r => r[0] === 'Ad Code');
+  assert.deepEqual(head.slice(1, 7), ['Campaign  ›  Ad set  ›  Ad', 'Account', 'ID', 'Start Date', 'End Date', 'Days']);
+  const marsh = rows.findIndex(r => r[1].indexOf('Message camp Marshmallow') === 0), sun = rows.findIndex(r => r[1].indexOf('Sheglam Sunspell') === 0);
+  assert.equal(rows[marsh][2], 'Chance 26', 'اسم الحساب من Meta');
+  assert.equal(rows[marsh][5], '31-Dec', 'stop_time بتاع الكامبين');
+  assert.equal(rows[marsh + 1][2], '', 'الأد سيت من غير اسم حساب');
+  assert.equal(rows[marsh + 1][5], 'Ongoing', 'الأد سيت مالهاش End');
+  assert.equal(rows[sun][5], '28-Dec', 'الكامبين من غير End: آخر أد سيت ليها');
+  assert.equal(rows[sun + 2][5], '28-Dec', 'الإعلان بينتهي مع الأد سيت');
+  const conv = rows.find(r => r[3] === C3);
+  assert.equal(conv[2], 'Chance Golden Era');
+  assert.equal(conv[5], 'Ongoing');
+  assert.equal(e.active.getSheetByName('Meta Entities').getRange(1, 11).getValue(), 'End');
+});
+
+test('Days بيقف عند End Date لو عدّى (1.4.0)', () => {
+  const { c } = env({}), today = c.todayKey_();
+  assert.equal(c.daysOf_({ start: c.shiftKey_(today, -10), end: c.shiftKey_(today, -4) }, today), 6);
+  assert.equal(c.daysOf_({ start: c.shiftKey_(today, -10), end: c.shiftKey_(today, 5) }, today), 10);
+  assert.equal(c.daysOf_({ start: '', end: '' }, today), '');
+  assert.equal(c.endText_({ start: today, end: '' }), 'Ongoing');
+  assert.equal(c.endText_({ start: '', end: '' }), '');
 });

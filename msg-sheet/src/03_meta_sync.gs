@@ -2,11 +2,12 @@
  * Meta numbers → hidden tabs:
  *   Meta Raw: one row per day per ad (messages accounts) or per campaign (sales accounts): spend and messages started.
  *   Meta Entities: every campaign / ad set / ad of the messages accounts and every campaign of the sales accounts,
- *   with its name, start, status, and the ad code written in the ad's name (M4, BB1, CS1...).
+ *   with its name, start, status, the ad code written in the ad's name (M4, BB1, CS1...) and its end date (1.4.0); and a
+ *   row per account with the account's name in Meta (1.4.0).
  * The first update of a day reads the whole window (35 days); the others read the last 3 days only (syncMeta_).
  */
 const RAW_HEAD = ['Date', 'Account', 'Kind', 'Campaign ID', 'Ad set ID', 'Ad ID', 'Spend', 'Msgs'];
-const ENT_HEAD = ['Level', 'ID', 'Name', 'Campaign ID', 'Ad set ID', 'Account', 'Kind', 'Start', 'Status', 'Code'];
+const ENT_HEAD = ['Level', 'ID', 'Name', 'Campaign ID', 'Ad set ID', 'Account', 'Kind', 'Start', 'Status', 'Code', 'End'];
 const IDS_HEAD = ['ID', 'Type', 'Name', 'Campaign ID', 'Ad set ID', 'Account', 'Checked'];
 
 /*
@@ -94,17 +95,25 @@ function syncEntities_(kinds, bad) {
     const mine = [];
     try { fn(mine); mine.forEach(r => rows.push(r)); } catch (e) { failed[acc] = true; bad[acc] = bad[acc] || errText_(e); }
   };
+  // the account's name in Meta (1.4.0), for the Account column of Msg Campaigns
+  const account = (acc, kind, out) => {
+    const a = metaGet_('act_' + acc, { fields: 'name' });
+    out.push(['account', acc, a.name || acc, '', '', acc, kind, '', '', '', '']);
+  };
+  // campaigns: stop_time, ad sets: end_time (1.4.0); empty = no end date in Meta (Ongoing)
+  const campaigns = (acc, kind, out) => metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,stop_time,created_time,effective_status' })
+    .forEach(c => out.push(['campaign', c.id, c.name, c.id, '', acc, kind, anyToKey_(c.start_time || c.created_time), c.effective_status, '', anyToKey_(c.stop_time)]));
   if (kinds.indexOf('msg') >= 0) msgAccounts_().forEach(acc => each(acc, out => {
-    metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,created_time,effective_status' })
-      .forEach(c => out.push(['campaign', c.id, c.name, c.id, '', acc, 'msg', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
-    metaAll_('act_' + acc + '/adsets', { fields: 'id,name,campaign_id,start_time,created_time,effective_status' })
-      .forEach(s => out.push(['adset', s.id, s.name, s.campaign_id, s.id, acc, 'msg', anyToKey_(s.start_time || s.created_time), s.effective_status, '']));
+    account(acc, 'msg', out);
+    campaigns(acc, 'msg', out);
+    metaAll_('act_' + acc + '/adsets', { fields: 'id,name,campaign_id,start_time,end_time,created_time,effective_status' })
+      .forEach(s => out.push(['adset', s.id, s.name, s.campaign_id, s.id, acc, 'msg', anyToKey_(s.start_time || s.created_time), s.effective_status, '', anyToKey_(s.end_time)]));
     metaAll_('act_' + acc + '/ads', { fields: 'id,name,campaign_id,adset_id,created_time,effective_status' })
-      .forEach(a => out.push(['ad', a.id, a.name, a.campaign_id, a.adset_id, acc, 'msg', anyToKey_(a.created_time), a.effective_status, adCode_(a.name)]));
+      .forEach(a => out.push(['ad', a.id, a.name, a.campaign_id, a.adset_id, acc, 'msg', anyToKey_(a.created_time), a.effective_status, adCode_(a.name), '']));
   }));
   if (kinds.indexOf('sales') >= 0) salesAccounts_().forEach(acc => each(acc, out => {
-    metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,created_time,effective_status' })
-      .forEach(c => out.push(['campaign', c.id, c.name, c.id, '', acc, 'sales', anyToKey_(c.start_time || c.created_time), c.effective_status, '']));
+    account(acc, 'sales', out);
+    campaigns(acc, 'sales', out);
   }));
   const keep = readRows_(MSG.T.ENT, ENT_HEAD.length).filter(r => kinds.indexOf(String(r[6])) < 0 || failed[String(r[5])]);
   writeRows_(MSG.T.ENT, ENT_HEAD, rows.map(r => r.map(v => (v === undefined || v === null ? '' : String(v)))).concat(keep), true);
@@ -114,21 +123,33 @@ function syncEntities_(kinds, bad) {
 function metaData_() {
   const ent = readRows_(MSG.T.ENT, ENT_HEAD.length).map(r => ({
     level: String(r[0]), id: String(r[1]), name: String(r[2]), campaign_id: String(r[3]), adset_id: String(r[4]),
-    account: String(r[5]), kind: String(r[6]), start: anyToKey_(r[7]), status: String(r[8]), code: String(r[9])
+    account: String(r[5]), kind: String(r[6]), start: anyToKey_(r[7]), status: String(r[8]), code: String(r[9]), end: anyToKey_(r[10])
   }));
-  const byId = {};
-  ent.forEach(e => { byId[e.id] = e; });
+  const byId = {}, accName = {}, sets = {};
+  ent.forEach(e => {
+    byId[e.id] = e;
+    if (e.level === 'account') accName[e.id] = e.name;
+    if (e.level === 'adset') (sets[e.campaign_id] = sets[e.campaign_id] || []).push(e);
+  });
+  // End date (1.4.0): a campaign with none of its own ends when its last ad set ends (when every ad set has one);
+  // an ad ends with its ad set
+  ent.forEach(e => {
+    if (e.end) return;
+    const s = sets[e.id] || [];
+    if (e.level === 'campaign' && s.length && s.every(x => x.end)) e.end = s.map(x => x.end).sort().pop();
+    if (e.level === 'ad' && byId[e.adset_id]) e.end = byId[e.adset_id].end;
+  });
   readRows_(MSG.T.IDS, IDS_HEAD.length).forEach(r => {
     const id = String(r[0]), type = String(r[1]);
     if (byId[id] || !/^(ad|adset|campaign)$/.test(type)) return;
     byId[id] = { level: type, id: id, name: String(r[2]), campaign_id: String(r[3]), adset_id: String(r[4]), account: String(r[5]),
-      kind: accountKind_(r[5]), start: '', status: '', code: type === 'ad' ? adCode_(r[2]) : '' };
+      kind: accountKind_(r[5]), start: '', status: '', code: type === 'ad' ? adCode_(r[2]) : '', end: '' };
   });
   const raw = readRows_(MSG.T.RAW, RAW_HEAD.length).map(r => ({
     date: anyToKey_(r[0]), account: String(r[1]), kind: String(r[2]), campaign_id: String(r[3]), adset_id: String(r[4]),
     ad_id: String(r[5]), spend: num_(r[6]), msgs: num_(r[7])
   }));
-  return { ent: ent, byId: byId, raw: raw };
+  return { ent: ent, byId: byId, raw: raw, accName: accName };
 }
 
 /*

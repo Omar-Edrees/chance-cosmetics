@@ -47,7 +47,9 @@ function ensureTab_(name, headers, hidden) {
     sh = ss_().insertSheet(name);
     if (hidden) sh.hideSheet();
   }
-  if (headers && String(sh.getRange(1, 1).getValue()) !== headers[0]) {
+  // the last header too: a column added to a data tab (Meta Entities' End, 1.4.0) gets its name in a sheet made before
+  if (headers && (String(sh.getRange(1, 1).getValue()) !== headers[0] || sh.getMaxColumns() < headers.length
+    || String(sh.getRange(1, headers.length).getValue()) !== headers[headers.length - 1])) {
     if (sh.getMaxColumns() < headers.length) sh.insertColumnsAfter(sh.getMaxColumns(), headers.length - sh.getMaxColumns());
     sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground(MSG.C.DARK).setFontColor('#ffffff');
     sh.setFrozenRows(1);
