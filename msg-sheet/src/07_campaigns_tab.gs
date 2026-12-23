@@ -81,7 +81,7 @@ function renderCampaigns_(md, orders) {
     const good = (v, a) => (lvl || v === '' || a === '' ? bg : v <= a ? C.GREEN : C.RED);
     const cells = [
       [lvl === 2 ? e.code : '', { al: 'center', b: 'bold', fc: C.LINK }], [pre + e.name + (isNew ? '   NEW' : ''), { b: lvl === 0 ? 'bold' : 'normal' }],
-      [lvl === 0 ? accountName_(md, e.account) : '', { fc: '#555555' }],
+      [lvl === 0 ? accountName_(md, e.account) : '', { fc: '#555555', nf: '@' }],
       [e.id, { al: 'center', nf: '@', fc: '#555555' }], [shortDate_(e.start), { al: 'center' }], [endText_(e), { al: 'center', fc: e.end ? null : C.MUTED }],
       [daysOf_(e, today), { al: 'center' }],
       [x.spend, { nf: MSG.NF.MONEY, b: lvl === 0 ? 'bold' : 'normal' }], [x.msgs, { nf: MSG.NF.MONEY }], [cpm === '' ? '—' : cpm, { nf: MSG.NF.COST, bg: good(cpm, avg.cpm) }],
@@ -160,7 +160,7 @@ function renderCampaigns_(md, orders) {
     const x = get('c|' + e.id);
     ctot.spend += x.spend; ctot.msgs += x.msgs; ctot.orders += x.orders; ctot.pending += x.pending; ctot.del += x.del;
     if (i >= CAMPS.MAX_CONV) return;
-    [[2, e.name, {}], [3, accountName_(md, e.account), { fc: '#555555' }], [4, e.id, { al: 'center', nf: '@', fc: '#555555' }],
+    [[2, e.name, {}], [3, accountName_(md, e.account), { fc: '#555555', nf: '@' }], [4, e.id, { al: 'center', nf: '@', fc: '#555555' }],
       [5, shortDate_(e.start), { al: 'center' }], [6, endText_(e), { al: 'center', fc: e.end ? null : C.MUTED }], [7, daysOf_(e, today), { al: 'center' }],
       [8, x.spend, { nf: MSG.NF.MONEY }], [9, x.msgs, { nf: MSG.NF.MONEY }], [11, x.orders, { b: 'bold' }], [12, x.pending || '', { bg: x.pending ? C.YEL : null }],
       [13, x.orders / x.msgs, { nf: MSG.NF.PCT }], [16, x.orders ? x.del : '', { al: 'center' }],
@@ -195,7 +195,7 @@ function renderCampaigns_(md, orders) {
   sh.setFrozenRows(2);
   [60, 330, 140, 150, 84, 84, 50, 80, 64, 70, 70, 64, 74, 80, 70, 74, 80, 100].forEach((w, i) => sh.setColumnWidth(i + 1, w));
 }
-/* The ad account's name in Meta (Meta Entities), or its number until the name is read (1.4.0). */
+/* The ad account's name in Meta (Meta Entities), or its number until the name is read (1.4.0), as text (@): a number cell showed 1.35495E+15. */
 function accountName_(md, acc) {
   const a = String(acc || '').replace(/^act_/, '');
   return (md.accName || {})[a] || a;

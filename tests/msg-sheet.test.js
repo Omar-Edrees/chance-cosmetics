@@ -622,3 +622,26 @@ test('Days بيقف عند End Date لو عدّى (1.4.0)', () => {
   assert.equal(c.endText_({ start: today, end: '' }), 'Ongoing');
   assert.equal(c.endText_({ start: '', end: '' }), '');
 });
+
+test('اسم حساب المسجات بيتقري في 🔄 كمان، مش ⚡ بس، والرقم مابيتكتبش 1.35495E+15 (1.4.1)', () => {
+  const e = run(base({ accNames: { [A1]: 'Chance 26', [A2]: 'chance store . egy3' } })), c = e.c;
+  // شيت قبل 1.4.0: مفيش سطور account في Meta Entities
+  const sh = e.active.getSheetByName('Meta Entities');
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 11).getValues().filter(r => r[0] !== 'account');
+  sh.getRange(2, 1, sh.getLastRow() - 1, 11).clearContent();
+  sh.getRange(2, 1, rows.length, 11).setValues(rows);
+  assert.equal(c.accountName_(c.metaData_(), A1), A1);
+  c.syncEntities_(['sales'], {});
+  const md = c.metaData_();
+  assert.equal(c.accountName_(md, A1), 'Chance 26', 'اتقرا من غير المسجات');
+  assert.equal(c.accountName_(md, A2), 'chance store . egy3');
+  assert.equal(md.ent.filter(x => x.level === 'account' && x.id === A1).length, 1, 'سطر واحد للحساب');
+  c.syncEntities_(['msg', 'sales'], {});
+  const ids = c.metaData_().ent.filter(x => x.level === 'account').map(x => x.id);
+  assert.equal(ids.length, new Set(ids).size, 'مفيش حساب متكرر');
+  assert.equal(ids.length, c.msgAccounts_().length + c.salesAccounts_().length);
+  // Meta رافضة الحساب: الاسم القديم بيفضل
+  e.opt.deny = [A2];
+  c.syncEntities_(['msg', 'sales'], {});
+  assert.equal(c.accountName_(c.metaData_(), A2), 'chance store . egy3');
+});

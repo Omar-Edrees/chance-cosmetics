@@ -95,16 +95,20 @@ function syncEntities_(kinds, bad) {
     const mine = [];
     try { fn(mine); mine.forEach(r => rows.push(r)); } catch (e) { failed[acc] = true; bad[acc] = bad[acc] || errText_(e); }
   };
-  // the account's name in Meta (1.4.0), for the Account column of Msg Campaigns
-  const account = (acc, kind, out) => {
-    const a = metaGet_('act_' + acc, { fields: 'name' });
-    out.push(['account', acc, a.name || acc, '', '', acc, kind, '', '', '', '']);
-  };
+  // every account's name in Meta, for the Account column of Msg Campaigns: read whatever the kinds (1.4.1: 🔄 reads
+  // the sales accounts only, so the messages account had no name until the next ⚡). A name Meta refuses: the old one stays.
+  const named = {};
+  msgAccounts_().concat(salesAccounts_()).forEach(acc => {
+    try {
+      const a = metaGet_('act_' + acc, { fields: 'name' });
+      rows.push(['account', acc, a.name || acc, '', '', acc, accountKind_(acc), '', '', '', '']);
+      named[acc] = true;
+    } catch (e) { /* the account's other reads say what's wrong */ }
+  });
   // campaigns: stop_time, ad sets: end_time (1.4.0); empty = no end date in Meta (Ongoing)
   const campaigns = (acc, kind, out) => metaAll_('act_' + acc + '/campaigns', { fields: 'id,name,start_time,stop_time,created_time,effective_status' })
     .forEach(c => out.push(['campaign', c.id, c.name, c.id, '', acc, kind, anyToKey_(c.start_time || c.created_time), c.effective_status, '', anyToKey_(c.stop_time)]));
   if (kinds.indexOf('msg') >= 0) msgAccounts_().forEach(acc => each(acc, out => {
-    account(acc, 'msg', out);
     campaigns(acc, 'msg', out);
     metaAll_('act_' + acc + '/adsets', { fields: 'id,name,campaign_id,start_time,end_time,created_time,effective_status' })
       .forEach(s => out.push(['adset', s.id, s.name, s.campaign_id, s.id, acc, 'msg', anyToKey_(s.start_time || s.created_time), s.effective_status, '', anyToKey_(s.end_time)]));
@@ -112,10 +116,10 @@ function syncEntities_(kinds, bad) {
       .forEach(a => out.push(['ad', a.id, a.name, a.campaign_id, a.adset_id, acc, 'msg', anyToKey_(a.created_time), a.effective_status, adCode_(a.name), '']));
   }));
   if (kinds.indexOf('sales') >= 0) salesAccounts_().forEach(acc => each(acc, out => {
-    account(acc, 'sales', out);
     campaigns(acc, 'sales', out);
   }));
-  const keep = readRows_(MSG.T.ENT, ENT_HEAD.length).filter(r => kinds.indexOf(String(r[6])) < 0 || failed[String(r[5])]);
+  const keep = readRows_(MSG.T.ENT, ENT_HEAD.length).filter(r => (String(r[0]) === 'account' ? !named[String(r[1])]
+    : kinds.indexOf(String(r[6])) < 0 || failed[String(r[5])]));
   writeRows_(MSG.T.ENT, ENT_HEAD, rows.map(r => r.map(v => (v === undefined || v === null ? '' : String(v)))).concat(keep), true);
 }
 
